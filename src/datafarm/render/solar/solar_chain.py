@@ -83,6 +83,8 @@ def main(argv=None) -> int:
     ap.add_argument("--handover-mask-carrier", default="", help="white carrier the lit-display mask is detected in")
     ap.add_argument("--mode", choices=["bidir"], default="bidir")
     ap.add_argument("--plan-only", action="store_true")
+    ap.add_argument("--attention-backend", default="",
+                    help="passed to solar_window.py (default there: SOLAR_ATTN_BACKEND, else flash)")
     a = ap.parse_args(argv)
 
     total = frame_count(a.carrier)
@@ -157,7 +159,8 @@ def main(argv=None) -> int:
             b = time.time()
             with open(root / f"w{w}.log", "w") as log:
                 r = subprocess.run([solar_py, str(HERE / "solar_window.py"), "--clip-dir", str(d), "--out-dir", str(root),
-                                    "--name", clip, "--mode", a.mode, "--seed", str(a.seed)],
+                                    "--name", clip, "--mode", a.mode, "--seed", str(a.seed),
+                                    *(["--attention-backend", a.attention_backend] if a.attention_backend else [])],
                                    stdout=log, stderr=subprocess.STDOUT)
             if run_json.exists():
                 info.update(json.loads(run_json.read_text()))

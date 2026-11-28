@@ -32,6 +32,13 @@ def gb(x) -> float:
     return round(x / 2**30, 1)
 
 
+def auto_attention_backend(capability: tuple[int, int]) -> str:
+    """cuDNN attention on Blackwell (sm_100 and newer), flash-attn elsewhere. On a B200, cuDNN computes the dense
+    attention 3.0-3.2x faster than flash-attn 2 and samples a bidirectional window about 2.2x faster, within bf16
+    rounding of the flash result (46.5 dB PSNR). Not measured on Hopper or Ada, so those keep flash."""
+    return "_native_cudnn" if capability[0] >= 10 else "flash"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--clip-dir", required=True)
@@ -40,6 +47,9 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--decode-only", action="store_true")
     ap.add_argument("--mode", choices=["causal", "bidir"], default="bidir")
+    ap.add_argument("--attention-backend", default=os.environ.get("SOLAR_ATTN_BACKEND") or "auto",
+                    help="diffusers attention backend of the transformer: flash, _native_cudnn, native, ... (default: "
+                         "SOLAR_ATTN_BACKEND, else auto = _native_cudnn on sm_100 and newer, flash elsewhere)")
     a = ap.parse_args(argv)
 
     sr = solar_paths.solar_repo()
@@ -48,6 +58,16 @@ def main(argv=None) -> int:
     sys.path[:0] = [str(sr / "scripts"), str(sr / "src"), str(sr / "tools")]
     import render  # SolarRenderer scripts/render.py
     import torch
+    from solarwm.backends.minimax_h3 import optional as h3_optional
+
+    if a.attention_backend == "auto":
+        a.attention_backend = auto_attention_backend(torch.cuda.get_device_capability(0))
+    upstream_load_transformer = h3_optional.load_transformer
+
+    def load_transformer(model_cfg, *, device):  # render.load_renderer hard-codes attention_backend "flash"
+        return upstream_load_transformer({**model_cfg, "attention_backend": a.attention_backend}, device=device)
+
+    h3_optional.load_transformer = load_transformer
 
     d, out = Path(a.clip_dir).resolve(), Path(a.out_dir).resolve()   # SolarRenderer reads the member relative to "/"
     out.mkdir(parents=True, exist_ok=True)
@@ -56,7 +76,7 @@ def main(argv=None) -> int:
     rec_path = out / f"{a.name}-s{a.seed}.run.json"
     rec = json.loads(rec_path.read_text()) if rec_path.exists() else {}
     rec.update({"clip": a.name, "seed": a.seed, "host": os.uname().nodename, "gpu": os.environ.get("CUDA_VISIBLE_DEVICES"),
-                "mode": a.mode, "pair": [control.stem, fewstep.stem]})
+                "mode": a.mode, "pair": [control.stem, fewstep.stem], "attention_backend": a.attention_backend})
 
     def save():
         rec_path.write_text(json.dumps(rec, indent=1))

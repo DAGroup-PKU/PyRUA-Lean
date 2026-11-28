@@ -289,3 +289,11 @@ def test_carrier_display_fill_reports_first_lit_frame(tmp_path):
                        capture_output=True, text=True, check=True)
     info = json.loads(r.stdout)
     assert info['frames'] == 12 and info['first_lit_frame'] == 5 and info['frames_with_lit_display'] == 7
+
+
+def test_attention_backend_is_cudnn_on_blackwell_only():
+    pick = solar("solar_window").auto_attention_backend
+    assert pick((10, 0)) == pick((12, 0)) == "_native_cudnn"
+    assert pick((9, 0)) == pick((8, 9)) == "flash"
+    chain = (SOLAR / "solar_chain.py").read_text()
+    assert "--attention-backend" in chain and "a.attention_backend" in chain
