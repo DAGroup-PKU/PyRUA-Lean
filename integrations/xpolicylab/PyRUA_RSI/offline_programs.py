@@ -52,7 +52,10 @@ class _Handler(BaseHTTPRequestHandler):
         if reply == 0 and task:
             name, arguments = "python", {"code": program_for(task)}
         else:
-            name, arguments = "finish", {"status": "success", "summary": "offline program finished"}
+            if task in ("pour_liquid_into_cup", "pour_liquid_into_cup_random"):
+                name, arguments = "finish", {"status": "partial", "summary": "program ended; benchmark verdict is authoritative"}
+            else:
+                name, arguments = "finish", {"status": "success", "summary": "offline program finished"}
         message = {"role": "assistant", "content": None, "tool_calls": [
             {"id": f"call_{conversation}_{reply}", "type": "function",
              "function": {"name": name, "arguments": json.dumps(arguments)}}]}

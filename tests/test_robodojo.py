@@ -912,8 +912,9 @@ def test_api_reference_lists_every_public_method_and_result_type():
     assert "RESULT_TYPES" not in text and "SUMMARY_KEYS" not in text and "CAMERAS" not in text
     assert "    pitch: float | None = None,\n    yaw: float | None = None,\n" in text
     assert "    path: str = 'auto',\n    position_tolerance_m: float | None = None," in text
-    assert "    orientation_tolerance_deg: float | None = None,\n) -> Move" in text
-    assert "robo.home(arm: str = 'both') -> Home" in text
+    assert "    orientation_tolerance_deg: float | None = None," in text
+    assert "    scene_guard: dict | None = None,\n    collision_guard: bool = False,\n) -> Move" in text
+    assert "robo.home(arm: str = 'both', scene_guard: dict | None = None) -> Home" in text
     assert (
         "robo.pi0_pick(\n    prompt: str | None = None,\n    arm: str = 'right',\n"
         "    max_chunks: int = 8,\n) -> Pick"

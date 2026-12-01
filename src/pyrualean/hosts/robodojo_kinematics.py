@@ -278,7 +278,14 @@ class IKResult:
     collides: bool
 
 
-def clearance_violations(arm: str, q: Sequence[float], offset: float = TCP_OFFSET) -> list[str]:
+def clearance_violations(
+    arm: str,
+    q: Sequence[float],
+    offset: float = TCP_OFFSET,
+    *,
+    tip_offset: float = TIP_OFFSET,
+    table_clearance: float = 0.002,
+) -> list[str]:
     """Parts of the arm in the table: below its top, over its extent."""
 
     def over(p: np.ndarray) -> bool:
@@ -292,8 +299,8 @@ def clearance_violations(arm: str, q: Sequence[float], offset: float = TCP_OFFSE
     for i, t in enumerate(fr[1:], start=2):  # joint1's frame is at the base
         if t[2, 3] < TABLE_Z + 0.015 and over(t[:3, 3]):
             bad.append(f"joint{i}")
-    tip = fr[-1][:3, 3] + fr[-1][:3, 0] * max(offset, TIP_OFFSET)
-    if tip[2] < TABLE_Z + 0.002 and over(tip):
+    tip = fr[-1][:3, 3] + fr[-1][:3, 0] * max(offset, tip_offset)
+    if tip[2] < TABLE_Z + table_clearance and over(tip):
         bad.append("fingertips")
     return bad
 
@@ -308,6 +315,8 @@ def solve(
     pos_tol: float = 0.002,
     rot_tol_deg: float = 1.0,
     iterations: int = 150,
+    tip_offset: float = TIP_OFFSET,
+    table_clearance: float = 0.002,
 ) -> IKResult:
     """Keep converged solutions; refine failed seeds with joint-limit constraints.
 
@@ -316,7 +325,8 @@ def solve(
     targets rather than changing camera/grasp paths to a different near miss.
     """
     options = dict(offset=offset, rot_weight=rot_weight, pos_tol=pos_tol,
-                   rot_tol_deg=rot_tol_deg, iterations=iterations)
+                   rot_tol_deg=rot_tol_deg, iterations=iterations,
+                   tip_offset=tip_offset, table_clearance=table_clearance)
     result = _solve_seed(arm, target, seed, **options)
     if result.ok and not result.collides:
         return result
@@ -337,6 +347,8 @@ def _solve_seed(
     pos_tol: float = 0.002,
     rot_tol_deg: float = 1.0,
     iterations: int = 150,
+    tip_offset: float = TIP_OFFSET,
+    table_clearance: float = 0.002,
 ) -> IKResult:
     """Damped least squares from ``seed`` for a 4x4 target of the point ``offset`` along link6's x.
 
@@ -371,7 +383,7 @@ def _solve_seed(
     rot_err = rotation_error(target[:3, :3], end[:3, :3])
     ok = pos_err <= pos_tol and rot_err <= rot_tol_deg
     return IKResult(
-        tuple(float(v) for v in q), pos_err, rot_err, ok, bool(clearance_violations(arm, q, offset))
+        tuple(float(v) for v in q), pos_err, rot_err, ok, bool(clearance_violations(arm, q, offset, tip_offset=tip_offset, table_clearance=table_clearance))
     )
 
 
@@ -385,6 +397,8 @@ def _solve_bounded(
     pos_tol: float = 0.002,
     rot_tol_deg: float = 1.0,
     iterations: int = 150,
+    tip_offset: float = TIP_OFFSET,
+    table_clearance: float = 0.002,
 ) -> IKResult:
     """Damped least squares from ``seed`` for a 4x4 target of the point ``offset`` along link6's x.
 
@@ -460,7 +474,7 @@ def _solve_bounded(
         rot_err = rotation_error(target[:3, :3], end[:3, :3])
         ok = True
     return IKResult(
-        tuple(float(v) for v in q), pos_err, rot_err, ok, bool(clearance_violations(arm, q, offset))
+        tuple(float(v) for v in q), pos_err, rot_err, ok, bool(clearance_violations(arm, q, offset, tip_offset=tip_offset, table_clearance=table_clearance))
     )
 
 
@@ -520,6 +534,8 @@ def line_path(
     step_deg: float = 8.0,
     pos_tol: float = 0.002,
     rot_tol_deg: float = 1.0,
+    tip_offset: float = TIP_OFFSET,
+    table_clearance: float = 0.002,
 ) -> tuple[list[tuple[float, ...]], str | None]:
     """Joint waypoints that move the grasp point along a straight line to ``target``.
 
@@ -539,7 +555,16 @@ def line_path(
         way = np.eye(4)
         way[:3, :3] = slerp(start[:3, :3], target[:3, :3], t)
         way[:3, 3] = p0 + (target[:3, 3] - p0) * t
-        res = solve(arm, way, q, offset=offset, pos_tol=pos_tol, rot_tol_deg=rot_tol_deg)
+        res = solve(
+            arm,
+            way,
+            q,
+            offset=offset,
+            pos_tol=pos_tol,
+            rot_tol_deg=rot_tol_deg,
+            tip_offset=tip_offset,
+            table_clearance=table_clearance,
+        )
         if not res.ok:
             return out, f"the line leaves the arm's reach {t * dist:.3f} m along it"
         if res.collides:

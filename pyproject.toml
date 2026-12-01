@@ -69,7 +69,14 @@ pyrualean = "pyrualean.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-pyrualean = ["knowledge/*.md", "codex-catalog-gpt-6-astra-fallback.json", "hosts/robocoliseum_ik/*"]
+pyrualean = [
+    "knowledge/*.md",
+    "codex-catalog-gpt-6-astra-fallback.json",
+    "hosts/robocoliseum_ik/*",
+    "hosts/robodojo_collision/calibration/*",
+    "hosts/hang_mugs_collision/calibration/*",
+    "hang_mugs_assets/*",
+]
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]

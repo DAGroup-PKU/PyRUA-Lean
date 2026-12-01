@@ -502,6 +502,9 @@ class NativeToolkit:
         self._primitives._last_obs = obs
         start = {arm: tools._joints(obs.get("state") or {}, arm) for arm in tools.ARMS}
         self._tools: dict[str, Callable[..., dict[str, Any]]] = {
+            "held_mug_pose": partial(tools.held_mug_pose, self._primitives),
+            "mug_release_plan": partial(tools.mug_release_plan, self._primitives),
+            "mug_hang_plan": partial(tools.mug_hang_plan, self._primitives),
             "move_pose": partial(tools.move_pose, self._primitives, start),
             "move_both": partial(tools.move_both, self._primitives, start),
             "grip": partial(tools.grip, self._primitives),

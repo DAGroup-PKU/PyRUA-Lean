@@ -1227,6 +1227,43 @@ class RobodojoRobot(RobotBase):
 
     # -- the VLA ------------------------------------------------------------
 
+    def plan_mug_release(self, arm: str, scene_guard: dict) -> dict:
+        """Find an estimated collision-checked release route without moving."""
+        return self._readonly("mug_release_plan", dict(arm=_arm(arm), scene_guard=scene_guard))
+
+    def plan_mug_hang(
+        self, arm: str, scene_guard: dict, candidate_pegs: list | None = None
+    ) -> dict:
+        """Find an estimated collision-checked 6D approach/insert/seat/release route."""
+        return self._readonly(
+            "mug_hang_plan",
+            dict(arm=_arm(arm), scene_guard=scene_guard, candidate_pegs=candidate_pegs),
+        )
+
+    def fit_held_mug(
+        self,
+        model: int,
+        arm: str,
+        relative_R: list,
+        relative_t: list,
+        allow_single: bool = False,
+        single_min_iou: float = 0.78,
+        single_min_vis: float = 0.48,
+    ) -> dict:
+        """Fit current head/opposite-wrist RGB against static CAD; no object state or depth."""
+        return self._readonly(
+            "held_mug_pose",
+            dict(
+                model=int(model),
+                arm=_arm(arm),
+                relative_R=relative_R,
+                relative_t=relative_t,
+                allow_single=bool(allow_single),
+                single_min_iou=float(single_min_iou),
+                single_min_vis=float(single_min_vis),
+            ),
+        )
+
     def pi0_pick(self, prompt: str | None = None, arm: str = "right", max_chunks: int = 8) -> Pick:
         """Run the frozen Pi0.5 policy closed loop until an arm has lifted something.
 
@@ -1300,6 +1337,8 @@ class RobodojoRobot(RobotBase):
         path: str = "auto",
         position_tolerance_m: float | None = None,
         orientation_tolerance_deg: float | None = None,
+        scene_guard: dict | None = None,
+        collision_guard: bool = False,
     ) -> Move:
         """Move one arm's grasp point to a world position, with an orientation.
 
@@ -1358,9 +1397,19 @@ class RobodojoRobot(RobotBase):
                 if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                     raise ValueError(f"{name} must be a finite positive number")
                 kwargs[name] = float(value)
+        if scene_guard is not None:
+            kwargs["scene_guard"] = scene_guard
+        if collision_guard:
+            kwargs["collision_guard"] = True
         return self._stateful("move_pose", kwargs, lambda p: self._move(arm, target, p))
 
-    def set_gripper(self, arm: str, gripper: int, opening: float | None = None) -> Gripper:
+    def set_gripper(
+        self,
+        arm: str,
+        gripper: int,
+        opening: float | None = None,
+        scene_guard: dict | None = None,
+    ) -> Gripper:
         """Close or open one gripper, without moving the arms.
 
         The command is repeated until the fingers stop (2 to 10 native
@@ -1392,6 +1441,8 @@ class RobodojoRobot(RobotBase):
             if command != -1 or not 0.0 < fraction <= 1.0:
                 raise ValueError("opening goes with robo.OPEN and must be in (0, 1]")
             kwargs["opening"] = fraction
+        if scene_guard is not None:
+            kwargs["scene_guard"] = scene_guard
 
         def build(p: dict[str, Any]) -> Gripper:
             status = p.get("status") or {}
@@ -1466,7 +1517,7 @@ class RobodojoRobot(RobotBase):
             kwargs["opening"] = float(opening)
         return self._stateful("grip_both", kwargs, lambda p: dict(p))
 
-    def home(self, arm: str = "both") -> Home:
+    def home(self, arm: str = "both", scene_guard: dict | None = None) -> Home:
         """Return an arm to the joint angles it had when the episode started.
 
         A grasp point lower than 1.0 m first goes straight up by up to 6 cm;
@@ -1495,7 +1546,10 @@ class RobodojoRobot(RobotBase):
                 truncated=self._latest_state().truncated,
             )
 
-        return self._stateful("home", {"arm": which}, build)
+        args: dict[str, Any] = {"arm": which}
+        if scene_guard is not None:
+            args["scene_guard"] = scene_guard
+        return self._stateful("home", args, build)
 
     # -- internals ----------------------------------------------------------
 

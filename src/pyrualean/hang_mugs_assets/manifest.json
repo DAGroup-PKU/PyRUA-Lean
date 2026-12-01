@@ -1,0 +1,227 @@
+{
+  "0": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00000/object.usdz",
+    "sha256": "899efbe9d6720e73dc3e2d1d572e0a3c3478094519067c44a489461fed1a1696",
+    "height": 0.07467599213123322,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00012845751189161092,
+    "body": 4161,
+    "handle": 217,
+    "hole_center": [
+      0.06988760279461372,
+      -2.371692252312041e-20,
+      0.051701895052040016
+    ]
+  },
+  "1": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00001/object.usdz",
+    "sha256": "d512527b12dafaa5cbe4ee2aa289a1b47e05deeafb9fc96d82256d4651513783",
+    "height": 0.0685800053179264,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00015140781761147082,
+    "body": 4233,
+    "handle": 263,
+    "hole_center": [
+      0.06026387747804659,
+      -2.202285662861181e-20,
+      0.03252610275170266
+    ]
+  },
+  "2": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00002/object.usdz",
+    "sha256": "902852aeb65d6d99beb3273192a83fb97d59bb2190d5abed6c9f8af9fc3839ef",
+    "height": 0.0685800053179264,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00010587622819002718,
+    "body": 1326,
+    "handle": 250,
+    "hole_center": [
+      0.046663072794558925,
+      8.470329472543003e-21,
+      0.03460208095046168
+    ]
+  },
+  "3": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00003/object.usdz",
+    "sha256": "3373a5cf2ebd5dd16acc080122b6f0be7f2573ef06721cafb4f6a51a24b7945a",
+    "height": 0.06857999414205551,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.0002297988103237003,
+    "body": 1244,
+    "handle": 232,
+    "hole_center": [
+      0.042812698457752124,
+      1.3552527156068805e-20,
+      0.03701139940627816
+    ]
+  },
+  "4": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00004/object.usdz",
+    "sha256": "c3958e636da2af31932b1d8616ea3e7c9a2fcdc4acbfab007326dd9e72b1f050",
+    "height": 0.07620000466704369,
+    "vertices": 7998,
+    "triangles": 16000,
+    "surface_error_m": 7.522870146203786e-05,
+    "body": 1147,
+    "handle": 165,
+    "hole_center": [
+      0.04322966289512772,
+      0.0,
+      0.03816026627328638
+    ]
+  },
+  "5": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00005/object.usdz",
+    "sha256": "9422cb6be8bc238b4c3a07142a1d72ed76407cbe6ea1ac10421fa1c8e315f814",
+    "height": 0.0685800053179264,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00015821582928765565,
+    "body": 1257,
+    "handle": 172,
+    "hole_center": [
+      0.04690941669595801,
+      3.3881317890172014e-20,
+      0.034327691135142294
+    ]
+  },
+  "6": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00006/object.usdz",
+    "sha256": "5825e05cd89ddf10e81f1f2c517fa6b16cc2eb8763439376b2387d3acc2c2bb7",
+    "height": 0.0685800053179264,
+    "vertices": 7999,
+    "triangles": 16000,
+    "surface_error_m": 0.0002757963666226715,
+    "body": 585,
+    "handle": 128,
+    "hole_center": [
+      0.04575667730188745,
+      0.0,
+      0.043338988421486924
+    ]
+  },
+  "7": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00007/object.usdz",
+    "sha256": "294f55ff25f16cbc0a506dfff0341a1edc813be5f3e20c37a4ea621aeefc0073",
+    "height": 0.06858000159263611,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 7.662874122615904e-05,
+    "body": 1354,
+    "handle": 391,
+    "hole_center": [
+      0.048313729911848055,
+      0.0,
+      0.03454994826089583
+    ]
+  },
+  "8": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00008/object.usdz",
+    "sha256": "b552d000d0f3abd1e9336d5df3041e52e9ae44e1f8445783e087fdb606d6de00",
+    "height": 0.06857999786734581,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00022924003133084625,
+    "body": 544,
+    "handle": 177,
+    "hole_center": [
+      0.050702203494537065,
+      0.0,
+      0.03977346387037476
+    ]
+  },
+  "9": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00009/object.usdz",
+    "sha256": "259705cfcd723f2186b8ff16d1b88179836de18d736122fa4b8109b671bfb8a3",
+    "height": 0.07620000466704369,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00011489749158499762,
+    "body": 444,
+    "handle": 177,
+    "hole_center": [
+      0.03830966344522373,
+      -2.0328790734103208e-20,
+      0.044334073525093304
+    ]
+  },
+  "10": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00010/object.usdz",
+    "sha256": "ae6aecc64d552548bc93bebebfbe554dd08742169d14f31469d93c617f8e307c",
+    "height": 0.07619999721646309,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 9.099587623495609e-05,
+    "body": 1408,
+    "handle": 341,
+    "hole_center": [
+      0.04421809818974095,
+      0.0,
+      0.039062676790410575
+    ]
+  },
+  "11": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00011/object.usdz",
+    "sha256": "51962c49c2299967b16af88a2c75842a15177d7a6e59e75af267492fe9beebff",
+    "height": 0.08000000193715096,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00016022301861084998,
+    "body": 1227,
+    "handle": 276,
+    "hole_center": [
+      0.0524344166248628,
+      -3.3881317890172014e-21,
+      0.04392144744412592
+    ]
+  },
+  "12": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00012/object.usdz",
+    "sha256": "b1eb34fab6b0ef6d3e6363890134838a3c657db4a5880dedb897bd9bb12ea3cc",
+    "height": 0.0820000022649765,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00020804806263186038,
+    "body": 1320,
+    "handle": 339,
+    "hole_center": [
+      0.055261472201863227,
+      0.0,
+      0.043983448901999525
+    ]
+  },
+  "13": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00013/object.usdz",
+    "sha256": "9abaa5afc39cbbbb2f8efadba582f04c27507b159eea280e08120d4df75dca1d",
+    "height": 0.0820000022649765,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00020804806263186038,
+    "body": 1320,
+    "handle": 339,
+    "hole_center": [
+      0.055261472201863227,
+      0.0,
+      0.043983448901999525
+    ]
+  },
+  "14": {
+    "asset": "thirdparty/RoboDojo/Assets/Object/RoboDojo/Rigid/mug/00014/object.usdz",
+    "sha256": "7d93d01f03d95731e2031d45cbce63fa8be28ca040cdd694605953007a9bde12",
+    "height": 0.0689999982714653,
+    "vertices": 8000,
+    "triangles": 16000,
+    "surface_error_m": 0.00016455427976325154,
+    "body": 2688,
+    "handle": 320,
+    "hole_center": [
+      0.05827939710831368,
+      -1.3552527156068805e-20,
+      0.03489863492661109
+    ]
+  }
+}
