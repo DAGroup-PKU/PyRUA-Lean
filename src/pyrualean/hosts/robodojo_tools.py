@@ -1542,3 +1542,222 @@ __all__ = [
     "register",
     "world_points",
 ]
+
+
+# ---------------------------------------------------------------------------
+# synchronized dual-arm motion (fold_dual_arm_v1)
+# ---------------------------------------------------------------------------
+
+
+def _resample_joint_path(q0: Sequence[float], ways: Sequence[Sequence[float]], n_steps: int) -> list[list[float]]:
+    """Resample a joint-space polyline [q0, *ways] to exactly ``n_steps`` synchronized samples."""
+    pts = [np.asarray(q0, dtype=float)] + [np.asarray(w, dtype=float) for w in ways]
+    if n_steps <= 1 or len(pts) <= 1:
+        return [pts[-1].tolist()] * max(1, n_steps)
+    seg_lens = [float(np.max(np.abs(pts[i + 1] - pts[i]))) for i in range(len(pts) - 1)]
+    total = sum(seg_lens)
+    if total <= 1e-9:
+        return [pts[-1].tolist()] * n_steps
+    cum = [0.0]
+    for s in seg_lens:
+        cum.append(cum[-1] + s)
+    out: list[list[float]] = []
+    for k in range(1, n_steps + 1):
+        d = total * (k / float(n_steps))
+        # locate segment
+        idx = len(seg_lens) - 1
+        for i in range(len(seg_lens)):
+            if d <= cum[i + 1] + 1e-12:
+                idx = i
+                break
+        seg = seg_lens[idx]
+        t = 1.0 if seg <= 1e-12 else max(0.0, min(1.0, (d - cum[idx]) / seg))
+        out.append((pts[idx] + t * (pts[idx + 1] - pts[idx])).tolist())
+    return out
+
+
+@_joint_motion
+def move_both(
+    primitives: Any,
+    start_joints: dict[str, list[float]],
+    left: dict[str, Any],
+    right: dict[str, Any],
+    gripper: float = 0,
+    path: str = "auto",
+    arm: str = "both",
+) -> dict[str, Any]:
+    """Move both arms simultaneously along synchronized time-parameterized joint paths."""
+    if path not in ("auto", "line", "joint"):
+        return {"error": "path must be 'auto', 'line' or 'joint'"}
+    specs = {"left": dict(left or {}), "right": dict(right or {})}
+    state = _obs(primitives)["state"]
+    plans: dict[str, dict[str, Any]] = {}
+    errors: dict[str, str] = {}
+
+    for side in ARMS:
+        sp = specs[side]
+        try:
+            xyz = [float(v) for v in sp["xyz"]]
+        except (KeyError, TypeError, ValueError):
+            return {"error": f"{side}.xyz must be three finite numbers"}
+        if len(xyz) != 3 or not all(math.isfinite(v) for v in xyz):
+            return {"error": f"{side}.xyz must be three finite numbers"}
+        g_cmd = _command(sp.get("gripper", gripper))
+        p_mode = str(sp.get("path", path))
+        if p_mode not in ("auto", "line", "joint"):
+            return {"error": f"{side}.path must be 'auto', 'line' or 'joint'"}
+        q = _joints(state, side)
+        target, want = _target(side, q, xyz, sp.get("pitch"), sp.get("yaw"), sp.get("roll"))
+        flipped, _ = _target(side, q, xyz, want[0], want[1], want[2] + 180.0)
+        empty = _opening(state, side) >= OPEN_FOR_HALF_TURN and g_cmd != 0.0
+        options = []
+        first_why: str | None = None
+        for t_mat in (target, flipped) if empty else (target,):
+            ways, taken, why, note = _plan(side, q, t_mat, p_mode, start_joints)
+            if why is None:
+                travel = float(np.sum(np.abs(np.asarray(ways[-1]) - np.asarray(q))))
+                options.append((note is not None, travel, ways, taken, t_mat, note))
+            elif first_why is None or first_why.startswith("out of reach"):
+                first_why = why
+        if not options:
+            errors[side] = first_why or "ik failed"
+        else:
+            _near, _travel, ways, taken, goal, note = min(options, key=lambda o: (o[0], o[1]))
+            plans[side] = {
+                "q0": q,
+                "xyz": xyz,
+                "want": want,
+                "ways": ways,
+                "taken": taken,
+                "goal": goal,
+                "note": note,
+                "grip": g_cmd,
+            }
+
+    if errors:
+        ik_msg = "; ".join(f"{k}: {v}" for k, v in errors.items())
+        out: dict[str, Any] = {"reached": False, "steps_used": 0, "ik_error": ik_msg}
+        for side in ARMS:
+            q = _joints(state, side)
+            now = _pose_summary(side, q)
+            xyz = [float(v) for v in specs[side]["xyz"]]
+            out[side] = {
+                "arm": side,
+                "final_xyz": now["xyz"],
+                "final_angles": {k: now[k] for k in ("pitch", "yaw", "roll")},
+                "dist_to_target_m": round(float(np.linalg.norm(np.asarray(now["xyz"]) - xyz)), 4),
+                "reached": False,
+                "ik_error": errors.get(side),
+            }
+        return out
+
+    n_steps = max(len(plans["left"]["ways"]), len(plans["right"]["ways"]), 1)
+    sync_q = {
+        side: _resample_joint_path(plans[side]["q0"], plans[side]["ways"], n_steps)
+        for side in ARMS
+    }
+    grips = {side: plans[side]["grip"] for side in ARMS}
+    steps = 0
+    status: dict[str, Any] = {}
+    for i in range(n_steps):
+        primitives._check_cancelled()
+        state, status = _act(
+            primitives,
+            state,
+            {"left": sync_q["left"][i], "right": sync_q["right"][i]},
+            grips,
+        )
+        steps += 1
+        if _spent(status):
+            break
+
+    final_q = {side: plans[side]["ways"][-1] for side in ARMS}
+    for _ in range(SETTLE_ACTIONS):
+        if _spent(status):
+            break
+        err = max(
+            max(abs(a - b) for a, b in zip(_joints(state, side), final_q[side], strict=True))
+            for side in ARMS
+        )
+        if err < 0.01:
+            break
+        primitives._check_cancelled()
+        state, status = _act(primitives, state, final_q, grips)
+        steps += 1
+
+    out = {"steps_used": steps, "ik_error": None}
+    all_reached = True
+    any_blocked = False
+    for side in ARMS:
+        q_now = _joints(state, side)
+        now = _pose_summary(side, q_now)
+        xyz = plans[side]["xyz"]
+        dist = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(side, q_now))) - np.asarray(xyz)))
+        turn = kin.rotation_error(kin.fk(side, q_now)[:3, :3], plans[side]["goal"][:3, :3])
+        reached = bool(dist <= ARRIVE_M and turn <= ARRIVE_DEG)
+        planned = kin.tcp(kin.fk(side, final_q[side]))
+        lag_m = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(side, q_now))) - planned))
+        blocked = bool(lag_m > 0.005 and not _spent(status))
+        all_reached = all_reached and reached
+        any_blocked = any_blocked or blocked
+        out[side] = {
+            "arm": side,
+            "final_xyz": now["xyz"],
+            "final_angles": {k: now[k] for k in ("pitch", "yaw", "roll")},
+            "dist_to_target_m": round(dist, 4),
+            "orientation_error_deg": round(turn, 1),
+            "reached": reached,
+            "blocked": blocked,
+            "path": plans[side]["taken"],
+        }
+    out["reached"] = all_reached
+    out["blocked"] = any_blocked
+    return out
+
+
+def grip_both(
+    primitives: Any,
+    left_gripper: float = 1,
+    right_gripper: float = 1,
+    opening: float | None = None,
+) -> dict[str, Any]:
+    """Open or close both grippers simultaneously."""
+    cmds = {}
+    for side, val in (("left", left_gripper), ("right", right_gripper)):
+        c = _command(val)
+        if c is None:
+            return {"error": f"{side}_gripper must be 1 (close) or -1 (open)"}
+        if opening is not None:
+            op = float(opening)
+            if c < 0.5 or not 0.0 < op <= 1.0:
+                return {"error": "opening is for an open command, between 0 (excluded) and 1"}
+            c = op
+        cmds[side] = c
+    state = _obs(primitives)["state"]
+    last = {side: _opening(state, side) for side in ARMS}
+    steps = 0
+    status: dict[str, Any] = {}
+    for _ in range(GRIP_MAX_ACTIONS):
+        primitives._check_cancelled()
+        state, status = _act(primitives, state, {}, cmds)
+        steps += 1
+        now = {side: _opening(state, side) for side in ARMS}
+        if steps >= 2 and all(abs(now[s] - last[s]) < GRIP_STILL for s in ARMS):
+            break
+        last = now
+        if _spent(status):
+            break
+    out: dict[str, Any] = {
+        "steps_used": steps,
+        "status": {k: status[k] for k in ("step", "step_limit") if k in status},
+    }
+    for side in ARMS:
+        measured = _opening(state, side)
+        closing = cmds[side] == 0.0
+        holding = bool(closing and measured > HOLD_MIN_OPENING)
+        out[side] = {
+            "opening": round(measured, 3),
+            "holding": holding,
+            "gripper": "closed" if closing else "open",
+        }
+    return out
