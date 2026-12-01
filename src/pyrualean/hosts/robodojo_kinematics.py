@@ -309,6 +309,35 @@ def solve(
     rot_tol_deg: float = 1.0,
     iterations: int = 150,
 ) -> IKResult:
+    """Keep converged solutions; refine failed seeds with joint-limit constraints.
+
+    A bounded refinement must meet the original tolerances before replacing a
+    result. Preserve the existing approximate-pose behavior for unresolved
+    targets rather than changing camera/grasp paths to a different near miss.
+    """
+    options = dict(offset=offset, rot_weight=rot_weight, pos_tol=pos_tol,
+                   rot_tol_deg=rot_tol_deg, iterations=iterations)
+    result = _solve_seed(arm, target, seed, **options)
+    if result.ok and not result.collides:
+        return result
+    # An initially feasible seed must not be lost by unconstrained iterations.
+    refined = _solve_bounded(arm, target, seed, **options)
+    if refined.ok and not refined.collides:
+        return refined
+    return result
+
+
+def _solve_seed(
+    arm: str,
+    target: np.ndarray,
+    seed: Sequence[float],
+    *,
+    offset: float = TCP_OFFSET,
+    rot_weight: float = 0.2,
+    pos_tol: float = 0.002,
+    rot_tol_deg: float = 1.0,
+    iterations: int = 150,
+) -> IKResult:
     """Damped least squares from ``seed`` for a 4x4 target of the point ``offset`` along link6's x.
 
     ``rot_weight`` is metres per radian in the error: it only sets how the solver trades the two
@@ -341,6 +370,95 @@ def solve(
     pos_err = float(np.linalg.norm(target[:3, 3] - point))
     rot_err = rotation_error(target[:3, :3], end[:3, :3])
     ok = pos_err <= pos_tol and rot_err <= rot_tol_deg
+    return IKResult(
+        tuple(float(v) for v in q), pos_err, rot_err, ok, bool(clearance_violations(arm, q, offset))
+    )
+
+
+def _solve_bounded(
+    arm: str,
+    target: np.ndarray,
+    seed: Sequence[float],
+    *,
+    offset: float = TCP_OFFSET,
+    rot_weight: float = 0.2,
+    pos_tol: float = 0.002,
+    rot_tol_deg: float = 1.0,
+    iterations: int = 150,
+) -> IKResult:
+    """Damped least squares from ``seed`` for a 4x4 target of the point ``offset`` along link6's x.
+
+    ``rot_weight`` is metres per radian in the error: it only sets how the solver trades the two
+    while it converges, and what it settles on when the pose is out of reach.
+    """
+
+    q = np.clip(np.array(seed, dtype=float),
+                [lim[0] for lim in JOINT_LIMITS], [lim[1] for lim in JOINT_LIMITS])
+    lo = np.array([lim[0] for lim in JOINT_LIMITS])
+    hi = np.array([lim[1] for lim in JOINT_LIMITS])
+    damping = 0.02
+
+    def residual(joints):
+        end = fk(arm, joints)
+        point = end[:3, 3] + end[:3, 0] * offset
+        return np.concatenate((target[:3, 3] - point,
+                               rot_weight * _rotvec(target[:3, :3] @ end[:3, :3].T)))
+
+    feasible = None
+    for _ in range(iterations):
+        jac, end = jacobian(arm, q, offset)
+        point = end[:3, 3] + end[:3, 0] * offset
+        dp = target[:3, 3] - point
+        dr = _rotvec(target[:3, :3] @ end[:3, :3].T)
+        pos_err, rot_err = float(np.linalg.norm(dp)), math.degrees(float(np.linalg.norm(dr)))
+        if pos_err <= pos_tol and rot_err <= rot_tol_deg:
+            feasible = q.copy()
+        if pos_err < pos_tol * 0.25 and rot_err < rot_tol_deg * 0.25:
+            break
+        err = np.concatenate([dp, rot_weight * dr])
+        j = jac.copy()
+        j[3:] *= rot_weight
+        # Freeze outward-moving joints at their bounds, then solve again using
+        # the remaining joints. Clipping an unconstrained step alone can undo
+        # an already good pose and repeatedly push against the same limit.
+        free = np.ones(len(q), dtype=bool)
+        step = np.zeros_like(q)
+        for _active in range(len(q) + 1):
+            jf = j[:, free]
+            step[:] = 0
+            step[free] = jf.T @ np.linalg.solve(jf @ jf.T + damping**2 * np.eye(6), err)
+            outward = free & (((q <= lo + 1e-8) & (step < 0)) |
+                              ((q >= hi - 1e-8) & (step > 0)))
+            if not np.any(outward):
+                break
+            free[outward] = False
+        norm = float(np.linalg.norm(step))
+        if norm > 0.25:
+            step *= 0.25 / norm
+        cost = float(err @ err)
+        # Accept only improving projected steps. A rejected iteration leaves
+        # the best pose intact instead of returning a worse last iterate.
+        accepted = False
+        for scale in (1., .5, .25, .125, .0625, .03125, .015625):
+            candidate = np.clip(q + scale * step, lo, hi)
+            trial = residual(candidate)
+            if float(trial @ trial) < cost - 1e-15:
+                q = candidate
+                accepted = True
+                break
+        if not accepted:
+            break
+    end = fk(arm, q)
+    point = end[:3, 3] + end[:3, 0] * offset
+    pos_err = float(np.linalg.norm(target[:3, 3] - point))
+    rot_err = rotation_error(target[:3, :3], end[:3, :3])
+    ok = pos_err <= pos_tol and rot_err <= rot_tol_deg
+    if not ok and feasible is not None:
+        q = feasible
+        end = fk(arm, q)
+        pos_err = float(np.linalg.norm(target[:3, 3] - (end[:3, 3] + end[:3, 0] * offset)))
+        rot_err = rotation_error(target[:3, :3], end[:3, :3])
+        ok = True
     return IKResult(
         tuple(float(v) for v in q), pos_err, rot_err, ok, bool(clearance_violations(arm, q, offset))
     )
@@ -400,6 +518,8 @@ def line_path(
     offset: float = TCP_OFFSET,
     step_m: float = 0.02,
     step_deg: float = 8.0,
+    pos_tol: float = 0.002,
+    rot_tol_deg: float = 1.0,
 ) -> tuple[list[tuple[float, ...]], str | None]:
     """Joint waypoints that move the grasp point along a straight line to ``target``.
 
@@ -419,7 +539,7 @@ def line_path(
         way = np.eye(4)
         way[:3, :3] = slerp(start[:3, :3], target[:3, :3], t)
         way[:3, 3] = p0 + (target[:3, 3] - p0) * t
-        res = solve(arm, way, q, offset=offset)
+        res = solve(arm, way, q, offset=offset, pos_tol=pos_tol, rot_tol_deg=rot_tol_deg)
         if not res.ok:
             return out, f"the line leaves the arm's reach {t * dist:.3f} m along it"
         if res.collides:

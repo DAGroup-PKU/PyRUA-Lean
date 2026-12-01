@@ -26,10 +26,11 @@ the episode's budget; a tool stops at the step limit.
 
 from __future__ import annotations
 
+import inspect
 import math
 import zlib
 from collections.abc import Sequence
-from functools import partial
+from functools import partial, wraps
 from typing import Any
 
 import numpy as np
@@ -178,6 +179,43 @@ def _command(gripper: Any) -> float | None:
     return None
 
 
+def _joint_hold(primitives: Any, state: dict[str, Any]) -> dict[str, Any]:
+    """Episode-local references; feedback must not move an inactive arm's target."""
+    hold = getattr(primitives, "_joint_hold", None)
+    if hold is None:
+        hold = {"targets": {a: _joints(state, a) for a in ARMS}, "steps": 0}
+        primitives._joint_hold = hold
+    return hold
+
+
+def _joint_motion(function):
+    """Latch achieved joints after explicit motion, including blocked/cancelled moves.
+
+    The other arm retains its reference across tools. A blocked arm must not keep
+    pushing toward its unreachable target while a subsequent tool moves the other.
+    """
+    signature = inspect.signature(function)
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        primitives, arm = bound.arguments["primitives"], bound.arguments["arm"]
+        if arm not in (*ARMS, "both"):
+            return function(*args, **kwargs)
+        hold = _joint_hold(primitives, _obs(primitives)["state"])
+        steps = hold["steps"]
+        try:
+            return function(*args, **kwargs)
+        finally:
+            if hold["steps"] != steps:
+                state = _obs(primitives)["state"]
+                for name in ARMS if arm == "both" else (arm,):
+                    hold["targets"][name] = _joints(state, name)
+
+    return wrapped
+
+
 def _act(
     primitives: Any,
     state: dict[str, Any],
@@ -186,17 +224,18 @@ def _act(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """One native action: the arms named in ``joints`` to those angles, the others held."""
 
+    hold = _joint_hold(primitives, state)
     action: dict[str, list[float]] = {}
     for arm in ARMS:
-        q = joints.get(arm)
-        action[f"{arm}_arm_joint_state"] = [
-            float(v) for v in (q if q is not None else _joints(state, arm))
-        ]
+        if arm in joints:
+            hold["targets"][arm] = [float(v) for v in joints[arm]]
+        action[f"{arm}_arm_joint_state"] = list(hold["targets"][arm])
         g = grips.get(arm)
         if g is None:
             g = _keep(primitives, state, arm)
         _remember(primitives, arm, g)
         action[f"{arm}_ee_joint_state"] = [float(g)]
+    hold["steps"] += 1
     _obs_step, _reward, _done, info = primitives.env.step(action)
     obs = _obs(primitives)
     return obs["state"], (info.get("status") or {}) if isinstance(info, dict) else {}
@@ -374,6 +413,76 @@ def _followable(q: Sequence[float], ways: Sequence[Sequence[float]]) -> list[lis
     return out
 
 
+def _precision_plan(arm, q, target, path, start_joints, pos_tol, rot_tol):
+    """Plan against the requested pose; never substitute a nearby pose.
+
+    Aim inside the requested tolerance to leave tracking margin. Failure to
+    find an IK solution is reported as a solver failure, not proof of physical
+    unreachability. Clearance checks here cover the modeled robot/table only.
+    """
+    res = kin.best_solution(arm, target, q, extra_seeds=[start_joints[arm]],
+                            pos_tol=min(.002, pos_tol / 2),
+                            rot_tol_deg=min(1., rot_tol / 2))
+    if res.collides or res.pos_err_m > pos_tol or res.rot_err_deg > rot_tol:
+        # The tighter solve is a preference for tracking margin, not the
+        # acceptance contract. solve() preserves legacy approximate solutions
+        # unless its bounded refinement meets the supplied tolerances. Retry
+        # with the caller's tolerances so a valid bounded candidate is retained.
+        # Target, joint limits, clearance, path and measured arrival checks stay
+        # unchanged; no fallback is used by legacy non-precision calls.
+        res = kin.best_solution(arm, target, q, extra_seeds=[start_joints[arm]],
+                                pos_tol=pos_tol, rot_tol_deg=rot_tol)
+    info = dict(ik_position_error_m=res.pos_err_m, ik_orientation_error_deg=res.rot_err_deg)
+    if res.collides:
+        info["failure_reason"] = "planned_collision"
+        return [], None, "no collision-free IK solution found (robot/table clearance)", None, info
+    if res.pos_err_m > pos_tol or res.rot_err_deg > rot_tol:
+        info["failure_reason"] = "ik_tolerance_unmet"
+        return [], None, ("no IK solution within requested precision; best residual "
+                         f"{res.pos_err_m:.6f} m / {res.rot_err_deg:.4f} deg"), None, info
+    if path in ("line", "auto"):
+        ways, why = kin.line_path(arm, q, target, pos_tol=pos_tol, rot_tol_deg=rot_tol)
+        if why is None:
+            return _followable(q, ways), "line", None, None, info
+        if path == "line":
+            info["failure_reason"] = "path_unavailable"
+            return [], None, why, None, info
+    if not _joint_path_clear(arm, q, res.q):
+        info["failure_reason"] = "planned_collision"
+        return [], None, "the joint-space swing passes through the table", None, info
+    return _followable(q, [res.q]), "joint", None, None, info
+
+
+def _precision_settle(primitives, state, status, arm, final_q, grip, target, pos_tol, rot_tol):
+    """Keep the joint target until observed TCP meets the requested precision.
+
+    A full window without measurable improvement returns an explicit tracking
+    failure. This is not a collision sensor and must not be labeled confirmed
+    contact. Cancellation and the native episode budget always take precedence.
+    """
+    steps, stalled = 0, 0
+    best = math.inf
+    while True:
+        primitives._check_cancelled()
+        now = kin.fk(arm, _joints(state, arm))
+        dist = float(np.linalg.norm(kin.tcp(now) - target[:3, 3]))
+        turn = kin.rotation_error(now[:3, :3], target[:3, :3])
+        if dist <= pos_tol and turn <= rot_tol:
+            return state, status, steps, None
+        if _spent(status):
+            return state, status, steps, "budget_exhausted"
+        score = max(dist / pos_tol, turn / rot_tol)
+        if score < best - .0001:
+            best, stalled = score, 0
+        else:
+            stalled += 1
+        if stalled >= 12:
+            return state, status, steps, "tracking_stalled"
+        state, status = _act(primitives, state, {arm: final_q}, {arm: grip})
+        steps += 1
+
+
+@_joint_motion
 def move_pose(
     primitives: Any,
     start_joints: dict[str, list[float]],
@@ -384,6 +493,8 @@ def move_pose(
     yaw: float | None = None,
     roll: float | None = None,
     path: str = "auto",
+    position_tolerance_m: float | None = None,
+    orientation_tolerance_deg: float | None = None,
 ) -> dict[str, Any]:
     """Move one arm's grasp point to ``xyz`` and an orientation: the tool behind ``move_to``.
 
@@ -395,8 +506,21 @@ def move_pose(
     last), ``"joint"`` swings the joints straight to the solution, ``"auto"`` takes the line and
     falls back to the swing when the line cannot be followed.  Nothing moves when the target is
     out of reach or the motion would take the arm into the table: the result says why.
+    Explicit pose tolerances enable precise planning and TCP settling against the original
+    requested pose, without near-pose or empty-gripper half-turn substitutions. An omitted
+    tolerance uses the legacy arrival threshold for that component. Tracking stalls, budget
+    exhaustion and planning failures return reached=False with failure_reason.
     """
 
+    precision = position_tolerance_m is not None or orientation_tolerance_deg is not None
+    pos_tol = ARRIVE_M if position_tolerance_m is None else position_tolerance_m
+    rot_tol = ARRIVE_DEG if orientation_tolerance_deg is None else orientation_tolerance_deg
+    try:
+        pos_tol, rot_tol = float(pos_tol), float(rot_tol)
+    except (TypeError, ValueError):
+        return {"error": "pose tolerances must be finite positive numbers"}
+    if not (math.isfinite(pos_tol) and pos_tol > 0 and math.isfinite(rot_tol) and rot_tol > 0):
+        return {"error": "pose tolerances must be finite positive numbers"}
     if arm not in ARMS:
         return {"error": "arm must be 'left' or 'right'"}
     if path not in ("auto", "line", "joint"):
@@ -419,14 +543,20 @@ def move_pose(
     empty = _opening(state, arm) >= OPEN_FOR_HALF_TURN and grip != 0.0
     options = []
     first_why: str | None = None
-    for t in (target, flipped) if empty else (target,):
-        ways, taken, why, note = _plan(arm, q, t, path, start_joints)
+    first_info = {}
+    for t in (target, flipped) if empty and not precision else (target,):
+        if precision:
+            ways, taken, why, note, info = _precision_plan(arm, q, t, path, start_joints, pos_tol, rot_tol)
+        else:
+            ways, taken, why, note = _plan(arm, q, t, path, start_joints)
+            info = {}
         if why is None:
             travel = float(np.sum(np.abs(np.asarray(ways[-1]) - np.asarray(q))))
             # an exact solution beats a near miss
-            options.append((note is not None, travel, ways, taken, t, note))
+            options.append((note is not None, travel, ways, taken, t, note, info))
         elif first_why is None or first_why.startswith("out of reach"):
             first_why = why
+            first_info = info
     result: dict[str, Any] = {
         "arm": arm,
         "target_xyz": [round(v, 4) for v in xyz],
@@ -439,7 +569,10 @@ def move_pose(
         "steps_used": 0,
         "path": None,
     }
+    if precision:
+        result.update(position_tolerance_m=pos_tol, orientation_tolerance_deg=rot_tol, target_xyz=list(xyz))
     if not options:
+        result.update(first_info)
         if first_why and first_why.startswith("out of reach"):
             alts = _alternatives(arm, q, xyz, want, start_joints)
             first_why += (
@@ -459,7 +592,8 @@ def move_pose(
             ik_error=first_why,
         )
         return result
-    _near, _travel, ways, taken, goal, note = min(options, key=lambda o: (o[0], o[1]))
+    _near, _travel, ways, taken, goal, note, info = min(options, key=lambda o: (o[0], o[1]))
+    result.update(info)
     result["path"] = taken
     if goal is flipped:
         half = (
@@ -478,15 +612,24 @@ def move_pose(
         if _spent(status):
             break
     final_q = ways[-1]
-    for _ in range(SETTLE_ACTIONS):
-        if _spent(status):
-            break
-        err = max(abs(a - b) for a, b in zip(_joints(state, arm), final_q, strict=True))
-        if err < 0.01:
-            break
-        primitives._check_cancelled()
-        state, status = _act(primitives, state, {arm: final_q}, {arm: grip})
-        steps += 1
+    failure_reason = None
+    if precision:
+        planned_pose = kin.fk(arm, final_q)
+        result.update(ik_position_error_m=float(np.linalg.norm(kin.tcp(planned_pose) - target[:3, 3])),
+                      ik_orientation_error_deg=kin.rotation_error(planned_pose[:3, :3], target[:3, :3]))
+        state, status, extra_steps, failure_reason = _precision_settle(
+            primitives, state, status, arm, final_q, grip, target, pos_tol, rot_tol)
+        steps += extra_steps
+    else:
+        for _ in range(SETTLE_ACTIONS):
+            if _spent(status):
+                break
+            err = max(abs(a - b) for a, b in zip(_joints(state, arm), final_q, strict=True))
+            if err < 0.01:
+                break
+            primitives._check_cancelled()
+            state, status = _act(primitives, state, {arm: final_q}, {arm: grip})
+            steps += 1
     q_now = _joints(state, arm)
     now = _pose_summary(arm, q_now)
     dist = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(arm, q_now))) - np.asarray(xyz)))
@@ -496,7 +639,7 @@ def move_pose(
         final_angles={k: now[k] for k in ("pitch", "yaw", "roll")},
         dist_to_target_m=round(dist, 4),
         orientation_error_deg=round(turn, 1),
-        reached=bool(dist <= ARRIVE_M and turn <= ARRIVE_DEG),
+        reached=bool(dist <= pos_tol and turn <= rot_tol),
         steps_used=steps,
         ik_error=None,
     )
@@ -504,7 +647,16 @@ def move_pose(
     # at the grasp point (a press stalled 1.5 cm short read as no lag at all)
     planned = kin.tcp(kin.fk(arm, final_q))
     lag_m = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(arm, q_now))) - planned))
-    if lag_m > 0.005 and not _spent(status):
+    if precision:
+        result.update(failure_reason=failure_reason, tracking_position_error_m=lag_m,
+                      tracking_orientation_error_deg=kin.rotation_error(
+                          kin.fk(arm, q_now)[:3, :3], kin.fk(arm, final_q)[:3, :3]),
+                      dist_to_target_m=dist, orientation_error_deg=turn,
+                      final_xyz=[float(v) for v in kin.tcp(kin.fk(arm, q_now))])
+        # Do not equate a servo plateau with a proven physical collision.
+        if failure_reason == "tracking_stalled":
+            result["note"] = "joint tracking stalled; contact or actuator limits are possible, not confirmed"
+    elif lag_m > 0.005 and not _spent(status):
         result["blocked"] = "the arm stopped short of the planned pose: something is in the way"
     return result
 
@@ -532,14 +684,13 @@ def grip(
             return {"error": "opening is for an open command, between 0 (excluded) and 1"}
         command = opening
     state = _obs(primitives)["state"]
-    hold = {a: _joints(state, a) for a in ARMS}  # both arms keep the joints they had
     before = _opening(state, arm)
     steps = 0
     status: dict[str, Any] = {}
     last = before
     for _ in range(GRIP_MAX_ACTIONS):
         primitives._check_cancelled()
-        state, status = _act(primitives, state, hold, {arm: command})
+        state, status = _act(primitives, state, {}, {arm: command})
         steps += 1
         now = _opening(state, arm)
         if steps >= 2 and abs(now - last) < GRIP_STILL:
@@ -563,6 +714,7 @@ def grip(
     }
 
 
+@_joint_motion
 def home(
     primitives: Any,
     start_joints: dict[str, list[float]],
@@ -1291,6 +1443,8 @@ SPECS: dict[str, dict[str, Any]] = {
                 "yaw": {"type": "number"},
                 "roll": {"type": "number"},
                 "path": {"type": "string", "enum": ["auto", "line", "joint"]},
+                "position_tolerance_m": {"type": "number", "exclusiveMinimum": 0},
+                "orientation_tolerance_deg": {"type": "number", "exclusiveMinimum": 0},
             },
             "required": ["xyz"],
         },

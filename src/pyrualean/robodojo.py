@@ -138,7 +138,7 @@ class Move:
     orientation_error_deg: how far the final orientation is from the one asked
         (the angles passed, the others as they were).
     pitch / yaw / roll: the orientation the gripper ended with, degrees.
-    reached: within 0.01 m and 5 degrees of the target.
+    reached: within the explicitly requested tolerances, or legacy 0.01 m / 5 degrees.
     path: ``"line"`` (the grasp point moved along a straight line),
         ``"joint"`` (the joints swung straight to the solution) or None
         (nothing moved).
@@ -171,6 +171,13 @@ class Move:
     blocked: bool
     steps_used: int
     truncated: bool
+    failure_reason: str | None = None
+    position_tolerance_m: float | None = None
+    orientation_tolerance_deg: float | None = None
+    ik_position_error_m: float | None = None
+    ik_orientation_error_deg: float | None = None
+    tracking_position_error_m: float | None = None
+    tracking_orientation_error_deg: float | None = None
 
 
 @dataclass(frozen=True)
@@ -604,6 +611,14 @@ class RobodojoRobot(RobotBase):
     SUMMARY_KEYS: ClassVar[tuple[str, ...]] = (
         "success",
         "reached",
+        "failure_reason",
+        "position_tolerance_m",
+        "orientation_tolerance_deg",
+        "ik_position_error_m",
+        "ik_orientation_error_deg",
+        "tracking_position_error_m",
+        "tracking_orientation_error_deg",
+        "note",
         "dist_to_target_m",
         "orientation_error_deg",
         "final_xyz",
@@ -921,6 +936,8 @@ class RobodojoRobot(RobotBase):
         yaw: float | None = None,
         roll: float | None = None,
         path: str = "auto",
+        position_tolerance_m: float | None = None,
+        orientation_tolerance_deg: float | None = None,
     ) -> Move:
         """Move one arm's grasp point to a world position, with an orientation.
 
@@ -951,8 +968,14 @@ class RobodojoRobot(RobotBase):
             path: ``"auto"`` (default), ``"line"`` (straight line or nothing)
                 or ``"joint"`` (swing the joints: fewer actions, but the grasp
                 point does not follow a line: not near objects).
+            position_tolerance_m / orientation_tolerance_deg: optional positive
+                arrival tolerances. Setting either enables precision mode: no
+                nearby-pose substitution; wait for measured TCP convergence.
+                The omitted component defaults to 0.01 m or 5 degrees. Failure
+                to plan or track, cancellation, and the native episode budget
+                can end the call without arrival; check reached/failure_reason.
         Returns:
-            Move; test ``reached`` (within 0.01 m and 5 degrees).  ``blocked``
+            Move; test ``reached`` (requested tolerances, otherwise 0.01 m / 5 degrees).  ``blocked``
             means the arm was stopped by something on the way.
         Raises:
             ValueError: a malformed argument (nothing is sent).
@@ -967,6 +990,12 @@ class RobodojoRobot(RobotBase):
             angle = _angle(value, name)
             if angle is not None:
                 kwargs[name] = angle
+        for name, value in (("position_tolerance_m", position_tolerance_m),
+                            ("orientation_tolerance_deg", orientation_tolerance_deg)):
+            if value is not None:
+                if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{name} must be a finite positive number")
+                kwargs[name] = float(value)
         return self._stateful("move_pose", kwargs, lambda p: self._move(arm, target, p))
 
     def set_gripper(self, arm: str, gripper: int, opening: float | None = None) -> Gripper:
@@ -1080,6 +1109,13 @@ class RobodojoRobot(RobotBase):
             blocked=bool(p.get("blocked")),
             steps_used=int(p.get("steps_used", 0)),
             truncated=self._latest_state().truncated,
+            failure_reason=p.get("failure_reason"),
+            position_tolerance_m=p.get("position_tolerance_m"),
+            orientation_tolerance_deg=p.get("orientation_tolerance_deg"),
+            ik_position_error_m=p.get("ik_position_error_m"),
+            ik_orientation_error_deg=p.get("ik_orientation_error_deg"),
+            tracking_position_error_m=p.get("tracking_position_error_m"),
+            tracking_orientation_error_deg=p.get("tracking_orientation_error_deg"),
         )
 
     def _state_from_envelope(self, envelope: dict[str, Any]) -> State:
