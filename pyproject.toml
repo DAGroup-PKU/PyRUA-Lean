@@ -37,6 +37,13 @@ robocoliseum = [
     "ik_solver @ https://github.com/AgibotTech/genie_sim/raw/a2bbec0c0e2d05f7cb5c13c9a75bcbc16ea229be/3rdparty/ik_solver-0.4.3-cp311-cp311-linux_x86_64.whl ; python_version == '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "ik_solver @ https://github.com/AgibotTech/genie_sim/raw/a2bbec0c0e2d05f7cb5c13c9a75bcbc16ea229be/3rdparty/ik_solver-0.4.3-cp312-cp312-linux_x86_64.whl ; python_version == '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
+perception = [
+    "numpy",
+    "pillow",
+    "scipy",
+    "timm",
+    "safetensors",
+]
 dev = [
     "build>=1.2",
     "pytest>=8.0",
@@ -62,7 +69,14 @@ pyrualean = "pyrualean.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-pyrualean = ["knowledge/*.md", "codex-catalog-gpt-6-astra-fallback.json", "hosts/robocoliseum_ik/*"]
+pyrualean = [
+    "knowledge/*.md",
+    "codex-catalog-gpt-6-astra-fallback.json",
+    "hosts/robocoliseum_ik/*",
+    "hosts/robodojo_collision/calibration/*",
+    "hosts/hang_mugs_collision/calibration/*",
+    "hang_mugs_assets/*",
+]
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]

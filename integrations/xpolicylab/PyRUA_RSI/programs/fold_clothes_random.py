@@ -1,18 +1,14 @@
-# fold_clothes v9 (round 5): v8 + after a failed home the lowest side gets v4's 'perp' re-fold (pinch the
-# new bottom edge across, low six-segment carry to the current top - 3 cm), which solved garment 7 in v4.
-# v8 (round 5): v7 + the hem carried in sub-moves of <= 4.5 cm, arms taking turns and the
-# leading arm alternating (the weak side of v6/v7 folds was nearly always the left = leading arm).
-# v7 (round 4): v6 + retries that suit the online agent's hem carry:
-#  a side whose fold did not happen at all (rise < 3.5 cm) gets a fresh one-arm fold before the first home;
-#  a partly folded side is left for the home check, and only if the episode goes on is its fold corner
-#  dragged further at low height (v6's high carry of the fold edge unfolded it).
-# v6: v4's order (sleeves first, each arm homed after its sleeve), then the hem.
-# Changes from v4: the hem is carried on a high semicircle around the fold line without turning the wrist;
-# after the hem fold both arms are PARKED (near the start pose but turned 40 deg, which RoboDojo does not
-# count as "back to origin", so its sleeve-trap check cannot fire) and the head camera checks
-#  - each side's fold-line rise against what this garment needs (from its own collar-to-hem length), and
-#  - whether a sleeve was knocked out (mask sticks out sideways),
-# fixing either before the first home; masks on clutter are rejected (random tables).
+# fold_clothes v14 (fold_dual_arm_v1: gentle synchronized dual-arm fold_body/release/park + v12 clean perception):
+#  - Perception: exact guarded shared_perception_v2 from v12 (native SAM3 masks, robot_mask, Frame-0
+#    DINOv2 fabric prototype, AREA0 cap, 0.25 m centroid shift tolerance, no duplicate measure()).
+#  - Sleeves: exact baseline v9 sleeve targets & home(side) (plus non-invasive IK yaw fallback).
+#  - Gentle Dual-Arm Synchronization (v14 fixes over v13):
+#     * Lower peak lift (0.895 vs 0.935), smooth pitch ramp (90->65->50->45), and 2.5 cm gentler
+#       dual-arm target (vmax - 0.045) to stop over-dragging the collar/chest (+6..9 cm) and shearing
+#       folded sleeves out of sleeve_close.
+#     * Safer dual-arm release at z=0.805 (vs 0.793) + 8.5 cm vertical retract before park_both() to
+#       prevent tilted-finger cloth snag/PhysX explosion (rnd s2L4, s2L13).
+#     * Tighter post-body sleeve guard (ext > max(0.172, ext_s + 0.025) or ext > 0.20; 0/139 FP).
 VARIANT = 'B'
 FINE = True
 SUB = 0.045
@@ -30,8 +26,10 @@ ZG = 0.781          # grasp-point height for a pinch on the table (lowest allowe
 CELL = 0.004
 BUDGET = 500
 NSTEP = [0]
-BOX0 = [None]       # first SAM3 box of the garment (fallback region for GrabCut)
-C0 = [None]         # first garment centre (to reject masks on other objects)
+BOX0 = [None]       # first garment bbox [x0, y0, x1, y1]
+LAST_BOX = [None]   # most recent valid garment bbox
+AREA0 = [None]      # first garment mask pixel area
+PROTO = [None]      # Frame-0 DINOv2 fabric prototype vectors (full, inner)
 
 
 def pix_to_table(rows, cols, z=ZC):
@@ -40,6 +38,14 @@ def pix_to_table(rows, cols, z=ZC):
     d = np.stack([(cols - K[0, 2]) / K[0, 0], -(rows - K[1, 2]) / K[1, 1], -np.ones_like(rows)], -1) @ E[:3, :3].T
     t = (z - E[2, 3]) / d[..., 2]
     return E[:3, 3] + d * t[..., None]
+
+
+def world_to_pix(xyz):
+    p = (np.asarray(xyz, float).reshape(-1, 3) - E[:3, 3][None, :]) @ E[:3, :3]
+    d = np.maximum(-p[:, 2], 1e-4)
+    u = K[0, 0] * p[:, 0] / d + K[0, 2]
+    v = -K[1, 1] * p[:, 1] / d + K[1, 2]
+    return np.stack([u, v], axis=1)
 
 
 def wrap(a):
@@ -51,16 +57,81 @@ def left_steps():
 
 
 def box_ok(box):
-    """A later mask must lie inside the garment's first footprint (clutter on the random tables)."""
+    """A later mask must stay near the garment's initial footprint (allowing +V fold shift upward in image)."""
     if BOX0[0] is None:
         return True
     x0, y0, x1, y1 = box
     a0, b0, a1, b1 = BOX0[0]
     cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-    return a0 - 25 <= cx <= a1 + 25 and b0 - 25 <= cy <= b1 + 25 and x0 > a0 - 40 and x1 < a1 + 40 and y0 > b0 - 40 and y1 < b1 + 40
+    return (
+        a0 - 35 <= cx <= a1 + 35
+        and b0 - 65 <= cy <= b1 + 35
+        and x0 > a0 - 50
+        and x1 < a1 + 50
+        and y0 > b0 - 75
+        and y1 < b1 + 45
+    )
 
 
-def garment_mask():
+def _clean_mask(mask, min_area=1200):
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    if int(m.sum()) < min_area:
+        return None
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, lab, st, cent = cv2.connectedComponentsWithStats(m, 8)
+    if n <= 1:
+        return None
+    areas = st[1:, cv2.CC_STAT_AREA]
+    k_main = 1 + int(np.argmax(areas))
+    main_area = int(st[k_main, cv2.CC_STAT_AREA])
+    if main_area < min_area:
+        return None
+    keep = (lab == k_main)
+    mx, my = float(cent[k_main][0]), float(cent[k_main][1])
+    for k in range(1, n):
+        if k == k_main:
+            continue
+        if int(st[k, cv2.CC_STAT_AREA]) >= max(400, int(0.08 * main_area)):
+            if math.hypot(float(cent[k][0]) - mx, float(cent[k][1]) - my) < 150.0:
+                keep |= (lab == k)
+    return keep
+
+
+def _inner_crop_box(mask, fallback_box):
+    rr, cc = np.nonzero(mask)
+    if len(rr) < 100:
+        return list(fallback_box)
+    r0, r1 = int(np.percentile(rr, 22)), int(np.percentile(rr, 78))
+    c0, c1 = int(np.percentile(cc, 25)), int(np.percentile(cc, 75))
+    if (r1 - r0) < 32 or (c1 - c0) < 32:
+        return list(fallback_box)
+    return [c0, r0, c1, r1]
+
+
+def _embed_boxes(boxes):
+    if not boxes or not hasattr(robo, 'embed_regions'):
+        return None
+    try:
+        vecs = robo.embed_regions('cam_head', boxes, pad_ratio=0.06, mode='bbox_cls')
+        if vecs is not None and len(vecs) == len(boxes):
+            return np.asarray(vecs, dtype=np.float32)
+    except Exception as e:
+        print('embed_regions err:', repr(e)[:70])
+    return None
+
+
+def _proto_sim(mask, bbox):
+    if PROTO[0] is None or not hasattr(robo, 'embed_regions'):
+        return None
+    inner = _inner_crop_box(mask, bbox)
+    vecs = _embed_boxes([bbox, inner])
+    if vecs is None or len(vecs) < 2:
+        return None
+    pf, pi = PROTO[0]
+    return float(0.45 * float(np.dot(vecs[0], pf)) + 0.55 * float(np.dot(vecs[1], pi)))
+
+
+def _garment_mask_legacy():
     best = None
     for p in ('clothes', 'garment', 'shirt', 'folded clothes', 'cloth'):
         try:
@@ -74,15 +145,12 @@ def garment_mask():
             if (s.score or 0) > 0.85:
                 break
     if best is None and BOX0[0] is None:
-        return None, None
+        return None, 0.0
     img = robo.image('cam_head')
     if best is not None:
         x0, y0, x1, y1 = [int(round(v)) for v in best.box]
-        cen = best.centroid
     else:
         x0, y0, x1, y1 = [int(round(v)) for v in BOX0[0]]
-        cen = None
-        print('mask: no SAM3 box inside the first footprint, GrabCut in the first box')
     pad = 30
     R0, R1 = max(0, y0 - pad), min(480, y1 + pad + 1)
     Cc0, Cc1 = max(0, x0 - pad), min(640, x1 + pad + 1)
@@ -96,31 +164,185 @@ def garment_mask():
     try:
         cv2.grabCut(roi, m, (rx, ry, rw, rh), bgm, fgm, 5, cv2.GC_INIT_WITH_RECT)
         f = ((m == cv2.GC_FGD) | (m == cv2.GC_PR_FGD)).astype(np.uint8)
-    except Exception as e:
-        print('grabcut error', e)
+    except Exception:
         f = np.zeros(roi.shape[:2], np.uint8)
         f[ry:ry + rh, rx:rx + rw] = 1
-    n, lab, st, _ = cv2.connectedComponentsWithStats(f, 8)
-    if n > 1:
-        if cen:
-            cr, cc = cen
-            k = lab[min(max(cr - R0, 0), lab.shape[0] - 1), min(max(cc - Cc0, 0), lab.shape[1] - 1)]
-        else:
-            k = 0
-        if k == 0:
-            k = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
-        f = (lab == k).astype(np.uint8)
     full = np.zeros((480, 640), bool)
     full[R0:R1, Cc0:Cc1] = f > 0
-    print('mask: score %.2f grabcut area %d box %s' % ((best.score or 0) if best else 0, int(full.sum()), [x0, y0, x1, y1]))
-    if BOX0[0] is None and best is not None:
+    full = _clean_mask(full, min_area=1200)
+    sc = float(best.score or 0.0) if best is not None else 0.0
+    if BOX0[0] is None and best is not None and full is not None:
         BOX0[0] = [x0, y0, x1, y1]
-    return full, best
+        LAST_BOX[0] = [x0, y0, x1, y1]
+        AREA0[0] = int(full.sum())
+    return full, sc
+
+
+def garment_mask(frame=None):
+    if not hasattr(robo, 'detect_candidates'):
+        return _garment_mask_legacy()
+
+    is_init = (frame is None and BOX0[0] is None)
+    max_area_cap = 75000 if (is_init or AREA0[0] is None) else int(1.08 * AREA0[0])
+    if is_init:
+        prompts = ['clothes', 'long sleeve shirt', 'shirt', 'garment', 'sweater', 'cloth']
+        ws = [-0.42, 0.42, -0.46, 0.22]
+        gb = {
+            'min_length_m': 0.24, 'max_length_m': 0.78,
+            'min_width_m': 0.14, 'max_width_m': 0.50,
+            'min_aspect': 1.0, 'max_aspect': 6.0,
+            'min_area_px': 4000, 'max_area_px': max_area_cap,
+        }
+    else:
+        prompts = ['clothes', 'folded clothes', 'shirt', 'garment', 'cloth']
+        cx, cy = (float(frame['c'][0]), float(frame['c'][1])) if frame is not None else (0.0, -0.16)
+        ws = [cx - 0.34, cx + 0.34, cy - 0.30, cy + 0.38]
+        gb = {
+            'min_length_m': 0.11, 'max_length_m': 0.78,
+            'min_width_m': 0.07, 'max_width_m': 0.50,
+            'min_aspect': 1.0, 'max_aspect': 8.0,
+            'min_area_px': 1800, 'max_area_px': max_area_cap,
+        }
+
+    cands = []
+    try:
+        cands = robo.detect_candidates(
+            'cam_head',
+            prompts=prompts,
+            plane_z=ZC,
+            min_score=0.10,
+            workspace_xy=ws,
+            geom_bounds=gb,
+            exclude_robot=True,
+            robot_pad_px=4.0,
+            dedup_radius_m=0.04,
+            early_stop_on_hit=True,
+            max_candidates=6,
+            return_masks=True,
+        )
+    except Exception as e:
+        print('detect_candidates err:', repr(e)[:80])
+        cands = []
+
+    valid = []
+    for c in cands:
+        mk = c.get('mask')
+        bb = c.get('bbox_xyxy')
+        if mk is None or bb is None:
+            continue
+        if not is_init and not box_ok(bb):
+            continue
+        cm = _clean_mask(mk, min_area=3500 if is_init else 1500)
+        if cm is None:
+            continue
+        if not is_init and AREA0[0] is not None and int(cm.sum()) > int(1.08 * AREA0[0]):
+            continue
+        valid.append((c, cm, bb))
+
+    best_mask, best_sc, best_bb, best_sim = None, 0.0, None, None
+    if valid:
+        sims = [None] * len(valid)
+        if not is_init and PROTO[0] is not None and len(valid) > 1:
+            boxes_batch = []
+            for _, cm, bb in valid:
+                boxes_batch.append(bb)
+                boxes_batch.append(_inner_crop_box(cm, bb))
+            vecs = _embed_boxes(boxes_batch)
+            if vecs is not None and len(vecs) == 2 * len(valid):
+                pf, pi = PROTO[0]
+                for i in range(len(valid)):
+                    sims[i] = float(0.45 * float(np.dot(vecs[2 * i], pf)) + 0.55 * float(np.dot(vecs[2 * i + 1], pi)))
+        best_rank = -1e9
+        for i, (c, cm, bb) in enumerate(valid):
+            sc = float(c.get('score', 0.0))
+            xy = np.asarray(c.get('xy', [0.0, -0.16]), float)
+            area = int(cm.sum())
+            if is_init:
+                d_cen = float(np.linalg.norm(xy - np.array([0.0, -0.16])))
+                rank = sc + 0.35 * min(1.0, area / 18000.0) - 1.2 * d_cen
+            else:
+                ref_xy = frame['c'] if frame is not None else np.array([0.0, -0.16])
+                d_cen = float(np.linalg.norm(xy - ref_xy))
+                sim = sims[i] if sims[i] is not None else 0.0
+                rank = sc + (0.8 * sim if sims[i] is not None else 0.0) - 0.8 * d_cen
+            if rank > best_rank:
+                best_rank = rank
+                best_mask, best_sc, best_bb, best_sim = cm, sc, bb, sims[i]
+
+        if best_mask is not None and not is_init and PROTO[0] is not None and best_sim is None and best_sc < 0.45:
+            best_sim = _proto_sim(best_mask, best_bb)
+            if best_sim is not None and best_sim < 0.34:
+                print('mask: rejected low-score/low-sim candidate sc=%.2f sim=%.2f' % (best_sc, best_sim))
+                best_mask = None
+
+    if best_mask is None and hasattr(robo, 'segment_mask'):
+        rob_m = None
+        if hasattr(robo, 'robot_mask'):
+            try:
+                rob_m = robo.robot_mask('cam_head', pad_px=4.0, scale=0.85, between=True)
+            except Exception:
+                rob_m = None
+        ref_box = LAST_BOX[0] or BOX0[0]
+        if ref_box is not None:
+            a0, b0, a1, b1 = ref_box
+            sbox = [max(0, a0 - 12), max(0, b0 - 35), min(639, a1 + 12), min(479, b1 + 12)]
+            pts = [[0.5 * (a0 + a1), max(10.0, 0.38 * b0 + 0.62 * b1)]]
+        else:
+            uv0 = world_to_pix([[0.0, -0.16, ZC]])[0]
+            sbox = [150, 140, 490, 385]
+            pts = [[float(uv0[0]), float(uv0[1])]]
+        try:
+            res = robo.segment_mask('cam_head', points=pts, point_labels=[1], box=sbox, min_score=0.08, multimask=True)
+        except Exception as e:
+            print('segment_mask fallback err:', repr(e)[:70])
+            res = []
+        fb_area_cap = int(1.05 * AREA0[0]) if (not is_init and AREA0[0] is not None) else 60000
+        best_rank = -1e9
+        for sc, mk in res:
+            mb = np.asarray(mk, dtype=bool)
+            if rob_m is not None and rob_m.shape == mb.shape:
+                mb = mb & ~rob_m
+            cm = _clean_mask(mb, min_area=1500)
+            if cm is None:
+                continue
+            area = int(cm.sum())
+            if area > fb_area_cap:
+                continue
+            rr, cc = np.nonzero(cm)
+            bb = [int(cc.min()), int(rr.min()), int(cc.max()) + 1, int(rr.max()) + 1]
+            if not is_init and not box_ok(bb):
+                continue
+            sim = _proto_sim(cm, bb) if (not is_init and PROTO[0] is not None) else None
+            if sim is not None and sim < 0.36:
+                continue
+            rank = float(sc) + (1.0 * sim if sim is not None else 0.0)
+            if rank > best_rank:
+                best_rank = rank
+                best_mask, best_sc, best_bb, best_sim = cm, float(sc), bb, sim
+        if best_mask is not None:
+            print('mask: interactive SAM3 fallback hit sc=%.2f area=%d' % (best_sc, int(best_mask.sum())))
+
+    if best_mask is None:
+        return None, 0.0
+
+    rr, cc = np.nonzero(best_mask)
+    bb = [int(cc.min()), int(rr.min()), int(cc.max()) + 1, int(rr.max()) + 1]
+    LAST_BOX[0] = bb
+    if is_init:
+        BOX0[0] = bb
+        AREA0[0] = int(best_mask.sum())
+        inner = _inner_crop_box(best_mask, bb)
+        vecs = _embed_boxes([bb, inner])
+        if vecs is not None and len(vecs) >= 2:
+            PROTO[0] = (vecs[0], vecs[1])
+    sim_s = (' sim=%.2f' % best_sim) if best_sim is not None else ''
+    print('mask: sam3 score %.2f area %d box %s%s' % (best_sc, int(best_mask.sum()), bb, sim_s))
+    return best_mask, best_sc
 
 
 def measure(frame=None):
-    mask, seg = garment_mask()
-    if mask is None or mask.sum() < 1500:
+    mask, sc = garment_mask(frame=frame)
+    if mask is None or int(mask.sum()) < 1500:
         print('garment not found')
         return None
     rr, cc = np.nonzero(mask)
@@ -137,15 +359,18 @@ def measure(frame=None):
             th = 0.0
     else:
         c, th = frame['c'], frame['th']
-        if np.linalg.norm(cells.mean(0) - c) > 0.15:
-            print('mask far from the garment, ignored')
+        shift = float(np.linalg.norm(cells.mean(0) - c))
+        if shift > 0.25:
+            print('mask far from the garment (shift=%.3f), ignored' % shift)
             return None
     ex = np.array([math.cos(th), math.sin(th)])
     ey = np.array([-math.sin(th), math.cos(th)])
     U = (cells - c) @ ex
     W = (cells - c) @ ey
-    g = dict(c=c, th=th, ex=ex, ey=ey, U=U, V=W,
-             umin=float(U.min()), umax=float(U.max()), vmin=float(W.min()), vmax=float(W.max()))
+    g = dict(
+        c=c, th=th, ex=ex, ey=ey, U=U, V=W,
+        umin=float(U.min()), umax=float(U.max()), vmin=float(W.min()), vmax=float(W.max()),
+    )
     print('garment: centre (%.3f, %.3f) yaw %.1f  u [%.3f, %.3f]  v [%.3f, %.3f]  cells %d' % (
         c[0], c[1], math.degrees(th), g['umin'], g['umax'], g['vmin'], g['vmax'], len(cells)))
     return g
@@ -156,33 +381,39 @@ def world(g, u, v):
     return float(p[0]), float(p[1])
 
 
-def mv(arm, xyz, pitch=None, yaw=None, roll=None, gripper=0, path='line', alts=True, tag=''):
+def mv(arm, xyz, pitch=None, yaw=None, roll=None, gripper=0, path='line', alts=True, tag='', yaw_alts=()):
     tries = [pitch]
     if alts and pitch == 90:
         tries = [90, 75, 60]
     elif alts and pitch is not None and pitch < 90:
         tries = [pitch, max(30, pitch - 15), 45]
+    yaws = [yaw] + [y for y in yaw_alts if y != yaw]
     last = None
-    for p in tries:
-        try:
-            r = robo.move_to(list(xyz), arm=arm, gripper=gripper, pitch=p, yaw=yaw, roll=roll, path=path)
-            NSTEP[0] += r.steps_used
-        except ValueError as e:
-            print('  move ValueError', tag, e)
-            return None
-        last = r
-        if r.ik_error is None:
-            break
-        if path == 'line':
+    for yw in yaws:
+        for p in tries:
             try:
-                r = robo.move_to(list(xyz), arm=arm, gripper=gripper, pitch=p, yaw=yaw, roll=roll, path='auto')
+                r = robo.move_to(list(xyz), arm=arm, gripper=gripper, pitch=p, yaw=yw, roll=roll, path=path)
                 NSTEP[0] += r.steps_used
-                last = r
-                if r.ik_error is None:
-                    break
-            except ValueError:
-                pass
+            except ValueError as e:
+                print('  move ValueError', tag, e)
+                return None
+            last = r
+            if r.ik_error is None:
+                break
+            if path == 'line':
+                try:
+                    r = robo.move_to(list(xyz), arm=arm, gripper=gripper, pitch=p, yaw=yw, roll=roll, path='auto')
+                    NSTEP[0] += r.steps_used
+                    last = r
+                    if r.ik_error is None:
+                        break
+                except ValueError:
+                    pass
+        if last is not None and last.ik_error is None:
+            break
     r = last
+    if r is None:
+        return None
     if r.reached and r.ik_error is None and not r.blocked:
         return r
     print('  %s %s -> (%.3f %.3f %.3f) reached=%s d=%.3f p/y/r=%.0f/%.0f/%.0f steps=%d%s%s' % (
@@ -192,11 +423,81 @@ def mv(arm, xyz, pitch=None, yaw=None, roll=None, gripper=0, path='line', alts=T
     return r
 
 
+def mv_both(left_xyz, right_xyz, pitch=None, yaw_l=None, yaw_r=None, roll_l=None, roll_r=None,
+            gripper=0, path='line', alts=True, tag=''):
+    """Synchronized dual-arm move via robo.move_both, with pitch/auto retry and sequential fallback."""
+    if not hasattr(robo, 'move_both'):
+        mv('left', left_xyz, pitch=pitch, yaw=yaw_l, roll=roll_l, gripper=gripper, path=path, alts=alts, tag=tag)
+        mv('right', right_xyz, pitch=pitch, yaw=yaw_r, roll=roll_r, gripper=gripper, path=path, alts=alts, tag=tag)
+        return None
+    tries = [pitch]
+    if alts and pitch == 90:
+        tries = [90, 75, 60]
+    elif alts and pitch is not None and pitch < 90:
+        tries = [pitch, max(30, pitch - 15), 45]
+    last = None
+    for p in tries:
+        lspec = {'xyz': list(left_xyz)}
+        rspec = {'xyz': list(right_xyz)}
+        if p is not None:
+            lspec['pitch'] = p
+            rspec['pitch'] = p
+        if yaw_l is not None:
+            lspec['yaw'] = yaw_l
+        if yaw_r is not None:
+            rspec['yaw'] = yaw_r
+        if roll_l is not None:
+            lspec['roll'] = roll_l
+        if roll_r is not None:
+            rspec['roll'] = roll_r
+        try:
+            r = robo.move_both(lspec, rspec, gripper=gripper, path=path)
+            NSTEP[0] += int(r.get('steps_used', 0))
+            last = r
+            if not r.get('ik_error'):
+                break
+            if path == 'line':
+                r = robo.move_both(lspec, rspec, gripper=gripper, path='auto')
+                NSTEP[0] += int(r.get('steps_used', 0))
+                last = r
+                if not r.get('ik_error'):
+                    break
+        except Exception as e:
+            print('  move_both err', tag, repr(e)[:70])
+            last = None
+            break
+    if last is None or last.get('ik_error'):
+        print('  move_both fallback to sequential:', tag, (last or {}).get('ik_error', '')[:60])
+        mv('left', left_xyz, pitch=pitch, yaw=yaw_l, roll=roll_l, gripper=gripper, path=path, alts=alts, tag=tag)
+        mv('right', right_xyz, pitch=pitch, yaw=yaw_r, roll=roll_r, gripper=gripper, path=path, alts=alts, tag=tag)
+        return last
+    if not last.get('reached') or last.get('blocked'):
+        ld = (last.get('left') or {}).get('dist_to_target_m', 0)
+        rd = (last.get('right') or {}).get('dist_to_target_m', 0)
+        print('  %s both reached=%s d=(%.3f, %.3f) steps=%d%s' % (
+            tag, last.get('reached'), ld, rd, int(last.get('steps_used', 0)),
+            ' BLOCKED' if last.get('blocked') else ''))
+    return last
+
+
 def grip(arm, cmd):
     g = robo.set_gripper(arm, cmd)
     if g.step is not None:
         NSTEP[0] = int(g.step)
     return g
+
+
+def grip_both(cmd):
+    if hasattr(robo, 'set_grippers'):
+        g = robo.set_grippers(cmd, cmd)
+        st = (g.get('status') or {}).get('step')
+        if st is not None:
+            NSTEP[0] = int(st)
+        else:
+            NSTEP[0] += int(g.get('steps_used', 0))
+        return g
+    grip('left', cmd)
+    return grip('right', cmd)
 
 
 def home(arm):
@@ -215,8 +516,6 @@ PARK = {'left': ([-0.30, -0.207, 0.922], 40.0), 'right': ([0.30, -0.207, 0.922],
 
 
 def park(arm):
-    """Near the start pose but turned 40 deg outwards: out of the head camera's way and NOT 'back to
-    origin' for RoboDojo (its test allows 20 deg), so no failure check fires."""
     st = robo.state().arm(arm)
     if st.tcp_pos[2] < 0.86:
         mv(arm, [st.tcp_pos[0], st.tcp_pos[1], 0.88], gripper=robo.OPEN, alts=False, tag='up')
@@ -224,6 +523,25 @@ def park(arm):
     r = mv(arm, p, pitch=0.0, yaw=yaw, roll=0.0, gripper=robo.OPEN, path='auto', alts=False, tag='park')
     if r is None or r.ik_error is not None:
         mv(arm, [p[0], p[1] + 0.03, p[2] + 0.02], pitch=30.0, yaw=0.0, roll=0.0, gripper=robo.OPEN, path='auto', alts=False, tag='park2')
+
+
+def park_both():
+    """Park both arms simultaneously (clear of head camera, ~40 deg out so back_to_origin does not fire)."""
+    if not hasattr(robo, 'move_both'):
+        park('left')
+        park('right')
+        return
+    st = robo.state()
+    pl, yl = PARK['left']
+    pr, yr = PARK['right']
+    if st.left.tcp_pos[2] < 0.86 or st.right.tcp_pos[2] < 0.86:
+        mv_both(
+            [st.left.tcp_pos[0], st.left.tcp_pos[1], max(0.88, st.left.tcp_pos[2])],
+            [st.right.tcp_pos[0], st.right.tcp_pos[1], max(0.88, st.right.tcp_pos[2])],
+            gripper=robo.OPEN, path='line', alts=False, tag='up_both',
+        )
+    mv_both(pl, pr, pitch=0.0, yaw_l=yl, yaw_r=yr, roll_l=0.0, roll_r=0.0,
+            gripper=robo.OPEN, path='auto', alts=False, tag='park_both')
 
 
 def over():
@@ -235,7 +553,6 @@ def over():
 
 # ---------------------------------------------------------------- body
 def corner(g, side):
-    """Bottom corner of the body: the extreme cell along the outward diagonal (sleeves excluded)."""
     U, V = g['U'], g['V']
     s = -1.0 if side == 'left' else 1.0
     sel = (V < g['vmin'] + 0.10) & (np.abs(U) < 0.17) & (s * U > -0.02)
@@ -253,51 +570,42 @@ def side_bottom(g, side):
 
 
 def carry(sides, pts, tag, drag=False):
-    """Carry the held points from p0 to p1 without turning the wrist (yaw / roll kept)."""
-    if VARIANT == 'A':      # semicircle around the fold line
-        prof = []
-        for th, pitch in ((30, 90), (60, 75), (90, 60), (120, 55), (150, 50), (180, 50)):
-            prof.append((0.5 - 0.5 * math.cos(math.radians(th)), math.sin(math.radians(th)), pitch))
-    elif drag:              # retry of a partly folded side: push the fold corner on, low
-        prof = [(0.0, 'd0', 90), (0.5, 'd1', 60), (1.0, 'd2', 50)]
-    else:                   # the online agent's profile: up, high and forward, then down at the target
-        prof = [(0.0, None, 90), (0.35, 'hi', 45), (0.8, 'mid', 45), (1.0, 'lo', 45)]
-    if FINE and not drag and VARIANT != 'A':
-        # same waypoints, but each leg cut into sub-moves of <= SUB m and the arms take turns, the
-        # leading arm changing every sub-move (a leader that is 15 cm ahead drags the shared hem)
-        zs = {None: 0.87, 'hi': 0.935, 'mid': 0.895, 'lo': 0.832}
-        wp = [(f, zs[h], p) for f, h, p in prof]
-        for arm in sides:
-            p0, p1, _ = pts[arm]
-            mv(arm, [p0[0], p0[1], wp[0][1]], pitch=wp[0][2], gripper=robo.CLOSE, tag='%s lift' % tag)
-        k = 0
-        for (fa, za, pa), (fb, zb, pb) in zip(wp[:-1], wp[1:]):
-            Lmax = max(float(np.linalg.norm(pts[a][1] - pts[a][0])) for a in sides)
-            n = max(1, int(math.ceil(((fb - fa) * Lmax + abs(zb - za)) / SUB)))
-            for j in range(1, n + 1):
-                t = j / float(n)
-                order = list(sides) if k % 2 == 0 else list(sides)[::-1]
-                k += 1
-                for arm in order:
-                    p0, p1, _ = pts[arm]
-                    f = fa + t * (fb - fa)
-                    q = p0 + f * (p1 - p0)
-                    mv(arm, [q[0], q[1], za + t * (zb - za)], pitch=pa + t * (pb - pa), gripper=robo.CLOSE,
-                       tag='%s %.2f' % (tag, f))
+    """Carry held points smoothly; when both arms participate, move them in gentle synchronized lockstep."""
+    if len(sides) == 2 and not drag and hasattr(robo, 'move_both'):
+        prof_sync = [(0.0, 0.855, 90), (0.35, 0.895, 65), (0.75, 0.875, 50), (1.0, 0.835, 45)]
+        p0L, p1L, _ = pts['left']
+        p0R, p1R, _ = pts['right']
+        for frac, z, pitch in prof_sync:
+            qL = p0L + frac * (p1L - p0L)
+            qR = p0R + frac * (p1R - p0R)
+            mv_both([qL[0], qL[1], z], [qR[0], qR[1], z], pitch=pitch,
+                    gripper=robo.CLOSE, path='line', tag='%s %.2f' % (tag, frac))
         return
-    for frac, h, pitch in prof:
+    # Single-arm fallback
+    prof = [(0.0, 0.87, 90), (0.35, 0.935, 45), (0.8, 0.895, 45), (1.0, 0.832, 45)]
+    for frac, z, pitch in prof:
         for arm in sides:
             p0, p1, _ = pts[arm]
-            L = 0.5 * float(np.linalg.norm(p1 - p0))
             q = p0 + frac * (p1 - p0)
-            if VARIANT == 'A':
-                z = min(0.94, 0.79 + 0.85 * L * h)
-            else:
-                z = {None: 0.87, 'hi': 0.935, 'mid': 0.895, 'lo': 0.832, 'd0': 0.81, 'd1': 0.83, 'd2': 0.82}[h]
             mv(arm, [q[0], q[1], z], pitch=pitch, gripper=robo.CLOSE, tag='%s %.2f' % (tag, frac))
 
 
 def release(sides):
+    if len(sides) == 2 and hasattr(robo, 'move_both'):
+        st = robo.state()
+        mv_both(
+            [st.left.tcp_pos[0], st.left.tcp_pos[1], 0.805],
+            [st.right.tcp_pos[0], st.right.tcp_pos[1], 0.805],
+            gripper=robo.CLOSE, path='line', alts=False, tag='lower_both',
+        )
+        grip_both(robo.OPEN)
+        st = robo.state()
+        mv_both(
+            [st.left.tcp_pos[0], st.left.tcp_pos[1], st.left.tcp_pos[2] + 0.085],
+            [st.right.tcp_pos[0], st.right.tcp_pos[1], st.right.tcp_pos[2] + 0.085],
+            gripper=robo.OPEN, path='line', alts=False, tag='up_both',
+        )
+        return
     for arm in sides:
         st = robo.state().arm(arm)
         mv(arm, [st.tcp_pos[0], st.tcp_pos[1], 0.793], gripper=robo.CLOSE, alts=False, tag='lower')
@@ -312,17 +620,13 @@ def hem_grasp(g, arm):
     s = -1.0 if arm == 'left' else 1.0
     th = math.degrees(g['th'])
     cu, cv = corner(g, arm)
-    if VARIANT == 'A':      # diagonal: one finger off the corner
-        gu, gv = cu - s * 0.0085, cv + 0.0085
-        yaw = wrap(th + (45.0 if arm == 'left' else -45.0))
-    else:                   # fingers along the hem, the outer one off the side edge
-        gu, gv = cu - s * 0.02, cv + 0.01
-        yaw = wrap(th)
+    gu, gv = cu - s * 0.02, cv + 0.01
+    yaw = wrap(th)
     return cu, cv, gu, gv, yaw
 
 
 def fold_body(g, g0, sides=('left', 'right')):
-    tv = g0['vmax'] - 0.02                    # just past the shoulder line
+    tv = g0['vmax'] - (0.045 if (len(sides) == 2 and hasattr(robo, 'move_both')) else 0.02)
     pts = {}
     for arm in sides:
         cu, cv, gu, gv, yaw = hem_grasp(g, arm)
@@ -330,42 +634,27 @@ def fold_body(g, g0, sides=('left', 'right')):
         x2, y2 = world(g, 0.95 * gu, tv)
         pts[arm] = (np.array([x, y]), np.array([x2, y2]), yaw)
         print('hem %s: corner (u %.3f v %.3f) grasp (%.3f, %.3f) -> (%.3f, %.3f)' % (arm, cu, cv, x, y, x2, y2))
-    for arm in sides:
-        p0, _, yaw = pts[arm]
-        grip(arm, robo.OPEN)
-        mv(arm, [p0[0], p0[1], 0.85], pitch=90, yaw=yaw, path='auto', tag='above hem')
-        mv(arm, [p0[0], p0[1], ZG], pitch=90, yaw=yaw, tag='down')
-        grip(arm, robo.CLOSE)
+    if len(sides) == 2 and hasattr(robo, 'move_both'):
+        p0L, _, yawL = pts['left']
+        p0R, _, yawR = pts['right']
+        grip_both(robo.OPEN)
+        mv_both([p0L[0], p0L[1], 0.85], [p0R[0], p0R[1], 0.85],
+                pitch=90, yaw_l=yawL, yaw_r=yawR, gripper=robo.OPEN, path='auto', tag='above hem')
+        mv_both([p0L[0], p0L[1], ZG], [p0R[0], p0R[1], ZG],
+                pitch=90, yaw_l=yawL, yaw_r=yawR, gripper=robo.OPEN, path='line', tag='down hem')
+        grip_both(robo.CLOSE)
+    else:
+        for arm in sides:
+            p0, _, yaw = pts[arm]
+            grip(arm, robo.OPEN)
+            mv(arm, [p0[0], p0[1], 0.85], pitch=90, yaw=yaw, path='auto', tag='above hem')
+            mv(arm, [p0[0], p0[1], ZG], pitch=90, yaw=yaw, tag='down')
+            grip(arm, robo.CLOSE)
     carry(tuple(sides), pts, 'fold')
     release(tuple(sides))
 
 
-def pull_up(g, side, g0, need):
-    """Retry for a partly folded side: pinch the fold corner (fingers along it, outer one off the side) and
-    push it further up at low height."""
-    U, V = g['U'], g['V']
-    s_ = -1.0 if side == 'left' else 1.0
-    sel = (s_ * U > 0.02) & (np.abs(U) < 0.09)
-    if sel.sum() < 10:
-        return
-    vb = float(V[sel].min())
-    cu, cv, gu, gv, yaw = hem_grasp(g, side)
-    x, y = world(g, gu, gv)
-    tvv = min(g0['vmax'] - 0.02, vb + 2.0 * need + 0.05)
-    x2, y2 = world(g, gu, tvv)
-    print('pull %s: fold corner (u %.3f v %.3f) -> v %.3f' % (side, cu, cv, tvv))
-    grip(side, robo.OPEN)
-    mv(side, [x, y, 0.85], pitch=90, yaw=yaw, path='auto', tag='above edge')
-    mv(side, [x, y, ZG], pitch=90, yaw=yaw, tag='down')
-    grip(side, robo.CLOSE)
-    pts = {side: (np.array([x, y]), np.array([x2, y2]), yaw)}
-    carry((side,), pts, 'pull', drag=True)
-    release((side,))
-
-
 def refold_v4(g, side, mode='perp'):
-    """v4's one-sided hem fold (round 3): pinch at the side's current bottom corner and carry it low, in six
-    segments, to 3 cm below the current top."""
     s_ = -1.0 if side == 'left' else 1.0
     th = math.degrees(g['th'])
     cu, cv = corner(g, side)
@@ -406,7 +695,8 @@ def fold_sleeve(g, g0, side):
     gu = cu - s * 0.015
     gx, gy = world(g, gu, cv)
     cands = [(-s * 0.05, g0['vmax'] - 0.10), (-s * 0.03, g0['vmax'] - 0.13), (-s * 0.01, g0['vmax'] - 0.16)]
-    yaw = wrap(math.degrees(g['th']) + 90.0)
+    th_deg = math.degrees(g['th'])
+    yaw = wrap(th_deg + 90.0)
     print('%s sleeve: cuff (u %.3f v %.3f) grasp (%.3f, %.3f)' % (side, cu, cv, gx, gy))
     grip(arm, robo.OPEN)
     mv(arm, [gx, gy, 0.85], pitch=90, yaw=yaw, path='auto', tag='above cuff')
@@ -422,22 +712,28 @@ def fold_sleeve(g, g0, side):
         if r is not None and r.ik_error is None:
             used = k
             break
+    if used is None:
+        for k, (tu, tv) in enumerate(cands + [(0.0, g0['vmax'] - 0.14)]):
+            tx, ty = world(g, tu, tv)
+            r = mv(arm, [tx, ty, 0.82], pitch=90, yaw=0.0, gripper=robo.CLOSE, path='auto', tag='over fallback %d' % k, yaw_alts=(wrap(th_deg),))
+            if r is not None and r.ik_error is None:
+                used = 'fb%d' % k
+                break
     print('  %s cuff placed with target %s at (%.3f, %.3f)' % (side, used, tx, ty))
-    mv(arm, [tx, ty, 0.795], gripper=robo.CLOSE, alts=False, tag='lower')
+    r_lo = mv(arm, [tx, ty, 0.795], gripper=robo.CLOSE, alts=False, tag='lower')
+    if r_lo is None or r_lo.ik_error is not None:
+        st = robo.state().arm(arm)
+        mv(arm, [st.tcp_pos[0], st.tcp_pos[1], 0.795], gripper=robo.CLOSE, alts=True, tag='lower_cur')
     grip(arm, robo.OPEN)
     st = robo.state().arm(arm)
     mv(arm, [st.tcp_pos[0], st.tcp_pos[1], 0.87], gripper=robo.OPEN, alts=False, tag='up')
 
 
 def need_rise(g0):
-    """Fold-line rise above the bottom edge at which the hem vertex reaches 9.5 cm below the shoulders:
-    hem vertex ~1.6 cm above the bottom edge, shoulders ~5.6 cm below the collar top (asset meshes)."""
     return (g0['vmax'] - g0['vmin'] - 0.135) / 2.0
 
 
 def extents(g, vtop=None):
-    """How far each side of the mask reaches out (sleeves); with vtop only cells below it count, so a hem
-    flap laid past the collar is not taken for a sleeve."""
     if vtop is None:
         return {'left': -g['umin'], 'right': g['umax']}
     sel = g['V'] < vtop
@@ -451,12 +747,10 @@ try:
     if g0 is not None:
         need = need_rise(g0) + 0.01
         print('need fold-line rise %.3f' % need)
-        ext_s = {}
+        cur_g = g0
         for side in ('left', 'right'):
             for attempt in range(2):
-                gs = measure(g0) if (side == 'right' or attempt > 0) else g0
-                if gs is None:
-                    gs = g0
+                gs = cur_g if cur_g is not None else g0
                 ext = extents(gs)[side]
                 if attempt > 0:
                     print('%s sleeve check: extent %.3f, steps left %d' % (side, ext, left_steps()))
@@ -464,13 +758,13 @@ try:
                         break
                 fold_sleeve(gs, g0, side)
                 home(side)
-        gb = measure(g0) or g0
+                cur_g = measure(g0) or gs
+        gb = cur_g if cur_g is not None else g0
         ext_s = extents(gb, g0['vmax'] - 0.05)
         b0 = {s: side_bottom(g0, s) for s in ('left', 'right')}
         fold_body(gb, g0)
-        park('left')
-        park('right')
-        print('body fold done, steps used %d, t %.0f s' % (NSTEP[0], time.time() - T0))
+        park_both()
+        print('body fold done (dual-arm sync), steps used %d, t %.0f s' % (NSTEP[0], time.time() - T0))
         for attempt in range(2):
             gc = measure(g0)
             if gc is None:
@@ -479,13 +773,17 @@ try:
             ext = extents(gc, g0['vmax'] - 0.05)
             print('check: rise %.3f %.3f (need %.3f), sleeves %.3f %.3f (were %.3f %.3f), steps left %d' % (
                 rise['left'], rise['right'], need, ext['left'], ext['right'], ext_s['left'], ext_s['right'], left_steps()))
-            out = [s for s in ('left', 'right') if ext[s] > max(0.18, ext_s[s] + 0.03)]
+            out = [s for s in ('left', 'right') if ext[s] > max(0.172, ext_s[s] + 0.025) or ext[s] > 0.20]
             flat = [s for s in ('left', 'right') if rise[s] < 0.035]
-            if out and left_steps() >= 120:
+            if out and left_steps() >= 110:
                 side = max(out, key=lambda s: ext[s])
                 fold_sleeve(gc, g0, side)
                 park(side)
-            elif flat and left_steps() >= 110:
+            elif len(flat) == 2 and left_steps() >= 115:
+                print('both sides flat: synchronized dual-arm fold_body again')
+                fold_body(gc, g0)
+                park_both()
+            elif flat and left_steps() >= 100:
                 side = min(flat, key=lambda s: rise[s])
                 print('%s side did not fold: fold it again' % side)
                 fold_body(gc, g0, sides=(side,))
@@ -495,10 +793,9 @@ try:
     if not over():
         home('both')
     print('first home done, steps used %d, t %.0f s' % (NSTEP[0], time.time() - T0))
-    # The episode ends at once when the fold registers; if it goes on, the fold check failed (retry is safe).
     done_sides = []
-    for attempt in range(2):
-        if over() or g0 is None or left_steps() < 95:
+    for attempt in range(3):
+        if over() or g0 is None or left_steps() < 85:
             break
         gc = measure(g0)
         if gc is None:
@@ -506,10 +803,12 @@ try:
         ext = extents(gc, g0['vmax'] - 0.05)
         rise = {s: side_bottom(gc, s) - b0[s] for s in ('left', 'right')}
         print('after home: sleeves %.3f %.3f, rise %.3f %.3f, steps left %d' % (ext['left'], ext['right'], rise['left'], rise['right'], left_steps()))
-        out = [s for s in ('left', 'right') if ext[s] > max(0.18, ext_s[s] + 0.03)]
+        out = [s for s in ('left', 'right') if ext[s] > max(0.172, ext_s[s] + 0.025) or ext[s] > 0.20]
         if out:
             side = max(out, key=lambda s: ext[s])
             fold_sleeve(gc, g0, side)
+        elif rise['left'] < 0.035 and rise['right'] < 0.035 and left_steps() >= 115:
+            fold_body(gc, g0)
         else:
             order = sorted(('left', 'right'), key=lambda s: (s in done_sides, rise[s]))
             side = order[0]

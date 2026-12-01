@@ -61,6 +61,8 @@ pip_install "numpy" "pillow" "pyyaml>=6" "httpx>=0.27" "mcp>=1.8,<2" "uvicorn"
 pip_install "scipy"
 # SAM3, and what its image model imports without declaring it.
 pip_install "sam3 @ ${SAM3_SOURCE}" "einops" "pycocotools" "psutil"
+# Optional shared RGB perception backbone (DINOv2 via timm).
+pip_install "timm" "safetensors"
 
 python - <<'PY'
 import torch

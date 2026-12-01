@@ -165,6 +165,18 @@ class RobodojoOfficialColourRobot(RobodojoRobot):
         # that verdict; by then no action is taken any more, so the hosts may stop there too
         return bool(self._backend.solved())
 
+    def segment_pixels(self, text_prompt: str, camera: str = "cam_head", min_score: float = 0.25):
+        """SAM mask from the same supplied RGB frame; no simulator state."""
+        import base64
+        import numpy as np
+        camera = _camera(camera, self.CAMERAS)
+        d = self._readonly("segment", dict(text_prompt=text_prompt, camera=camera, min_score=float(min_score)))
+        if not d.get("found") or not d.get("mask_bits_b64"):
+            return None
+        shape = tuple(d["mask_shape"])
+        packed = np.frombuffer(base64.b64decode(d["mask_bits_b64"]), dtype=np.uint8)
+        return np.unpackbits(packed)[:int(np.prod(shape))].reshape(shape).astype(bool)
+
     def camera_meta(self, camera: str = "cam_head", *, step: int = -1) -> dict[str, Any]:
         """Return the calibration of one camera at a recorded step as a dict.
 
