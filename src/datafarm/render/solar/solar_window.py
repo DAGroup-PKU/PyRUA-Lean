@@ -34,8 +34,8 @@ def gb(x) -> float:
 
 def auto_attention_backend(capability: tuple[int, int]) -> str:
     """cuDNN attention on Blackwell (sm_100 and newer), flash-attn elsewhere. On a B200, cuDNN computes the dense
-    attention 3.0-3.2x faster than flash-attn 2 and samples a bidirectional window about 2.2x faster, within bf16
-    rounding of the flash result (46.5 dB PSNR). Not measured on Hopper or Ada, so those keep flash."""
+    attention 3.0-3.2x faster than flash-attn 2 and samples a bidirectional window 2.2-2.6x faster, within bf16
+    rounding of the flash result (about 46.5 dB PSNR). Not measured on Hopper or Ada, so those keep flash."""
     return "_native_cudnn" if capability[0] >= 10 else "flash"
 
 

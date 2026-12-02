@@ -77,13 +77,15 @@ window's `run.json` records the backend it used.
 Measured on B200 (2026-11-28, flash-attn 2.8.3, cuDNN 9.19, torch 2.11):
 
 - The dense attention alone, at a 447-frame window's size (112,896 tokens, 56 heads of 128), runs 3.0-3.2x faster.
-- On a 158-frame window with the same seed, sampling took 338 s, against 758 s and 719 s for flash. That is 2.2x for
-  sampling and 1.8x for the whole window. The GPU was shared with another job, so the absolute times are high.
-- Flash is bitwise repeatable. cuDNN output differs from it only at bf16 rounding: 46.5 dB mean PSNR (minimum
-  45.9 dB) and a 1.1% relative latent difference.
+- On a 362-frame window with the same seed, on an otherwise idle GPU, sampling took 290 s against 747 s for flash. That
+  is 2.6x for sampling and 1.7x for the whole window, including encode, load and decode.
+- On a 158-frame window, sampling took 338 s against 758 s and 719 s for flash, which is 2.2x. That GPU was shared
+  with another job.
+- Flash is bitwise repeatable. cuDNN output differs from it only at bf16 rounding: 46.5-46.7 dB mean PSNR (minimum
+  45.1 dB) and a 1.1-1.2% relative latent difference.
 
-Peak memory is the same, give or take 2 GB. On Hopper and Ada the default stays flash, because cuDNN has not been
-measured there. The L20X SDPA stand-in still works with `SOLAR_ATTN_BACKEND=native`.
+Peak reserved memory is up to about 7 GB higher: 137.9 against 131.3 GB at 362 frames. On Hopper and Ada the default
+stays flash, because cuDNN has not been measured there. The L20X SDPA stand-in still works with `SOLAR_ATTN_BACKEND=native`.
 
 Nothing here is a task registry or an authorization. The carrier, first frame, prompt, hand-over sources and chain
 outputs are task artifacts in the run directory. Accept a render only through an independent blind review.
