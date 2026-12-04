@@ -49,6 +49,53 @@ using live observations for perception, control, and recovery.
 The study examines improvement beyond first success, agent collaboration, execution feedback,
 explicit task requirements, skill transfer, and the efficiency of deployment without an online agent.
 
+## Starting an exploration session
+
+**Set up the workstation once.** On the robot workstation, open the workspace that contains
+the installed robot controller. For example:
+
+```bash
+cd /home/estar/workspace
+mkdir -p platforms/dual_fr3_robotiq
+```
+
+Create or update `platforms/dual_fr3_robotiq/FACTS.md` with the hardware and calibration
+facts for this station. Include the arm and camera assignments, coordinate frames, units,
+and paths to verified calibration files. The example platform ID comes from
+[the Franka Duo platform configuration](platform/franka_duo/PLATFORM.yaml). If you use a
+different platform ID, use it for both the facts directory and the active task below.
+
+**For each new task**, fill in the following two files. The example uses a task named
+`stack_blocks` and Codex CLI for both agents.
+
+**Create `tasks/stack_blocks/goal.yaml`.** Describe the task and what you would count as success.
+
+```yaml
+goal: Stack the blue block on the red block.
+success_criterion: The blue block stays on the red block for five seconds after release.
+```
+
+**Fill in `runtime/ACTIVE_TASK.yaml`.** Use your task ID in both paths and set
+`workspace_root` to the absolute path of the robot workspace.
+
+```yaml
+task_id: stack_blocks
+platform_id: dual_fr3_robotiq
+goal_path: tasks/stack_blocks/goal.yaml
+task_runtime: runtime/tasks/stack_blocks
+workspace_root: /home/estar/workspace
+```
+
+**Run from the workspace root.** The commands read the task ID from the active task file
+and start each agent in its own tmux session.
+
+```bash
+task_id=$(python3 -c 'import yaml; print(yaml.safe_load(open("runtime/ACTIVE_TASK.yaml"))["task_id"])')
+tmux new-session -d -s "${task_id}_engineer" -c "$PWD" 'exec codex "$(cat agents/prompts/ENGINEERING_AGENT.md)"'
+tmux new-session -d -s "${task_id}_researcher" -c "$PWD" 'exec codex "$(cat agents/prompts/RESEARCHER_RUNNER.md)"'
+tmux attach-session -t "${task_id}_researcher"
+```
+
 ## 📊 Results
 
 ### Real-world manipulation

@@ -1,0 +1,46 @@
+schema_version: 1
+platform_id: dual_fr3_robotiq
+platform_revision: 2
+platform_type: dual_arm_fr3_robotiq
+description: Two tilted-mount Franka FR3 arms with Robotiq 2F-85 grippers and three
+  camera roles in a shared tabletop workspace. The existing franka_controller stack
+  provides the complete low-level control interface. Machine-local endpoints, serials,
+  calibration, and live status belong in the runtime namespace.
+runtime_root: runtime/platforms/dual_fr3_robotiq
+secrets_policy: EXTERNAL_ONLY
+inventory:
+  arms:
+    count: 2
+    sides:
+    - left
+    - right
+    model: Franka FR3
+    interface: FCI
+    mount: rigid tilted mirror pair
+  grippers:
+    count: 2
+    model: Robotiq 2F-85
+    bus: serial Modbus-RTU
+    force_feedback_stream: none
+  cameras:
+    declared_roles:
+    - head
+    - left_wrist
+    - right_wrist
+    binding: role binds to a runtime hardware serial, never enumeration order
+    owned_by_controller: false
+    head_contract: exactly one head camera, ZED-M; no RealSense device may be substituted
+  excluded_task_dependencies:
+  - PICO
+  - human_teleoperation
+control_interface:
+  transport: host RPC via robot_client.call
+  contract: /workspace/CONTROLLER_RPC.md
+  hardware_actor: runner
+  device_ownership: host controller
+task_policy:
+  initial_pose: Use the measured current state. No mandatory home pose.
+  terminal_pose: No mandatory return pose. Success follows the task goal.
+  planning: Agents choose their own approach; no inherited homing sequence, path-proof
+    release gate, or historical approval workflow.
+
