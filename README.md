@@ -12,6 +12,7 @@
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/"><b>🌐 PyRUA-Lean</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/"><b>🌐 PyRUA-DataFarm</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/real/"><b>🌐 PyRUA-REAL</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/"><b>🌐 PyRUA-RSIJudge</b></a> |
 <a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a>
 </h3>
 
@@ -44,6 +45,13 @@
   music takes as little as 30 minutes.
   [[Page]](https://vme0522.github.io/PyRUA-Dex/) [[Paper]](https://arxiv.org/abs/2611.33144)
   [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex)
+- [2026/11/05] ⚖️ **PyRUA-RSIJudge: paper and code are out.** When a self-improving robot agent reads the
+  benchmark's success criteria while it learns, does it learn the task or the verifier? On 16 RoboDojo tasks whose
+  criteria ask for more than the instruction, reading them leads **51.6% to 27.8%** under the original criteria, but
+  **45.0% against 47.2%** on the same episodes under instruction-faithful criteria, and what it adds does not carry
+  over to new tasks.
+  [[Page]](https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/) [[Paper]](https://arxiv.org/abs/2611.08318)
+  [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/RSIJudge)
 - [2026/11/04] 🦾 **PyRUA-REAL: paper is out.** Coding agents learn reusable robot skills by testing and refining Python programs on real robots. PyRUA-REAL averages **91.1% success across 8 real-world tasks** during development. On RoboDojo, the resulting programs reach **84.4% average success across 42 tasks** without language-model calls at evaluation time.
   [[Page]](https://dagroup-pku.github.io/PyRUA-Lean/real/) [[Paper]](https://arxiv.org/abs/2611.06768)
 - [2026/11/04] 🚜 **PyRUA-DataFarm: paper and code are out.** A coding agent takes over the teleoperator's job:
@@ -128,6 +136,20 @@ projects on robot agents that act through Python code:
     Only Ethernet insertion required online agent assistance.
   - **RoboDojo.** Across **42 tasks**, the fixed programs achieved **84.4%** average success, with no language-model calls during evaluation.
   - **Faster execution.** Across two real-world tasks, PyRUA-REAL achieved a **4.6–5.0× speedup** over PyRUA-Lean’s online coding and a **9.9–11.5× speedup** over GPT-6-Astra’s online action selection.
+- **[PyRUA-RSIJudge](https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/)**: a controlled study of Criteria Exposure,
+  self-improving robot agents that read the benchmark's success criteria while they learn, with instruction-faithful
+  criteria that verify only what the instruction asks. Code on the
+  [`RSIJudge` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/RSIJudge).
+  - **One switch.** One self-improvement loop, a GPT-6 Astra actor writing Python cells against `robo` and a Claude
+    Code learner revising a per-task library of skills and memory, runs on 25 RoboDojo tasks twice: the learner reads
+    only whether each episode succeeded (w/o CE), or also the criteria code, score and stages (w/ CE).
+  - **The lead follows the verifier.** On the 16 tasks whose criteria ask for more than the instruction, exposure
+    leads **51.6% to 27.8%** under the original criteria; judged by instruction-faithful criteria on the same
+    episodes, it is **45.0% against 47.2%**. A learner that reads the faithful criteria instead scores 65.0% under
+    them and 13.5% under the original ones.
+  - **Transfer.** Distilled into one library, the success-only libraries add 15 successes in 200 on ten new
+    RoboDojo tasks and the exposed ones 6; on LIBERO-PRO and RoboCasa365, only experience gathered within the
+    target benchmark helps.
 - **[PyRUA-Dex](https://vme0522.github.io/PyRUA-Dex/)**: a framework in which coding agents learn dexterous bimanual
   manipulation as Python programs, without demonstrations. Code on the
   [`dex` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex).
@@ -267,6 +289,16 @@ Thanks to the following open-source projects:
   archivePrefix = {arXiv},
   primaryClass = {cs.RO},
   url = {https://arxiv.org/abs/2611.06768}
+}
+```
+```bibtex
+@article{huang2026criteria,
+  title   = {Learning the Task or Learning the Verifier? Rethinking Criteria Exposure in Embodied Self-Improvement},
+  author  = {Huang, Wenbo and Bi, Jianxin and Yang, Shunyu and Si, Ruiyang and Ni, Rui and Wang, Qiang and
+             Jiang, Shulong and Zhang, Yintianrun and Ruan, Feixiang and Zhang, Kewei and Huang, Ye and
+             Gong, Shukai and Zhou, Daquan},
+  journal = {arXiv preprint arXiv:2611.08318},
+  year    = {2026}
 }
 ```
 ```bibtex
