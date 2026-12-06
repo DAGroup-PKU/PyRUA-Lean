@@ -103,6 +103,14 @@ labour alone in North America.
 <p align="center"><img src="assets/paper/cost.png" alt="Average farm cost per episode against the number of episodes of one task, approaching the marginal cost of $0.80, with flat lines for teleoperation in North America and China" width="60%"></p>
 <p align="center"><em>The farm pays once per task, then only for rendering and review: the average cost per episode falls towards the marginal cost as the dataset grows. Flat lines: teleoperation at the farm's mean episode length.</em></p>
 
+### Demo on another robot: RealBot-01
+
+The same pipeline, run on a different dual-arm robot, RealBot-01, from one calibration episode of
+it scooping cereal at a kitchen counter.
+
+<p align="center"><img src="assets/demo/realbot-scoop.webp" alt="Two RealBot-01 cereal-scooping episodes, each shown as three panels side by side: the simulated rollout, the real calibration episode and the farm render of the rollout, with the head view above and both wrist views below" width="100%"></p>
+<p align="center"><em>Two farm episodes on RealBot-01. Left to right: the simulated rollout, the real calibration episode (time-stretched to the same length), and the farm render of the rollout made with SolarRenderer. Each panel shows the head view above and both wrist views below. All five rendered episodes of this batch passed independent blind review. No policy was trained on them.</em></p>
+
 ## Design principles
 
 - **Task code is an output, not an input.** The adapter, task brief, judge, scene, camera fit
