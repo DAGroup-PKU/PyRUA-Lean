@@ -23,6 +23,13 @@
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white"></a>
 </p>
 
+<!-- WeChat group QR code. WeChat expires it 7 days after it is made (this one on 2026/12/17):
+     to renew it, overwrite docs/assets/wechat-group.jpg with the new code and keep the file name -->
+<p align="center">
+  <img src="docs/assets/wechat-group.jpg" width="240" alt="WeChat QR code of the PyRUA community group (PyRUA 社区交流群)"><br>
+  <sub>微信扫码加入 PyRUA 社区交流群<br>Scan with WeChat to join the PyRUA community group</sub>
+</p>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
@@ -35,8 +42,7 @@
 
 <!-- Newest first. An entry of another PyRUA project names the project in bold and links its page and paper. -->
 
-- [Incoming] 🔜 **PyRUA-Coder v1.0** (the next release of the trained coder) and **PyRUA-RSI**, each with its own
-  technical report.
+- [Incoming] 🔜 **PyRUA-Coder 1.0** is coming soon.
 - [2026/11/25] 🖐️ **PyRUA-Dex: paper is out.** Coding agents learn dexterous bimanual manipulation as Python
   programs, without demonstrations. PyRUA-Dex sets a new state of the art on Bench2Dex with a score of **72.9** and
   reaches **81.0%** success on DexJoCo under full randomization, ahead of every trained policy on both benchmarks.
