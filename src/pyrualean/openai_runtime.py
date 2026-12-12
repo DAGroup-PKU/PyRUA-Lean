@@ -368,6 +368,7 @@ def run_openai_agent(
         (mode == "1" or (mode == "auto" and hosted))
         and not thinking
         and not (extra_body or {}).get("stream")
+        and (extra_body or {}).get("n", 1) == 1
         and not {"store", "previous_response_id", "messages", "tools"}.intersection(extra_body or {})
     )
     previous_id: str | None = None

@@ -863,7 +863,7 @@ def test_episode_reuse_miss(robo, tmp_path, card_images, monkeypatch, error):
         assert len(tr.requests) == 2
 
 
-@pytest.mark.parametrize("extra", [{"store": False}, {"stream": True}, {}])
+@pytest.mark.parametrize("extra", [{"store": False}, {"stream": True}, {"n": 2}, {}])
 def test_no_implicit_delta_without_reusable_id(robo, tmp_path, card_images, monkeypatch, extra):
     monkeypatch.delenv("PYRUA_REUSE_RESPONSES", raising=False)
     reply = _hosted_reply(1)
