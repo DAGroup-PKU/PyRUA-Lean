@@ -13,7 +13,8 @@
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/"><b>🌐 PyRUA-DataFarm</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/real/"><b>🌐 PyRUA-REAL</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/"><b>🌐 PyRUA-RSIJudge</b></a> |
-<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a>
+<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/"><b>🌐 PyRUA-Coder</b></a>
 </h3>
 
 <p align="center">
@@ -43,7 +44,12 @@
 
 <!-- Newest first. An entry of another PyRUA project names the project in bold and links its page and paper. -->
 
-- [Incoming] 🔜 **PyRUA-Coder 1.0** is coming soon.
+- [2026/12/12] 🤖 **PyRUA-Coder 1.0: API and harness are out.** A 27B robot-use agent built on Qwen3.8-27B and
+  trained only in simulation: it acts by writing Python against a single Robot API, takes about 1 s per turn on a
+  single 48 GB RTX 4090, and works zero-shot on unseen tasks, environments, objects and embodiments, including an
+  unseen physical dual-arm Franka. The model is served through the PyRUA-Coder API.
+  [[Page]](https://dagroup-pku.github.io/PyRUA-Lean/coder/) [[Paper]](https://arxiv.org/abs/2612.17172)
+  [[API]](https://pyrua-coder-api.pku-dagroup.com/) [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder)
 - [2026/11/25] 🖐️ **PyRUA-Dex: paper is out.** Coding agents learn dexterous bimanual manipulation as Python
   programs, without demonstrations. PyRUA-Dex sets a new state of the art on Bench2Dex with a score of **72.9** and
   reaches **81.0%** success on DexJoCo under full randomization, ahead of every trained policy on both benchmarks.
@@ -170,6 +176,15 @@ projects on robot agents that act through Python code:
   - **Real world.** On two Franka FR3 arms with two 22-DoF Sharpa Wave SE hands, frozen programs put cubes into a
     basket, stack cubes, write "Dex" with a brush and play piano with both hands; with the piano skill, a new piece
     from sheet music takes as little as 30 minutes.
+- **[PyRUA-Coder](https://dagroup-pku.github.io/PyRUA-Lean/coder/)**: PyRUA-Coder 1.0, a real-time open-world
+  robot-use agent served through the [PyRUA-Coder API](https://pyrua-coder-api.pku-dagroup.com/). Harness on the
+  [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder).
+  - **Code as action.** A 27B model built on Qwen3.8-27B and trained only in simulation acts by writing Python
+    against a single Robot API; Residual Contextual Reasoning (RCR), line-level annotations that carry the
+    task-relevant context its code does not express, takes the place of a long chain of thought.
+  - **Real-time.** About 1 s per turn on a single 48 GB RTX 4090.
+  - **Open-world.** Zero-shot on unseen tasks, environments, objects and embodiments, including an unseen physical
+    dual-arm Franka.
 
 ## 🚀 Quick start
 
@@ -317,6 +332,18 @@ Thanks to the following open-source projects:
              Wang, Lekai and Fan, Yuze and Li, Haobo and Fu, Zeliang and
              Zhang, Jiankun and Wang, Duomin and Xie, Enze and Zhou, Daquan},
   journal = {arXiv preprint arXiv:2611.33144},
+  year    = {2026}
+}
+```
+```bibtex
+@article{pyruacoder2026,
+  title   = {{PyRUA-Coder} 1.0: Towards a Real-Time Open-World Robot-Use Agent},
+  author  = {Si, Ruiyang and Lv, Guodong and Huang, Jiayu and Wang, Haoqing and
+             Zhang, Xiaoyi and Zhang, Kewei and Ruan, Feixiang and Zhang, Yintianrun and
+             Deng, Yufan and Liu, Yichen and Huang, Xu and Huang, Ye and Zhang, Yihao and
+             Chen, Hao and Gong, Shukai and Wang, Duomin and Feng, Haiwen and
+             Li, Xiuyu and Dong, Zhen and Zhou, Daquan},
+  journal = {arXiv preprint arXiv:2612.17172},
   year    = {2026}
 }
 ```
