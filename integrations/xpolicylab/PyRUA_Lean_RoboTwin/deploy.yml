@@ -1,0 +1,51 @@
+policy_name: PyRUA_Lean_RoboTwin
+protocol: ws
+host: localhost
+port: null
+bench_name: null
+task_name: null
+ckpt_name: null
+env_cfg_type: null
+seed: null
+action_type: joint
+gpu_id: null
+eval_batch: false
+
+# The robot the programs are written against, as `pyrualean play --robot` names it: RoboTwin 2.0
+# with the coder API (locate, move_to with a pitch and a yaw, set_gripper with holding / width_m,
+# home, segment, back_project), the scene in the canonical frame.
+robot: robotwin_xpl
+
+# A judged episode ends with the model's finish and is judged then (pyrualean.episode_end); the
+# client side (robotwin_client.py) reads this key too, PYRUALEAN_EPISODE_END wins on both sides.
+episode_end: finish
+
+# The model: an OpenAI-compatible endpoint (PYRUALEAN_BASE_URL) and the served name (here, or
+# PYRUALEAN_MODEL); the settings of the paper's evaluation.
+runtime: openai
+model: null
+max_turns: 100
+budget_s: 43200
+openai_options:
+  thinking: false
+  temperature: 0.6
+  max_tokens: 8192
+  max_replies: 120
+  nudges: 20
+  request_timeout_s: 3600
+  extra_body:
+    top_p: 0.95
+    top_k: 20
+
+# SAM3: host:port of a service (python -m pyrualean.hosts.sam3_service), or null to load the model
+# into the policy server's process (SAM3_CHECKPOINT_PATH; needs torch and sam3 there).
+sam3_endpoint: null
+
+# One conversation drives one environment.  The policy server answers get_action within poll_s
+# seconds whether or not the program has stepped (robotwin_client.py asks again), so the client
+# never waits on one request for as long as a model thinks.
+poll_s: 20.0
+# The verdict is acknowledged when the episode's record is written, at most this long (keep it far
+# below the client's 120 s request timeout).
+wrap_up_s: 30.0
+result_dir: ./results

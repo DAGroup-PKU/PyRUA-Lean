@@ -1,0 +1,50 @@
+policy_name: PyRUA_Lean
+protocol: ws
+host: localhost
+port: null
+bench_name: null
+task_name: null
+ckpt_name: null
+env_cfg_type: null
+seed: null
+action_type: joint
+gpu_id: null
+eval_batch: false
+
+# PyRUA-Coder on RoboDojo's depth robot, the settings of the paper's evaluation.  The client is
+# started from a root in which the depth image and the camera matrices are switched on
+# (observation: rgbd, client_root.py); RoboDojo's checkout itself is not edited.
+observation: rgbd
+robot: robodojo_xpl
+
+runtime: openai
+# The served model's name; PYRUALEAN_MODEL wins.  The endpoint is PYRUALEAN_BASE_URL.
+model: null
+# 100 `python` calls an episode.
+max_turns: 100
+# 43200 s: a safety net set far above an episode's length, so the speed of whatever card serves the
+# model decides no episode (the client does not step the simulator while the policy answers "wait");
+# the 100 calls / 120 replies and the task's native-action budget end episodes.
+budget_s: 43200
+# The qwen transcript layout, thinking off (every request carries chat_template_kwargs
+# {"enable_thinking": false}); sampling at temperature 0.6, top_p 0.95, top_k 20, 8192 tokens a
+# reply, at most 120 replies (100 python calls + 20), 20 nudges.  The server runs with
+# --reasoning-parser qwen3, no --tool-call-parser, context 262144 (serve/launch_sglang.py).
+openai_options:
+  thinking: false
+  temperature: 0.6
+  max_tokens: 8192
+  max_replies: 120
+  nudges: 20
+  request_timeout_s: 3600
+  extra_body:
+    top_p: 0.95
+    top_k: 20
+
+poll_s: 20.0
+wrap_up_s: 30.0
+result_dir: ./results
+
+# A judged episode ends with the model's finish and is judged then (pyrualean.episode_end);
+# deploy.py and model.py read this key, PYRUALEAN_EPISODE_END wins.
+episode_end: finish

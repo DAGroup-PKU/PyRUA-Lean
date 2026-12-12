@@ -1,0 +1,29 @@
+PyRUA-Lean (Coder branch)
+Copyright 2026 PyRUA-Lean Contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product builds on and talks to third-party software that is installed separately and not
+redistributed here, except for the eight files named below:
+
+  - RPent (https://github.com/RLinf/RPent), Apache License 2.0: the robot classes mirror RPent's
+    tool schemas (tool names, argument names and defaults), and the in-process SAM3 settings
+    (src/pyrualean/hosts/sam3_local.py) follow RPent's SAM3 server.
+  - RLinf's LIBERO and LIBERO-PRO distributions (https://github.com/RLinf/LIBERO,
+    https://github.com/RLinf/LIBERO-PRO), MIT License: the LIBERO host builds a cell's scene the
+    way RLinf's LiberoEnv maps it.  install/libero-pro-fixes/ holds repaired copies of four task
+    definitions (.bddl) and their initial states (.pruned_init) of LIBERO-PRO, which
+    install/libero.sh puts over the installed package's; they are distributed under LIBERO-PRO's
+    MIT License, Copyright (c) 2023 Lifelong Robot Learning (install/libero-pro-fixes/LICENSE).
+  - RoboDojo (https://github.com/RoboDojo-Benchmark/RoboDojo), MIT License, and XPolicyLab
+    (https://github.com/XPolicyLab/XPolicyLab), Apache License 2.0: integrations/xpolicylab/ follows XPolicyLab's
+    policy template; PyRUA_Lean/deploy.py adapts RoboDojo's demo policy loop, and
+    PyRUA_Lean_RoboTwin/robotwin_client.py adapts RoboTwin's XPolicyLab evaluation client.
+  - RoboTwin 2.0 (https://github.com/RoboTwin-Platform/RoboTwin), MIT License.
+  - RoboLab (https://github.com/NVlabs/RoboLab) on NVIDIA Isaac Lab and Isaac Sim, under their
+    own licenses.
+  - SAM3 (https://github.com/facebookresearch/sam3, installed from RLinf's fork), under the SAM
+    license; its checkpoint (facebook/sam3) is gated by its own terms.
+
+The PyRUA-Coder 1.0 checkpoint is fine-tuned from Qwen3.8-27B (Apache License 2.0) and is released
+separately with its own model card.
