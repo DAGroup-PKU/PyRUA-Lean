@@ -911,8 +911,10 @@ def test_api_reference_lists_every_public_method_and_result_type():
     assert "robo.CLOSE = 1" in text and "robo.OPEN = -1" in text and "robo.KEEP = 0" in text
     assert "RESULT_TYPES" not in text and "SUMMARY_KEYS" not in text and "CAMERAS" not in text
     assert "    pitch: float | None = None,\n    yaw: float | None = None,\n" in text
-    assert "    path: str = 'auto',\n) -> Move" in text
-    assert "robo.home(arm: str = 'both') -> Home" in text
+    assert "    path: str = 'auto',\n    position_tolerance_m: float | None = None," in text
+    assert "    orientation_tolerance_deg: float | None = None," in text
+    assert "    scene_guard: dict | None = None,\n    collision_guard: bool = False,\n) -> Move" in text
+    assert "robo.home(arm: str = 'both', scene_guard: dict | None = None) -> Home" in text
     assert (
         "robo.pi0_pick(\n    prompt: str | None = None,\n    arm: str = 'right',\n"
         "    max_chunks: int = 8,\n) -> Pick"
@@ -1234,8 +1236,10 @@ def test_home_tool_commands_the_starting_joints_and_holds_everything_else():
         assert action["left_arm_joint_state"] == start["left"]
         assert action["left_ee_joint_state"] == [0.31]  # the opening it had: a held object stays
         assert action["right_ee_joint_state"] == [1.0]
-    assert env.actions[0]["right_arm_joint_state"] == [0.3, 0.2, 0.8, 0.0, 0.0, 0.0]  # it holds
-    assert env.joints["right"] == pytest.approx([0.3, 0.2, 0.8, 0.0, 0.0, 0.0])
+    # The joint-hold patch latches the reference at the first call; passive
+    # feedback disturbance must not become a new target for the inactive arm.
+    assert env.actions[0]["right_arm_joint_state"] == start["right"]
+    assert env.joints["right"] == pytest.approx(start["right"], abs=HOME_TOL_RAD)
     assert primitives._last_obs == env.get_obs()
     both = host.home(primitives, start, lift=False)
     assert both["arm"] == "both" and both["reached"] is True
