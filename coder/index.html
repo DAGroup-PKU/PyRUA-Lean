@@ -17,7 +17,7 @@
 <meta name="twitter:title" content="PyRUA-Coder 1.0: Towards a Real-Time Open-World Robot-Use Agent">
 <meta name="twitter:description" content="PyRUA-Coder 1.0 is an open 27B robot-use agent that acts in code with Residual Contextual Reasoning (RCR), trained only in simulation. It outperforms an equally sized reasoning agent on all 5 simulation benchmarks with 18-45x fewer tokens and runs zero-shot, in real time, on an unseen physical dual-arm robot at ~1 s/turn on a single 48 GB RTX 4090.">
 <meta name="twitter:image" content="https://dagroup-pku.github.io/PyRUA-Lean/coder/assets/og.jpg?v=3">
-<link rel="stylesheet" href="style.css?v=20261210authors">
+<link rel="stylesheet" href="style.css?v=20261212video2">
 </head>
 <body>
 <div id="tip" class="tip" role="tooltip"></div>
@@ -33,6 +33,7 @@
       <a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">Paper</a>
       <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">Code</a>
       <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">API</a>
+      <a href="#video">Video</a>
     </nav>
   </div>
 </header>
@@ -86,6 +87,7 @@
         <a class="btn dark" href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Paper</a>
         <a class="btn" href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>Code</a>
         <a class="btn" href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>API</a>
+        <a class="btn" href="#video"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>Video</a>
       </div>
     </div>
   </div>
@@ -96,6 +98,7 @@
     <div class="toc-h">Contents</div>
     <ol>
       <li><a href="#demos" class="active"><span class="n"></span>Demos</a></li>
+      <li><a href="#video"><span class="n"></span>Video</a></li>
       <li><a href="#tldr"><span class="n"></span>TL;DR</a></li>
       <li><a href="#introduction"><span class="n">1</span>Introduction</a></li>
       <li><a href="#harness"><span class="n">2</span>Unified Robot-Use Harness</a></li>
@@ -120,8 +123,16 @@
 
   <main class="main">
 
+    <!-- VIDEO -->
+    <section id="video" class="sec">
+      <h2>Video</h2>
+      <div class="yt-embed">
+        <iframe src="https://www.youtube-nocookie.com/embed/IVgOboEb9XI?rel=0" title="PyRUA-Coder 1.0 video" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+      </div>
+    </section>
+
     <!-- TL;DR -->
-    <section id="tldr" class="sec tldr-sec">
+    <section id="tldr" class="sec">
       <h2>TL;DR</h2>
       <p class="lead">PyRUA-Coder 1.0 is an open 27B robot-use agent that acts by writing Python (Code as Action), a higher-level abstraction that subsumes acting with one end-effector pose per turn (EEF as Action), in a unified robot-use harness shared by four simulators and a real robot. Code already captures spatial relationships, temporal dependencies and compositional logic, so instead of a long chain of thought before every move, the agent writes only Residual Contextual Reasoning (RCR): line-level annotations that keep the task-relevant context its code does not express. It outperforms PEAR on all five simulation benchmarks with 18–45× fewer tokens, and it runs zero-shot and in real time on an unseen dual-arm Franka Research 3, at ~1 s/turn on a single 48 GB RTX 4090 GPU.</p>
       <figure class="fig teaser-fig" id="fig-1">

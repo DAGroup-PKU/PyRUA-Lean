@@ -177,7 +177,7 @@ html.final .r9-file { display: none; }
 
 /* Sections & Typography */
 .sec { padding: 48px 0; border-top: 1px solid var(--line); }
-.sec.tldr-sec { padding-top: 28px; border-top: none; }
+.main > .sec:first-child { padding-top: 28px; border-top: none; }
 .sec-eyebrow { font: 700 11.5px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--eyebrow); margin-bottom: 8px; }
 .sec h2 { font-size: clamp(24px, 3vw, 31px); font-weight: 730; line-height: 1.2; letter-spacing: -0.022em; color: var(--ink); margin-bottom: 12px; display: flex; align-items: baseline; gap: 11px; }
 .sec h2 .snum { font: 600 0.72em/1 var(--mono); color: var(--c-ours); opacity: .9; }
@@ -1063,3 +1063,7 @@ html.final .draft-reminder { display: none; }
 @media (prefers-reduced-motion: reduce) { .st-strip li { transition: none; } }
 .st-media .rr-goal img { max-height: 150px; max-width: 110px; }   /* the goal photo the policy was given, top right */
 @media (max-width: 720px) { .st-media .rr-goal img { max-height: 84px; max-width: 64px; } }
+
+/* Video: the YouTube film, 16:9 at the column width */
+.yt-embed { position: relative; aspect-ratio: 16 / 9; margin-top: 16px; border-radius: 12px; overflow: hidden; background: #0E1218; }
+.yt-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
