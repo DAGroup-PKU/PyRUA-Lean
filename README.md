@@ -104,13 +104,24 @@ refused. An account runs up to 8 requests at a time; for more calls, contact rui
 `summarize.py` prints the success rate next to the paper's run on the same cells (LIBERO: 88.5% of
 200). The simulators of the other benchmarks are installed as in [install/README.md](install/README.md).
 
-For the hosted API, the standard evaluation harness sends the full first turn with `store: true`.
-On later turns it sends only the new observation and passes the last reply’s ID as
-`previous_response_id`.
-The harness keeps the full transcript locally. If the ID expires, it resends the full request once.
-Set `PYRUA_REUSE_RESPONSES=0` to disable reuse. Other endpoints receive full requests by default.
-Set `PYRUA_REUSE_RESPONSES=1` only for a compatible deployment of the same API extension.
-Streaming and thinking runs keep their original request format.
+### Incremental uploads for the hosted PyRUA-Coder API
+
+Response ID reuse is a **PyRUA-specific extension** to Chat Completions. The evaluation harness
+enables it automatically only for `https://pyrua-coder-api.pku-dagroup.com/v1`. No extra flag is
+needed. Local vLLM, SGLang and other endpoints keep sending the full history by default.
+
+The harness sends the first turn with `store: true`. The API temporarily caches the conversation.
+Later turns send the new observation and the last reply's ID as `previous_response_id`.
+The harness keeps the full transcript locally and resends it once if the ID expires.
+This reduces upload traffic. The complete conversation still counts toward the context limit.
+
+- To disable reuse, set `export PYRUA_REUSE_RESPONSES=0` before running the harness.
+- Only use `export PYRUA_REUSE_RESPONSES=1` for a deployment implementing the same extension.
+- Run `unset PYRUA_REUSE_RESPONSES` to restore automatic selection.
+
+Streaming, thinking and multi-choice requests keep their original format.
+
+### Timing and queueing
 
 Every reply of the API says where its time went on the server (`pyrua_timing`): when the request
 arrived, when the model started and finished, the seconds it waited in line (`queue_s`) and the
