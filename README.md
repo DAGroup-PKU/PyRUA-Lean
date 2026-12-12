@@ -104,10 +104,18 @@ refused. An account runs up to 8 requests at a time; for more calls, contact rui
 `summarize.py` prints the success rate next to the paper's run on the same cells (LIBERO: 88.5% of
 200). The simulators of the other benchmarks are installed as in [install/README.md](install/README.md).
 
+For the hosted API, the standard evaluation harness sends the full first turn with `store: true`.
+On later turns it sends only the new observation and passes the last reply’s ID as
+`previous_response_id`.
+The harness keeps the full transcript locally. If the ID expires, it resends the full request once.
+Set `PYRUA_REUSE_RESPONSES=0` to disable reuse. Other endpoints receive full requests by default.
+Set `PYRUA_REUSE_RESPONSES=1` only for a compatible deployment of the same API extension.
+Streaming and thinking runs keep their original request format.
+
 Every reply of the API says where its time went on the server (`pyrua_timing`): when the request
 arrived, when the model started and finished, the seconds it waited in line (`queue_s`) and the
-model's seconds (`inference_s`). The rest of a call is your network, since each turn uploads the
-episode's images. `run.py` prints the split per episode, `summarize.py` totals it, and the console at
+model's seconds (`inference_s`). Client latency also includes image uploads and network overhead.
+`run.py` prints the split per episode, `summarize.py` totals it, and the console at
 [pyrua-coder-api.pku-dagroup.com](https://pyrua-coder-api.pku-dagroup.com/) shows the model's recent
 speed. When the server is busy, requests wait in a line shared fairly between accounts, and `run.py`
 says so.

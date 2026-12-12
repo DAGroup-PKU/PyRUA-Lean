@@ -87,7 +87,7 @@ def _run(
         images,
         toolkit,
         model="test-model",
-        base_url="http://provider.test/v1",
+        base_url=kw.pop("base_url", "http://provider.test/v1"),
         api_key="k",
         max_turns=kw.pop("max_turns", None),
         budget_s=kw.pop("budget_s", 600.0),
@@ -803,3 +803,74 @@ def test_a_used_up_quota_ends_the_episode_at_once(robo, tmp_path, card_images):
     )
     assert generation["status"] == "error" and generation["requests"] == 1 and waits == []
     assert "Account quota exhausted" in generation["errors"][0]
+
+
+HOSTED = "https://pyrua-coder-api.pku-dagroup.com/v1"
+
+
+def _hosted_reply(index: int, finish: bool = False) -> dict[str, Any]:
+    call = (
+        ("finish", {"status": "success", "summary": "done"}) if finish else ("python", {"code": "print(1)"})
+    )
+    reply = _reply([call])
+    reply["id"] = f"chatcmpl-pyrua-{index}"
+    reply["choices"][0]["message"]["content"] = format_tool_call(*call)
+    return reply
+
+
+@pytest.mark.parametrize(
+    ("url", "mode", "enabled"),
+    [
+        (HOSTED + "/", "auto", True),
+        (HOSTED, "0", False),
+        ("http://localhost:30000/v1", "auto", False),
+        (HOSTED.replace(".com", ".com.example"), "auto", False),
+        ("http://localhost:30000/v1", "1", True),
+    ],
+)
+def test_episode_reuse(robo, tmp_path, card_images, monkeypatch, url, mode, enabled):
+    monkeypatch.setenv("PYRUA_REUSE_RESPONSES", mode)
+    tr = ScriptedTransport([_hosted_reply(1), _hosted_reply(2), _hosted_reply(3, True)])
+    _run(_toolkit(robo, tmp_path), tr, tmp_path, card_images, base_url=url, thinking=False)
+    first, second, third = [r["body"] for r in tr.requests]
+    assert "previous_response_id" not in first and "tools" in first
+    if enabled:
+        assert first["store"] is True
+        for i, request in enumerate([second, third], 1):
+            assert request["previous_response_id"] == f"chatcmpl-pyrua-{i}"
+            assert request["store"] is True and "tools" not in request
+            assert len(request["messages"]) == 1 and request["messages"][0]["role"] == "user"
+            assert request["max_tokens"] == first["max_tokens"]
+    else:
+        for i, request in enumerate([first, second, third]):
+            assert "store" not in request and "previous_response_id" not in request
+            assert len(request["messages"]) == 2 * i + 1
+    assert len(json.loads((tmp_path / "out/messages.json").read_text())) == 7
+
+
+@pytest.mark.parametrize("error", ["previous_response_not_found", "invalid_request"])
+def test_episode_reuse_miss(robo, tmp_path, card_images, monkeypatch, error):
+    monkeypatch.delenv("PYRUA_REUSE_RESPONSES", raising=False)
+    tr = ScriptedTransport([_hosted_reply(1), (400, {"error": {"code": error}}), _hosted_reply(2, True)])
+    _run(_toolkit(robo, tmp_path), tr, tmp_path, card_images, base_url=HOSTED, thinking=False, retries=0)
+    assert "previous_response_id" in tr.requests[1]["body"]
+    if error == "previous_response_not_found":
+        first, delta, full = [r["body"] for r in tr.requests]
+        assert full["tools"] == first["tools"] and "previous_response_id" not in full
+        assert len(full["messages"]) == 3 and full["messages"][0] == first["messages"][0]
+        assert full["messages"][-1:] == delta["messages"]
+    else:
+        assert len(tr.requests) == 2
+
+
+@pytest.mark.parametrize("extra", [{"store": False}, {"stream": True}, {}])
+def test_no_implicit_delta_without_reusable_id(robo, tmp_path, card_images, monkeypatch, extra):
+    monkeypatch.delenv("PYRUA_REUSE_RESPONSES", raising=False)
+    reply = _hosted_reply(1)
+    if not extra:
+        del reply["id"]
+    tr = ScriptedTransport([reply, _hosted_reply(2, True)])
+    _run(_toolkit(robo, tmp_path), tr, tmp_path, card_images, base_url=HOSTED, thinking=False, extra_body=extra)
+    second = tr.requests[1]["body"]
+    assert "previous_response_id" not in second and len(second["messages"]) == 3
+    assert second.get("store") == (extra.get("store") if extra else True)
