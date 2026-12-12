@@ -5,17 +5,20 @@
   </picture>
 </p>
 
-<!-- PyRUA projects: each project adds ` | <a href="<its project page>"><b>🌐 PyRUA-Name</b></a>` here,
-     in the order of the list in Introduction -->
+<!-- PyRUA projects: PyRUA-Lean and PyRUA-Coder stay on the first line. Every other project adds
+     ` | <a href="<its project page>"><b>🌐 PyRUA-Name</b></a>` to the second line,
+     in the order of "More PyRUA papers" in Introduction -->
 <h3 align="center">
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/docs/"><b>📚 Docs</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/"><b>🌐 PyRUA-Lean</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/"><b>🌐 PyRUA-Coder</b></a>
+</h3>
+<h4 align="center">
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/"><b>🌐 PyRUA-DataFarm</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/real/"><b>🌐 PyRUA-REAL</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/"><b>🌐 PyRUA-RSIJudge</b></a> |
-<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a> |
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/"><b>🌐 PyRUA-Coder</b></a>
-</h3>
+<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a>
+</h4>
 
 <p align="center">
   <a href="https://dagroup-pku.github.io/PyRUA-Lean/"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg"></a> &ensp;
@@ -109,25 +112,47 @@
 ## 💡 Introduction
 
 **PyRUA** (*Py*thon for *R*obot-*U*se *A*gents, the robot counterpart of computer-use agents) is a series of
-projects on robot agents that act through Python code:
+projects on robot agents that act through Python code. PyRUA-Lean and PyRUA-Coder 1.0 come first; the other
+papers of the series follow.
+
+### PyRUA-Lean
+
+[[Page]](https://dagroup-pku.github.io/PyRUA-Lean/) [[Paper]](https://arxiv.org/abs/2610.01939) [[Model]](https://huggingface.co/DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B) [[Docs]](https://dagroup-pku.github.io/PyRUA-Lean/docs/)
+
+A token-efficient harness for robot-use agents, with a higher success rate than tool calling, that generalizes
+across robots and benchmarks; PyRUA-Lean Coder v0.1-4B is trained in it.
+
+- **The framework.** The agent composes robot primitives, VLA policies among them, into Python cells that check
+  and retry locally and return only the images and state it asks for. On 700 task instances from LIBERO-PRO,
+  RoboTwin 2.0 and RoboCasa365, with the same GPT-6 Astra planner and the same primitives as tool calling, success
+  goes from **63.1% to 71.7%**, with **49% fewer LLM calls** and **65% fewer input tokens** on the instances both
+  agents solve.
+- **RoboDojo.** With this library's own motion, gripper and perception primitives and the colour images of the
+  benchmark's default observation, PyRUA-Lean reaches **51.62% average success rate (Score 58.20)**, first on all
+  five dimensions of the public leaderboard (snapshot of October 9, 2026).
+- **[PyRUA-Lean Coder v0.1-4B](https://huggingface.co/DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B).** Qwen3.5-4B trained
+  with GRPO in the PyRUA-Lean framework, on 45 LIBERO-PRO instances, goes from **18.8% to 44.1%** on 655 task
+  instances it never saw in training, above the Qwen3.5-27B base model (29.2%).
+
+### PyRUA-Coder 1.0
+
+[[Page]](https://dagroup-pku.github.io/PyRUA-Lean/coder/) [[Paper]](https://arxiv.org/abs/2612.17172) [[API]](https://pyrua-coder-api.pku-dagroup.com/) [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder)
+
+A real-time open-world robot-use agent, served through the [PyRUA-Coder API](https://pyrua-coder-api.pku-dagroup.com/).
+Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder).
+
+- **Code as action.** A 27B model built on Qwen3.8-27B and trained only in simulation acts by writing Python
+  against a single Robot API; Residual Contextual Reasoning (RCR), line-level annotations that carry the
+  task-relevant context its code does not express, takes the place of a long chain of thought.
+- **Real-time.** About 1 s per turn on a single 48 GB RTX 4090.
+- **Open-world.** Zero-shot on unseen tasks, environments, objects and embodiments, including an unseen physical
+  dual-arm Franka.
+
+### More PyRUA papers
 
 <!-- PyRUA projects: one bullet per project, in order of release: `- **[PyRUA-Name](<its project page>)**: <one line
-     on what it is>`, details as indented sub-bullets. Add the project to the links at the top as well. -->
+     on what it is>`, details as indented sub-bullets. Add the project to the second line of links at the top as well. -->
 
-- **[PyRUA-Lean](https://dagroup-pku.github.io/PyRUA-Lean/)**: a token-efficient harness for robot-use agents, with
-  a higher success rate than tool calling, that generalizes across robots and benchmarks; PyRUA-Lean Coder v0.1-4B
-  is trained in it.
-  - **The framework.** The agent composes robot primitives, VLA policies among them, into Python cells that check
-    and retry locally and return only the images and state it asks for. On 700 task instances from LIBERO-PRO,
-    RoboTwin 2.0 and RoboCasa365, with the same GPT-6 Astra planner and the same primitives as tool calling, success
-    goes from **63.1% to 71.7%**, with **49% fewer LLM calls** and **65% fewer input tokens** on the instances both
-    agents solve.
-  - **RoboDojo.** With this library's own motion, gripper and perception primitives and the colour images of the
-    benchmark's default observation, PyRUA-Lean reaches **51.62% average success rate (Score 58.20)**, first on all
-    five dimensions of the public leaderboard (snapshot of October 9, 2026).
-  - **[PyRUA-Lean Coder v0.1-4B](https://huggingface.co/DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B).** Qwen3.5-4B trained
-    with GRPO in the PyRUA-Lean framework, on 45 LIBERO-PRO instances, goes from **18.8% to 44.1%** on 655 task
-    instances it never saw in training, above the Qwen3.5-27B base model (29.2%).
 - **[PyRUA-DataFarm](https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/)**: a data farm in which a coding agent
   takes over the teleoperator's job, turning a data request and one calibration episode into real-ready robot data:
   synchronized photographic camera views labelled with the robot's exact actions. Code on the
@@ -176,15 +201,6 @@ projects on robot agents that act through Python code:
   - **Real world.** On two Franka FR3 arms with two 22-DoF Sharpa Wave SE hands, frozen programs put cubes into a
     basket, stack cubes, write "Dex" with a brush and play piano with both hands; with the piano skill, a new piece
     from sheet music takes as little as 30 minutes.
-- **[PyRUA-Coder](https://dagroup-pku.github.io/PyRUA-Lean/coder/)**: PyRUA-Coder 1.0, a real-time open-world
-  robot-use agent served through the [PyRUA-Coder API](https://pyrua-coder-api.pku-dagroup.com/). Harness on the
-  [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder).
-  - **Code as action.** A 27B model built on Qwen3.8-27B and trained only in simulation acts by writing Python
-    against a single Robot API; Residual Contextual Reasoning (RCR), line-level annotations that carry the
-    task-relevant context its code does not express, takes the place of a long chain of thought.
-  - **Real-time.** About 1 s per turn on a single 48 GB RTX 4090.
-  - **Open-world.** Zero-shot on unseen tasks, environments, objects and embodiments, including an unseen physical
-    dual-arm Franka.
 
 ## 🚀 Quick start
 
@@ -285,6 +301,19 @@ Thanks to the following open-source projects:
 }
 ```
 
+```bibtex
+@article{pyruacoder2026,
+  title   = {{PyRUA-Coder} 1.0: Towards a Real-Time Open-World Robot-Use Agent},
+  author  = {Si, Ruiyang and Lv, Guodong and Huang, Jiayu and Wang, Haoqing and
+             Zhang, Xiaoyi and Zhang, Kewei and Ruan, Feixiang and Zhang, Yintianrun and
+             Deng, Yufan and Liu, Yichen and Huang, Xu and Huang, Ye and Zhang, Yihao and
+             Chen, Hao and Gong, Shukai and Wang, Duomin and Feng, Haiwen and
+             Li, Xiuyu and Dong, Zhen and Zhou, Daquan},
+  journal = {arXiv preprint arXiv:2612.17172},
+  year    = {2026}
+}
+```
+
 <!-- PyRUA projects: the BibTeX of the other projects goes here, in this one collapsed block -->
 <details>
 <summary>BibTeX of the other PyRUA projects</summary>
@@ -332,18 +361,6 @@ Thanks to the following open-source projects:
              Wang, Lekai and Fan, Yuze and Li, Haobo and Fu, Zeliang and
              Zhang, Jiankun and Wang, Duomin and Xie, Enze and Zhou, Daquan},
   journal = {arXiv preprint arXiv:2611.33144},
-  year    = {2026}
-}
-```
-```bibtex
-@article{pyruacoder2026,
-  title   = {{PyRUA-Coder} 1.0: Towards a Real-Time Open-World Robot-Use Agent},
-  author  = {Si, Ruiyang and Lv, Guodong and Huang, Jiayu and Wang, Haoqing and
-             Zhang, Xiaoyi and Zhang, Kewei and Ruan, Feixiang and Zhang, Yintianrun and
-             Deng, Yufan and Liu, Yichen and Huang, Xu and Huang, Ye and Zhang, Yihao and
-             Chen, Hao and Gong, Shukai and Wang, Duomin and Feng, Haiwen and
-             Li, Xiuyu and Dong, Zhen and Zhou, Daquan},
-  journal = {arXiv preprint arXiv:2612.17172},
   year    = {2026}
 }
 ```
