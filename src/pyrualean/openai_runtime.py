@@ -360,6 +360,17 @@ def run_openai_agent(
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
     post = transport or httpx_transport(api_key)
+    # The hosted API can reconstruct an append-only episode from its last completion.
+    # Keep the full local transcript for recordings and recovery after a cache miss.
+    mode = os.environ.get("PYRUA_REUSE_RESPONSES", "auto")
+    hosted = url == "https://pyrua-coder-api.pku-dagroup.com/v1/chat/completions"
+    reuse = (
+        (mode == "1" or (mode == "auto" and hosted))
+        and not thinking
+        and not (extra_body or {}).get("stream")
+        and not {"store", "previous_response_id", "messages", "tools"}.intersection(extra_body or {})
+    )
+    previous_id: str | None = None
     # The deadline can be noticed by the tool timer and again by the loop; the robot is stopped
     # once either way, so make the hook itself fire once.
     timeout_fired = False
@@ -473,7 +484,7 @@ def run_openai_agent(
     def chat() -> dict[str, Any] | None:
         """One chat request with retries; ``None`` when the provider is down for good."""
 
-        nonlocal requests
+        nonlocal requests, previous_id
         body: dict[str, Any] = {"model": model, "messages": transcript.messages, "tools": tools}
         if temperature is not None:
             body["temperature"] = temperature
@@ -492,6 +503,12 @@ def run_openai_agent(
             kwargs = dict(body.get("chat_template_kwargs") or {})
             kwargs["enable_thinking"] = False
             body["chat_template_kwargs"] = kwargs
+        if reuse:
+            body["store"] = True
+        full_body = body
+        if previous_id:
+            body = dict(full_body, previous_response_id=previous_id, messages=transcript.messages[-1:])
+            del body["tools"]
         attempt = 0
         limited = 0
         while True:
@@ -524,6 +541,12 @@ def run_openai_agent(
                     api_timing.append(timing)
                 return payload
             message = f"request {requests} attempt {attempt}: HTTP {code}: {str(payload)[:500]}"
+            if code == 400 and previous_id and _error_code(payload) == "previous_response_not_found":
+                # One full upload within the same deadline, independent of transport retries.
+                previous_id = None
+                body = full_body
+                attempt -= 1
+                continue
             if code == 429:
                 kind = _error_code(payload)
                 if kind in FATAL_RATE_LIMIT_CODES:
@@ -644,6 +667,18 @@ def run_openai_agent(
                 if reasoning:
                     recorded["reasoning_content"] = reasoning
                 replied_text = text
+            # Only reuse a raw reply that the server can replay verbatim.
+            response_id = response.get("id")
+            previous_id = None
+            if (
+                reuse
+                and not server_split
+                and len(response["choices"]) == 1
+                and isinstance(content, str)
+                and isinstance(response_id, str)
+                and response_id.startswith("chatcmpl-pyrua-")
+            ):
+                previous_id = response_id
             transcript.messages.append(assistant)
             transcript.recorded.append(recorded)
             if replied_text:
