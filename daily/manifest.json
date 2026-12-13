@@ -1,0 +1,27 @@
+{
+  "title": "PyRUA 社区日报",
+  "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
+  "issues": [
+    {
+      "day": "2026-12-13",
+      "title": "PyRUA 社区日报 · 2026-12-13",
+      "tldr": "12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。",
+      "theme_count": 4,
+      "member_count": 9,
+      "resource_count": 5,
+      "theme_titles": [
+        "Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现",
+        "模型权重开源节奏与在线 API 时延体验",
+        "PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切",
+        "PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261213.pdf",
+      "groups": [
+        "PyRUA社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-13/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-13/PyRUA社区日报_20261213.pdf"
+    }
+  ]
+}
