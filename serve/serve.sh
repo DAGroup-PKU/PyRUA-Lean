@@ -28,7 +28,7 @@ ARGS=(
   --mem-fraction-static "${MEM:-0.85}" --context-length 262144 --trust-remote-code
   --mm-feature-transport cpu --reasoning-parser qwen3
   --constrained-json-disable-any-whitespace --max-mamba-cache-size "${MAMBA:-96}"
-  --disable-fast-image-processor --max-running-requests "${MAX_RUNNING:-24}"
+  --image-processor-backend pil --max-running-requests "${MAX_RUNNING:-24}"
 )
 if [ "${MTP:-1}" = "1" ]; then
   ARGS+=(--speculative-algorithm NEXTN --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4)
