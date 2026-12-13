@@ -3,52 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PyRUA 社区日报 · 往期归档</title>
+<title>PyRUA-Daily · 社区日报往期归档</title>
 <meta name="description" content="PyRUA 开源社区每日讨论精华归档：开源项目、论文、真机实测与技术观点速览">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="./">
-      <span class="brand-name">PyRUA 社区日报</span>
-      <span class="brand-kicker">ARCHIVE</span>
-    </a>
-    <nav class="nav-links">
-      <a class="active" href="./">往期目录</a>
-      <a href="../coder/" target="_blank" rel="noopener">PyRUA-Coder 主页</a>
-      <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">学术 API</a>
-      <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
-    </nav>
-  </div>
+  <a class="brand" href="./">
+    <img class="brand-logo" src="../coder/assets/dagroup.png" alt="DAGroup, Peking University">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="./" class="active">往期目录</a>
+    <a href="../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="cta">GitHub</a>
+  </nav>
 </header>
 
-<main class="wrap">
-  <section class="masthead">
-    <div class="mast-meta">
-      <span>PYRUA COMMUNITY GAZETTE · ARCHIVE</span>
-      <span>每日 06:00 BJT 自动更新</span>
-    </div>
-    <h1 class="mast-title">PyRUA 社区日报</h1>
-    <p class="mast-sub">记录 PyRUA 开源社区（一群 + 二群）每日高密度技术交流、开源项目、前沿论文、真机体验与跨本体实测观点。支持网页速览与手机大字版 PDF 一键下载。</p>
-  </section>
+<div class="shell single-col">
+  <main class="main">
+    <section class="hero">
+      <div class="eyebrow">DAGROUP · PKU · OPEN-SOURCE COMMUNITY ARCHIVE</div>
+      <h1>PyRUA 社区日报</h1>
+      <p class="sub">记录 PyRUA 开源社区（一群 + 二群）每日高密度技术讨论、开源项目、前沿论文、在线 API 与跨本体真机实测观点。支持网页速览与手机大字版 PDF 一键下载，每日 06:00 BJT 自动更新。</p>
+      <div class="actions" style="margin-bottom:0">
+        <a class="btn" href="../coder/">PyRUA-Coder 1.0 项目主页</a>
+        <a class="btn" href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">申请 10,000 次免费学术 API</a>
+        <a class="btn" href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean 开源仓库</a>
+      </div>
+    </section>
 
-  <section class="lead-box"><div class="lead-kicker">LATEST ISSUE · 最新一期 · 2026-12-13</div><h2 class="archive-title"><a href="2026-12-13/">PyRUA 社区日报 · 2026-12-13</a></h2><p class="archive-tldr">12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。</p><div class="archive-tags"><span class="tag-chip">Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现</span><span class="tag-chip">模型权重开源节奏与在线 API 时延体验</span><span class="tag-chip">PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切</span><span class="tag-chip">PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计</span></div><div class="mast-actions"><a class="btn-primary" href="2026-12-13/">阅读本期全文 →</a><a class="btn-ghost" href="2026-12-13/PyRUA社区日报_20261213.pdf" download>↓ 下载手机大字 PDF</a></div></section>
+    <section class="sec" id="latest"><div class="sec-kicker">LATEST ISSUE · 最新一期</div><div class="tldr-card"><div class="tldr-label">2026-12-13 · 4 个议题 · 9 位活跃成员</div><h2 class="archive-title" style="margin-top:4px"><a href="2026-12-13/">PyRUA 社区日报 · 2026-12-13</a></h2><p class="archive-tldr">12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。</p><div class="tag-row"><span class="tag-chip">Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现</span><span class="tag-chip">模型权重开源节奏与在线 API 时延体验</span><span class="tag-chip">PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切</span><span class="tag-chip">PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计</span></div><div class="actions" style="margin-bottom:0"><a class="btn dark" href="2026-12-13/">阅读本期全文 →</a><a class="btn" href="2026-12-13/PyRUA社区日报_20261213.pdf" download>↓ 下载手机大字 PDF</a></div></div></section>
 
-  <div class="part-head">
-    <span class="part-num">ARCHIVE</span>
-    <h2 class="part-title">往期目录（共 1 期）</h2>
-  </div>
-  <article class="archive-card"><div class="archive-date">2026-12-13 · 4 个议题 · 9 位活跃成员</div><h3 class="archive-title"><a href="2026-12-13/">PyRUA 社区日报 · 2026-12-13</a></h3><p class="archive-tldr">12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。</p><div class="archive-tags"><span class="tag-chip">Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现</span><span class="tag-chip">模型权重开源节奏与在线 API 时延体验</span><span class="tag-chip">PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切</span><span class="tag-chip">PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计</span></div><div style="font-size:14px"><a href="2026-12-13/">阅读全文 →</a> · <a href="2026-12-13/PyRUA社区日报_20261213.pdf" download>PDF 下载</a></div></article>
+    <section class="sec" id="archive">
+      <div class="sec-kicker">ARCHIVE TIMELINE</div>
+      <h2>往期目录（共 1 期）</h2>
+      <article class="archive-card"><div class="archive-meta"><span class="archive-date">2026-12-13</span><span>4 个议题</span><span>9 位活跃成员</span><span>5 项精选资源</span></div><h3 class="archive-title"><a href="2026-12-13/">PyRUA 社区日报 · 2026-12-13</a></h3><p class="archive-tldr">12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。</p><div class="tag-row"><span class="tag-chip">Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现</span><span class="tag-chip">模型权重开源节奏与在线 API 时延体验</span><span class="tag-chip">PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切</span><span class="tag-chip">PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计</span></div><div class="actions" style="margin-bottom:0"><a class="btn dark" href="2026-12-13/">阅读全文 →</a><a class="btn" href="2026-12-13/PyRUA社区日报_20261213.pdf" download>↓ PDF 下载</a></div></article>
+    </section>
 
-  <footer class="site-footer">
-    <span>PyRUA 开源社区 · 北京大学 DAGroup</span>
-    <span>
-      <a href="manifest.json">manifest.json</a> ·
-      <a href="../coder/">PyRUA-Coder</a> ·
-      <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
-    </span>
-  </footer>
-</main>
+    <footer class="site-footer">
+      <span>PyRUA-Daily · 北京大学 DAGroup 开源社区</span>
+      <span>
+        <a href="manifest.json">manifest.json</a> ·
+        <a href="../">PyRUA-Lean</a> ·
+        <a href="../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
 </body>
 </html>

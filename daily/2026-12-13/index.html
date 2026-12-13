@@ -3,87 +3,109 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PyRUA 社区日报 · 2026-12-13</title>
+<title>PyRUA-Daily · 2026-12-13 社区日报</title>
 <meta name="description" content="12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 H">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="../">
-      <span class="brand-name">PyRUA 社区日报</span>
-      <span class="brand-kicker">GAZETTE</span>
-    </a>
-    <nav class="nav-links">
-      <a href="../">往期目录</a>
-      <a href="#resources">精选资源</a>
-      <a href="#themes">核心讨论</a>
-      <a href="../../coder/" target="_blank" rel="noopener">PyRUA-Coder</a>
-      <a class="nav-pill" href="PyRUA社区日报_20261213.pdf" download>下载 PDF</a>
-    </nav>
-  </div>
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="DAGroup, Peking University">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261213.pdf" download>下载 PDF</a>
+  </nav>
 </header>
 
-<main class="wrap">
-  <div class="issue-bar">
-    <span>期号切换 · PyRUA社区交流群 · PyRUA社区交流群二群</span>
-    <div class="issue-pills"><a class="issue-pill current" href="../2026-12-13/">2026-12-13</a><a class="issue-pill" href="../">全部期号 →</a></div>
-  </div>
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    <a href="#resources">开源与论文 (5)</a>
+    <a href="#themes">核心讨论 (4)</a>
+    <a class="toc-sub" href="#theme-1">01 · Coder 范式 vs. VLA/W</a><a class="toc-sub" href="#theme-2">02 · 模型权重开源节奏与在线 API 时延</a><a class="toc-sub" href="#theme-3">03 · PyRUA vs. Fast-RUA</a><a class="toc-sub" href="#theme-4">04 · PyRUA-Lean Harness</a>
+    <a href="#index">快速入口</a>
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="active" href="../2026-12-13/">2026-12-13</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
 
-  <section class="masthead">
-    <div class="mast-meta">
-      <span>PYRUA COMMUNITY GAZETTE · NO. 20261213</span>
-      <span>2026-12-13 · 社区公开版</span>
-    </div>
-    <h1 class="mast-title">PyRUA 社区日报</h1>
-    <p class="mast-sub">PyRUA 开源社区每日讨论精华 · 关键项目、论文、工具与技术观点速览（双群合并版）</p>
-    <div class="mast-actions">
-      <a class="btn-primary" href="PyRUA社区日报_20261213.pdf" download>↓ 下载手机大字版 PDF（PyRUA社区日报_20261213.pdf）</a>
-      <a class="btn-ghost" href="../">查看往期目录</a>
-    </div>
-    <div class="metrics-strip">
-      <div class="metric-cell"><div class="metric-val">4</div><div class="metric-lbl">核心技术议题</div></div>
-      <div class="metric-cell"><div class="metric-val">9</div><div class="metric-lbl">活跃讨论成员</div></div>
-      <div class="metric-cell"><div class="metric-val">5</div><div class="metric-lbl">精选项目与论文</div></div>
-    </div>
-  </section>
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">PYRUA COMMUNITY DAILY · NO. 20261213 · 2026-12-13</div>
+      <h1>PyRUA 社区日报 · 2026-12-13</h1>
+      <p class="sub">PyRUA 开源社区（PyRUA社区交流群 &amp; PyRUA社区交流群二群）每日技术讨论精华——聚焦关键开源项目、前沿论文、在线 API 与跨本体实测观点。</p>
 
-  <section class="lead-box">
-    <div class="lead-kicker">TL;DR · 本日社区速览</div>
-    <p class="lead-text">12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。</p>
-  </section>
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill current" href="../2026-12-13/">2026-12-13</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
 
-  <div class="part-head" id="resources">
-    <span class="part-num">PART I</span>
-    <h2 class="part-title">开源项目、论文与精选链接</h2>
-  </div>
-  <article class="res-item"><div class="res-meta"><span class="kicker kicker-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean（Coder 分支 · Unified Robot-Use Harness）</a></h3><p class="res-body">北京大学 DAGroup 开源的统一机器人操作 Harness 框架（PyRUA-Coder 1.0 执行层）。抽象出 12 个统一底层 Python Robot API（Observe 5 个、Perceive 3 个、Act 4 个）与可插拔 Embodiment Card，一套接口贯通 LIBERO、RoboDojo、RoboLab-120、RoboTwin 2.0 四大仿真环境与真机双臂 Franka Research 3，支持用可执行 Python 代码块（Code as Action）替代逐点 EEF 输出；后续还将持续补充更多仿真与真机代码，欢迎社区提交 PR 共同维护。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder</a></div></article><article class="res-item"><div class="res-meta"><span class="kicker kicker-brick">PAPER · 关键论文</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">PyRUA-Lean — Fewer Tokens, Better Action (arXiv:2610.01939)</a></h3><p class="res-body">北大 DAGroup 等机构 2026 年 10 月发表的 PyRUA-Lean 原始论文（也是 PyRUA-Coder Harness 的直接来源）。框架将机器人原语与 VLA 策略封装进交互式 Python 单元格，支持本地检查与重试并按需回传图像状态。在 LIBERO-PRO、RoboTwin 2.0、RoboCasa365 共 700 个任务中，相同规划器下成功率从 63.1% 提升至 71.7%，同时减少 49% LLM 调用与 65% 输入 token；在 RoboDojo 无 VLA 条件下达 51.6% 平均成功率（Score 58.2），领先公开榜首 19.4 个百分点。</p><div class="res-url"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">https://arxiv.org/abs/2610.01939</a></div></article><article class="res-item"><div class="res-meta"><span class="kicker kicker-brick">PAPER · 关键论文</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">PyRUA-Coder 1.0: Towards a Real-Time Open-World Robot-Use Agent (arXiv:2612.17172)</a></h3><p class="res-body">项目主页关联论文，基于 Qwen3.8-27B 纯仿真后训练（Residual Context Distillation + Multi-Sim GRPO RL），提出残差上下文推理（RCR）替代冗长 CoT。在五大仿真基准上以 18–45× 更少 token 超越同尺寸推理型 Agent（PEAR），零样本迁移至 RoboLab-120（61.2%）与 RoboTwin 2.0（57.1%，为最优 VLA/WAM 基线 15.0% 的 3.8 倍）及未见双臂 Franka 真机；结合自研 MTP 草稿头与 FP8 推理，在单卡 48GB RTX 4090 上实现约 1 s/turn 实时控制（较 PEAR on RTX 5090 提速约 14×）。</p><div class="res-url"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">https://arxiv.org/abs/2612.17172</a></div></article><article class="res-item"><div class="res-meta"><span class="kicker kicker-sage">RESOURCE · 实用链接</span><span class="res-domain">pyrua-coder-api.pku-dagroup.com</span></div><h3 class="res-title"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">PyRUA-Coder 1.0 在线学术 API 门户</a></h3><p class="res-body">OpenAI 兼容研究测试接口（模型 PyRUA-Coder-1.0），GitHub 登录填问卷后赠送 10,000 次调用额度（满 1 年 GitHub 账号或 .edu/.edu.cn 教育邮箱自动激活），单账号限额 8 并发 / 240 RPM，并直接返回各环节时延分解供评测参考。注意接口强制要求请求由官方 PyRUA-Coder Harness 构造（自定义 system prompt 返回 HTTP 400 且不扣费），图片需 inline base64 上传。</p><div class="res-url"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">https://pyrua-coder-api.pku-dagroup.com/</a></div></article><article class="res-item"><div class="res-meta"><span class="kicker kicker-sage">RESOURCE · 实用链接</span><span class="res-domain">dagroup-pku.github.io</span></div><h3 class="res-title"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">PyRUA-Coder 1.0 官方项目主页与真机演示</a></h3><p class="res-body">完整展示 7 大类零样本真机任务（临摹绘画、玩具分类、杂物搜索、化学实验、积木排列、叠毛巾、桌面整理）、12 函数统一 Robot API 架构、RCR 消融实验及单卡 4090 实时本地部署指南。</p><div class="res-url"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">https://dagroup-pku.github.io/PyRUA-Lean/coder/</a></div></article>
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261213.pdf" download>↓ 下载手机大字版 PDF（PyRUA社区日报_20261213.pdf）</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
 
-  <div class="part-head" id="themes">
-    <span class="part-num">PART II</span>
-    <h2 class="part-title">核心讨论主题</h2>
-  </div>
-  <figure class="ed-figure"><img src="charts/pyrua_2026-12-13_01_topic_heat.png" alt="图 1 · 当日核心讨论主题热度分布（2026-12-13）" loading="lazy"><figcaption>图 1 · 当日核心讨论主题热度分布（2026-12-13）（点击图表放大）</figcaption></figure>
-  <section class="feature" id="theme-1"><div class="feature-head"><span class="feature-num">01</span><h3 class="feature-title">Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1 &amp; 成员2</span>开篇邀请群友在真机上体验 PyRUA-Coder，认为许多有趣细节只有上真机才能发现。成员2进一步阐释了范式差异：相比传统 VLA/WAM 容易过拟合专家演示的行为逻辑，Coder 范式天然具备通用知识的先验，这正是强大 Zero-Shot 能力的核心来源。</li><li class="voice-item"><span class="speaker">成员2</span>展望随着 Qwen 系列通用能力持续增强，Coder 范式的开放世界泛化能力也会同步提升，鼓励大家亲身感受“不用采集演示数据”的新范式。</li><li class="voice-item"><span class="speaker">成员4</span>分享了一段颇具画面感的零样本真机体验——“没有训练，直接一把并发控制手指弹钢琴”，直观展现了代码式动作编排在并发灵巧控制上的潜力。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>以“通用知识先验 + 代码即动作”突破专家演示过拟合限制，是 Coder 范式区别于传统端到端 VLA/WAM 的核心特征；无需额外训练即可完成并发手指弹钢琴的实机表现，也让社区对开放世界零样本泛化有了更直观的体感。</div></section><figure class="ed-figure"><img src="charts/pyrua_2026-12-13_02_community_voice.png" alt="图 2 · 社区声音与互动维度结构（2026-12-13）" loading="lazy"><figcaption>图 2 · 社区声音与互动维度结构（2026-12-13）（点击图表放大）</figcaption></figure><section class="feature" id="theme-2"><div class="feature-head"><span class="feature-num">02</span><h3 class="feature-title">模型权重开源节奏与在线 API 时延体验</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员3 &amp; 成员1</span>成员3直奔主题询问模型权重与后训练代码是否开源；成员1回应暂时没有开源打算，目前正在寻找最合适的开源方式，确定后会第一时间在群内通知大家。</li><li class="voice-item"><span class="speaker">成员5 &amp; 成员1</span>建议大家先通过在线 API 实测体验（成员1随即分享了官方 API 门户链接），成员5补充说明 API 响应会返回各项时延组成，方便研究者直观评估推理与执行耗时。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>模型权重与后训练代码的开源计划仍是社区最关心的话题之一；在权重方案敲定前，自带分项时延返回的在线学术 API 为群友提供了零门槛上手与量化评测的便捷通道。</div></section><section class="feature" id="theme-3"><div class="feature-head"><span class="feature-num">03</span><h3 class="feature-title">PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员3 &amp; 成员1</span>成员3询问 PyRUA 与 Fast-RUA 的对比看法；成员1回应仿真结果可对照两篇论文直接了解，真机横向测评正在进行中，结果出炉后会尽快同步群内。</li><li class="voice-item"><span class="speaker">成员6</span>分享一线观察：“个人觉得 Fast-RUA 其实 harness 没有很好，不过他们 data diverse 了点”，从 Harness 质量与数据多样性两个维度给出了直接对比评价。</li><li class="voice-item"><span class="speaker">成员7 &amp; 成员3 &amp; 成员1</span>成员7认为 Fast-RUA、HexaShell、PyRUA 以及 RoboDojo 榜单靠前方法的 Harness 看起来互相借鉴较多、差别不大；成员3表示尚未试过 PyRUA，计划次日上手测试并重点关注跨本体效果。成员1回应 PyRUA 跨本体表现同样出色，并介绍其 Harness 源自前作 PyRUA-Lean 同时删减了部分强先验知识。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>跨本体泛化能力与竞品真机对比是开发者选型时最核心的关注点。讨论清晰呈现出社区在“Harness 工程设计”与“训练数据多样性”之间的权衡视角，接下来即将同步的真机对比测评与社区次日实测反馈备受期待。</div></section><figure class="ed-figure"><img src="charts/pyrua_2026-12-13_03_rhythm.png" alt="图 3 · 全天讨论活跃节律（2026-12-13）" loading="lazy"><figcaption>图 3 · 全天讨论活跃节律（2026-12-13）（点击图表放大）</figcaption></figure><section class="feature" id="theme-4"><div class="feature-head"><span class="feature-num">04</span><h3 class="feature-title">PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员8 &amp; 成员1 &amp; 成员5</span>成员8第一时间追问 Harness 是否已经开源，成员1与成员5随即同步项目主页与开源代码入口，并表示后期还会持续更新更多仿真与真机代码、欢迎大家提交 PR 一起维护；成员8当即回应“严肃学习一下”。</li><li class="voice-item"><span class="speaker">成员8 &amp; 成员1</span>成员8进一步追问训练细节——后训练 SFT 是否会带着 Harness 一起训练；成员1明确确认“对的”，并附上前作 PyRUA-Lean 论文链接（arXiv:2610.01939）说明演进脉络。</li><li class="voice-item"><span class="speaker">成员9 &amp; 成员1 &amp; 成员7</span>成员9点出关键设计原则：不应针对某个特定 Benchmark 在原语底层做分类讨论，否则普适性会受限；成员1高度认同，透露当前版本已统一全部机器人原语，实验验证 Unified Robot API 明显更利于跨本体泛化，引发成员7点赞“学习了”。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>深夜这场关于“SFT 联合 Harness 训练”与“统一原语（Unified Robot API）不做单一 Benchmark 特化”的深度问答，厘清了 PyRUA-Coder Harness 相比同类方案的设计取舍，也为社区进一步阅读源码和参与 PR 共建提供了清晰脉络。</div></section>
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">4</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">9</div><div class="metric-lbl">活跃讨论成员</div></div>
+        <div class="metric-card"><div class="metric-val">5</div><div class="metric-lbl">精选项目与论文</div></div>
+      </div>
+    </section>
 
-  <div class="part-head" id="index">
-    <span class="part-num">INDEX</span>
-    <h2 class="part-title">快速入口与参与共建</h2>
-  </div>
-  <div class="quick-item"><div class="quick-head"><span class="quick-tag">开源 HARNESS</span><a class="quick-title" href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean (Coder 分支)</a></div><div class="quick-note">12 函数统一 Robot API 源码与 Embodiment Card，欢迎提 PR 共建</div><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder</a></div></div><div class="quick-item"><div class="quick-head"><span class="quick-tag">在线试用</span><a class="quick-title" href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">PyRUA-Coder 1.0 学术 API</a></div><div class="quick-note">GitHub 认证获 10,000 次免费额度，响应自带分项时延分解</div><div class="res-url"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">https://pyrua-coder-api.pku-dagroup.com/</a></div></div><div class="quick-item"><div class="quick-head"><span class="quick-tag">项目主页</span><a class="quick-title" href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">PyRUA-Coder 1.0 真机演示与文档</a></div><div class="quick-note">7 类零样本真机演示视频、RCR 消融与单卡 4090 实时部署方案</div><div class="res-url"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">https://dagroup-pku.github.io/PyRUA-Lean/coder/</a></div></div><div class="quick-item"><div class="quick-head"><span class="quick-tag">技术论文</span><a class="quick-title" href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">PyRUA-Lean (2610.01939) &amp; Coder 1.0 (2612.17172)</a></div><div class="quick-note">查阅完整仿真基准数据、残差上下文推理与跨本体泛化实验</div><div class="res-url"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">https://arxiv.org/abs/2610.01939</a></div></div>
+    <section class="sec" id="tldr">
+      <div class="tldr-card">
+        <div class="tldr-label">TL;DR · 本日社区速览</div>
+        <p class="tldr-text">12 月 13 日社区在晚间与午夜前迎来两波高密度技术交流，9 位活跃成员围绕 PyRUA-Coder 的 Coder 范式零样本泛化、开源节奏与在线 API 试用、与 Fast-RUA / HexaShell 等方法的跨本体对比，以及 PyRUA-Lean 开源 Harness 与统一机器人原语展开深入探讨。随着 Harness 开源仓库与学术 API 入口同步释出，多位开发者表示将于次日上手真机与跨本体实测。</p>
+      </div>
+    </section>
 
-  <footer class="site-footer">
-    <span>PyRUA 开源社区日报 · 每日 06:00 BJT 自动更新（一群 + 二群合并）</span>
-    <span>
-      <a href="../">往期目录</a> ·
-      <a href="../manifest.json">JSON 索引</a> ·
-      <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
-    </span>
-  </footer>
-</main>
+    <section class="sec" id="resources">
+      <div class="sec-kicker">PART I · RESOURCES</div>
+      <h2>开源项目、论文与精选链接</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean（Coder 分支 · Unified Robot-Use Harness）</a></h3><p class="res-body">北京大学 DAGroup 开源的统一机器人操作 Harness 框架（PyRUA-Coder 1.0 执行层）。抽象出 12 个统一底层 Python Robot API（Observe 5 个、Perceive 3 个、Act 4 个）与可插拔 Embodiment Card，一套接口贯通 LIBERO、RoboDojo、RoboLab-120、RoboTwin 2.0 四大仿真环境与真机双臂 Franka Research 3，支持用可执行 Python 代码块（Code as Action）替代逐点 EEF 输出；后续还将持续补充更多仿真与真机代码，欢迎社区提交 PR 共同维护。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">PAPER · 关键论文</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">PyRUA-Lean — Fewer Tokens, Better Action (arXiv:2610.01939)</a></h3><p class="res-body">北大 DAGroup 等机构 2026 年 10 月发表的 PyRUA-Lean 原始论文（也是 PyRUA-Coder Harness 的直接来源）。框架将机器人原语与 VLA 策略封装进交互式 Python 单元格，支持本地检查与重试并按需回传图像状态。在 LIBERO-PRO、RoboTwin 2.0、RoboCasa365 共 700 个任务中，相同规划器下成功率从 63.1% 提升至 71.7%，同时减少 49% LLM 调用与 65% 输入 token；在 RoboDojo 无 VLA 条件下达 51.6% 平均成功率（Score 58.2），领先公开榜首 19.4 个百分点。</p><div class="res-url"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">https://arxiv.org/abs/2610.01939</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">PAPER · 关键论文</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">PyRUA-Coder 1.0: Towards a Real-Time Open-World Robot-Use Agent (arXiv:2612.17172)</a></h3><p class="res-body">项目主页关联论文，基于 Qwen3.8-27B 纯仿真后训练（Residual Context Distillation + Multi-Sim GRPO RL），提出残差上下文推理（RCR）替代冗长 CoT。在五大仿真基准上以 18–45× 更少 token 超越同尺寸推理型 Agent（PEAR），零样本迁移至 RoboLab-120（61.2%）与 RoboTwin 2.0（57.1%，为最优 VLA/WAM 基线 15.0% 的 3.8 倍）及未见双臂 Franka 真机；结合自研 MTP 草稿头与 FP8 推理，在单卡 48GB RTX 4090 上实现约 1 s/turn 实时控制（较 PEAR on RTX 5090 提速约 14×）。</p><div class="res-url"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">https://arxiv.org/abs/2612.17172</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-green">RESOURCE · 实用链接</span><span class="res-domain">pyrua-coder-api.pku-dagroup.com</span></div><h3 class="res-title"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">PyRUA-Coder 1.0 在线学术 API 门户</a></h3><p class="res-body">OpenAI 兼容研究测试接口（模型 PyRUA-Coder-1.0），GitHub 登录填问卷后赠送 10,000 次调用额度（满 1 年 GitHub 账号或 .edu/.edu.cn 教育邮箱自动激活），单账号限额 8 并发 / 240 RPM，并直接返回各环节时延分解供评测参考。注意接口强制要求请求由官方 PyRUA-Coder Harness 构造（自定义 system prompt 返回 HTTP 400 且不扣费），图片需 inline base64 上传。</p><div class="res-url"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">https://pyrua-coder-api.pku-dagroup.com/</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-green">RESOURCE · 实用链接</span><span class="res-domain">dagroup-pku.github.io</span></div><h3 class="res-title"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">PyRUA-Coder 1.0 官方项目主页与真机演示</a></h3><p class="res-body">完整展示 7 大类零样本真机任务（临摹绘画、玩具分类、杂物搜索、化学实验、积木排列、叠毛巾、桌面整理）、12 函数统一 Robot API 架构、RCR 消融实验及单卡 4090 实时本地部署指南。</p><div class="res-url"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">https://dagroup-pku.github.io/PyRUA-Lean/coder/</a></div></article></div>
+    </section>
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">PART II · COMMUNITY DISCUSSIONS</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-13_01_topic_heat.png" alt="图 1 — 核心讨论主题热度分布（2026-12-13）" loading="lazy"><figcaption>图 1 — 核心讨论主题热度分布（2026-12-13）（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">Coder 范式 vs. VLA/WAM —— 通用知识先验与零样本真机表现</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1 &amp; 成员2</span>开篇邀请群友在真机上体验 PyRUA-Coder，认为许多有趣细节只有上真机才能发现。成员2进一步阐释了范式差异：相比传统 VLA/WAM 容易过拟合专家演示的行为逻辑，Coder 范式天然具备通用知识的先验，这正是强大 Zero-Shot 能力的核心来源。</li><li class="voice-item"><span class="speaker">成员2</span>展望随着 Qwen 系列通用能力持续增强，Coder 范式的开放世界泛化能力也会同步提升，鼓励大家亲身感受“不用采集演示数据”的新范式。</li><li class="voice-item"><span class="speaker">成员4</span>分享了一段颇具画面感的零样本真机体验——“没有训练，直接一把并发控制手指弹钢琴”，直观展现了代码式动作编排在并发灵巧控制上的潜力。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>以“通用知识先验 + 代码即动作”突破专家演示过拟合限制，是 Coder 范式区别于传统端到端 VLA/WAM 的核心特征；无需额外训练即可完成并发手指弹钢琴的实机表现，也让社区对开放世界零样本泛化有了更直观的体感。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-13_02_community_voice.png" alt="图 2 — 社区声音与互动维度结构（2026-12-13）" loading="lazy"><figcaption>图 2 — 社区声音与互动维度结构（2026-12-13）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">模型权重开源节奏与在线 API 时延体验</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员3 &amp; 成员1</span>成员3直奔主题询问模型权重与后训练代码是否开源；成员1回应暂时没有开源打算，目前正在寻找最合适的开源方式，确定后会第一时间在群内通知大家。</li><li class="voice-item"><span class="speaker">成员5 &amp; 成员1</span>建议大家先通过在线 API 实测体验（成员1随即分享了官方 API 门户链接），成员5补充说明 API 响应会返回各项时延组成，方便研究者直观评估推理与执行耗时。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>模型权重与后训练代码的开源计划仍是社区最关心的话题之一；在权重方案敲定前，自带分项时延返回的在线学术 API 为群友提供了零门槛上手与量化评测的便捷通道。</div></article><article class="theme-card" id="theme-3"><div class="theme-head"><span class="theme-num">03</span><h3 class="theme-title">PyRUA vs. Fast-RUA / HexaShell / RoboDojo 横向对比与跨本体关切</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员3 &amp; 成员1</span>成员3询问 PyRUA 与 Fast-RUA 的对比看法；成员1回应仿真结果可对照两篇论文直接了解，真机横向测评正在进行中，结果出炉后会尽快同步群内。</li><li class="voice-item"><span class="speaker">成员6</span>分享一线观察：“个人觉得 Fast-RUA 其实 harness 没有很好，不过他们 data diverse 了点”，从 Harness 质量与数据多样性两个维度给出了直接对比评价。</li><li class="voice-item"><span class="speaker">成员7 &amp; 成员3 &amp; 成员1</span>成员7认为 Fast-RUA、HexaShell、PyRUA 以及 RoboDojo 榜单靠前方法的 Harness 看起来互相借鉴较多、差别不大；成员3表示尚未试过 PyRUA，计划次日上手测试并重点关注跨本体效果。成员1回应 PyRUA 跨本体表现同样出色，并介绍其 Harness 源自前作 PyRUA-Lean 同时删减了部分强先验知识。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>跨本体泛化能力与竞品真机对比是开发者选型时最核心的关注点。讨论清晰呈现出社区在“Harness 工程设计”与“训练数据多样性”之间的权衡视角，接下来即将同步的真机对比测评与社区次日实测反馈备受期待。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-13_03_rhythm.png" alt="图 3 — 社区讨论节奏与波峰分布（2026-12-13）" loading="lazy"><figcaption>图 3 — 社区讨论节奏与波峰分布（2026-12-13）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-4"><div class="theme-head"><span class="theme-num">04</span><h3 class="theme-title">PyRUA-Lean Harness 开源共建、带 Harness 的 SFT 与统一原语设计</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员8 &amp; 成员1 &amp; 成员5</span>成员8第一时间追问 Harness 是否已经开源，成员1与成员5随即同步项目主页与开源代码入口，并表示后期还会持续更新更多仿真与真机代码、欢迎大家提交 PR 一起维护；成员8当即回应“严肃学习一下”。</li><li class="voice-item"><span class="speaker">成员8 &amp; 成员1</span>成员8进一步追问训练细节——后训练 SFT 是否会带着 Harness 一起训练；成员1明确确认“对的”，并附上前作 PyRUA-Lean 论文链接（arXiv:2610.01939）说明演进脉络。</li><li class="voice-item"><span class="speaker">成员9 &amp; 成员1 &amp; 成员7</span>成员9点出关键设计原则：不应针对某个特定 Benchmark 在原语底层做分类讨论，否则普适性会受限；成员1高度认同，透露当前版本已统一全部机器人原语，实验验证 Unified Robot API 明显更利于跨本体泛化，引发成员7点赞“学习了”。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>深夜这场关于“SFT 联合 Harness 训练”与“统一原语（Unified Robot API）不做单一 Benchmark 特化”的深度问答，厘清了 PyRUA-Coder Harness 相比同类方案的设计取舍，也为社区进一步阅读源码和参与 PR 共建提供了清晰脉络。</div></article>
+    </section>
+
+    <section class="sec" id="index">
+      <div class="sec-kicker">PART III · QUICK INDEX</div>
+      <h2>快速入口与参与共建</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源 HARNESS</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean (Coder 分支)</a></h3><p class="res-body">12 函数统一 Robot API 源码与 Embodiment Card，欢迎提 PR 共建</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">在线试用</span><span class="res-domain">pyrua-coder-api.pku-dagroup.com</span></div><h3 class="res-title"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">PyRUA-Coder 1.0 学术 API</a></h3><p class="res-body">GitHub 认证获 10,000 次免费额度，响应自带分项时延分解</p><div class="res-url"><a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener">https://pyrua-coder-api.pku-dagroup.com/</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">项目主页</span><span class="res-domain">dagroup-pku.github.io</span></div><h3 class="res-title"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">PyRUA-Coder 1.0 真机演示与文档</a></h3><p class="res-body">7 类零样本真机演示视频、RCR 消融与单卡 4090 实时部署方案</p><div class="res-url"><a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/" target="_blank" rel="noopener">https://dagroup-pku.github.io/PyRUA-Lean/coder/</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">技术论文</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">PyRUA-Lean (2610.01939) &amp; Coder 1.0 (2612.17172)</a></h3><p class="res-body">查阅完整仿真基准数据、残差上下文推理与跨本体泛化实验</p><div class="res-url"><a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener">https://arxiv.org/abs/2610.01939</a></div></article></div>
+    </section>
+
+    <footer class="site-footer">
+      <span>PyRUA-Daily · 北京大学 DAGroup 开源社区日报（每日 06:00 BJT 自动更新）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
 <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
 <script>
-document.querySelectorAll('.ed-figure img').forEach(function(img){
+document.querySelectorAll('.fig-card img').forEach(function(img){
   img.addEventListener('click', function(){
     document.getElementById('lb-img').src = img.src;
     document.getElementById('lightbox').classList.add('open');
