@@ -28,7 +28,7 @@
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white"></a>
 </p>
 
-<!-- WeChat group QR code. WeChat expires it 7 days after it is made (this one on 2026/12/17):
+<!-- WeChat group QR code. WeChat expires it 7 days after it is made (this one on 2026/12/21):
      to renew it, overwrite docs/assets/wechat-group.jpg with the new code and keep the file name -->
 <p align="center">
   <img src="docs/assets/wechat-group.jpg" width="240" alt="WeChat QR code of the PyRUA community group (PyRUA 社区交流群)"><br>
