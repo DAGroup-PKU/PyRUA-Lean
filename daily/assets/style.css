@@ -23,9 +23,11 @@
   --toc-w: 216px;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; max-width: 100%; overflow-x: clip; }
 body {
   margin: 0;
+  max-width: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--ink);
   font-family: var(--sans);
@@ -551,10 +553,20 @@ a:hover { color: var(--accent-2); text-decoration: underline; }
 }
 @media (max-width: 600px) {
   body { font-size: 16px; }
-  .hero { padding: 28px 0 24px; }
+  .shell { padding: 0 14px; }
+  .topbar { height: auto; min-height: 54px; padding: 8px 14px; gap: 8px; }
+  .brand { gap: 8px; min-width: 0; }
+  .brand-logo { height: 17px; }
+  .brand-word { font-size: 14.5px; }
+  .topnav { gap: 8px; font-size: 12.5px; }
+  .topnav a:not(.active):not(.cta) { display: none; }
+  .topnav .cta { padding: 6px 11px; font-size: 12.5px; }
+  .hero { padding: 24px 0 22px; }
+  .eyebrow { max-width: 100%; font-size: 11px; line-height: 1.4; }
+  .btn { max-width: 100%; white-space: normal; word-break: break-word; }
   .metrics { gap: 8px; }
   .metric-card { padding: 11px 10px; }
   .metric-val { font-size: 22px; }
-  .theme-card, .res-card, .archive-card { padding: 16px; }
-  .brand-logo { height: 18px; }
+  .theme-card, .res-card, .archive-card, .tldr-card { padding: 15px; overflow-wrap: anywhere; }
+  .tag-chip { max-width: 100%; word-break: break-word; }
 }
