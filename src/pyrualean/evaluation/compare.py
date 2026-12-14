@@ -21,7 +21,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .metrics import EpisodeMetrics, load_episode_result, summarize
+from .metrics import EpisodeMetrics, parse_episode_result, summarize
 
 PAIR_SYSTEMS = ("rpent", "pyrualean")
 PAIR_FIELDS = (
@@ -47,7 +47,7 @@ def _extract_records(value: Any, *, source: str) -> list[EpisodeMetrics]:
     if not isinstance(value, dict):
         raise ValueError(f"expected a metrics object or list in {source}")
     if value.get("schema") == "pyrualean-episode-v2":
-        return [load_episode_result(Path(source.split("[")[0]))]
+        return [parse_episode_result(value, source=source)]
     if "backend" in value and "task" in value:
         return [EpisodeMetrics.from_dict(value, source=source)]
     for key in ("metrics", "runs", "episodes"):
