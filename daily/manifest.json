@@ -3,6 +3,28 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-15",
+      "title": "PyRUA 社区日报 · 2026-12-15",
+      "tldr": "仿真生成的视频和人工遥操作，哪一种更省钱？两群从数据成本聊到灵巧手弹钢琴，又把双臂适配的讨论推进到模型文件、接口和末端负载。本文整理了两份项目资料，以及模型试用中遇到的登录问题。",
+      "theme_count": 5,
+      "member_count": 14,
+      "resource_count": 2,
+      "theme_titles": [
+        "仿真与遥操作，成本怎么比？",
+        "从钢琴演示到双臂适配",
+        "移动双臂走进家庭，还要看手的重量",
+        "跨本体复用与真机接口是两件事",
+        "模型试用：论文计价与登录反馈"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261215.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-15/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-15/PyRUA社区日报_20261215.pdf"
+    },
+    {
       "day": "2026-12-14",
       "title": "PyRUA 社区日报 · 2026-12-14",
       "tldr": "过去 24 小时，PyRUA 开源社区迎来多波高质量技术深聊（PyRUA社区交流群二群同步启用），11 位活跃成员围绕 PyRUA-Coder 与 Fast-RUA / PEAR / HexaShell 的架构本质差异、将文字 CoT 无损内插进代码的投机解码优化、Unified Harness 开源共建与 RL/RSI 自动化演化可能，以及跨专业入门具身智能的实践路径展开深度交流；北大 DAGroup 另一开源项目 ResearchBoost-Agent（RBA）亦作为底层工程加速来源被重点提及。",

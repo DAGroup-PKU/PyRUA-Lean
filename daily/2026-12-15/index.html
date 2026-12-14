@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyRUA-Daily · 2026-12-15 社区日报</title>
+<meta name="description" content="仿真生成的视频和人工遥操作，哪一种更省钱？两群从数据成本聊到灵巧手弹钢琴，又把双臂适配的讨论推进到模型文件、接口和末端负载。本文整理了两份项目资料，以及模型试用中遇到的登录问题。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="DAGroup, Peking University">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261215.pdf" download>下载 PDF</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    <a href="#resources">开源与论文 (2)</a>
+    <a href="#themes">核心讨论 (5)</a>
+    <a class="toc-sub" href="#theme-1">01 · 仿真与遥操作，成本怎么比？</a><a class="toc-sub" href="#theme-2">02 · 从钢琴演示到双臂适配</a><a class="toc-sub" href="#theme-3">03 · 移动双臂走进家庭，还要看手的重量</a><a class="toc-sub" href="#theme-4">04 · 跨本体复用与真机接口是两件事</a><a class="toc-sub" href="#theme-5">05 · 模型试用：论文计价与登录反馈</a>
+    <a href="#index">快速入口</a>
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="active" href="../2026-12-15/">2026-12-15</a><a class="" href="../2026-12-14/">2026-12-14</a><a class="" href="../2026-12-13/">2026-12-13</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
+
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">PYRUA COMMUNITY DAILY · NO. 20261215 · 2026-12-15</div>
+      <h1>PyRUA 社区日报 · 2026-12-15</h1>
+      <p class="sub">PyRUA 开源社区（PyRUA 社区交流群 &amp; PyRUA社区交流群二群）每日技术讨论精华——聚焦关键开源项目、前沿论文、在线 API 与跨本体实测观点。</p>
+
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill current" href="../2026-12-15/">2026-12-15</a><a class="issue-pill" href="../2026-12-14/">2026-12-14</a><a class="issue-pill" href="../2026-12-13/">2026-12-13</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
+
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261215.pdf" download>↓ 下载手机大字版 PDF（PyRUA社区日报_20261215.pdf）</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">5</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">14</div><div class="metric-lbl">活跃讨论成员</div></div>
+        <div class="metric-card"><div class="metric-val">2</div><div class="metric-lbl">精选项目与论文</div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="tldr">
+      <div class="tldr-card">
+        <div class="tldr-label">TL;DR · 本日社区速览</div>
+        <p class="tldr-text">仿真生成的视频和人工遥操作，哪一种更省钱？两群从数据成本聊到灵巧手弹钢琴，又把双臂适配的讨论推进到模型文件、接口和末端负载。本文整理了两份项目资料，以及模型试用中遇到的登录问题。</p>
+      </div>
+    </section>
+
+    <section class="sec" id="resources">
+      <div class="sec-kicker">PART I · RESOURCES</div>
+      <h2>开源项目、论文与精选链接</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex" target="_blank" rel="noopener">PyRUA-Lean：灵巧操作实验分支</a></h3><p class="res-body">围绕 PyRUA-Dex 的钢琴演示，群友分享了 dex 分支。项目成员介绍，仿真代码和实验运行框架仍在整理，将陆续开放。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/limxdynamics/tron2-robot-description" target="_blank" rel="noopener">TRON2 机器人模型与接口描述</a></h3><p class="res-body">仓库提供 TRON2A 和 TRON2B 的 16 种模型配置，涵盖双臂、双足和轮腿形态。可用 URDF、MuJoCo XML 和 USD 文件核对关节与几何结构。</p><div class="res-url"><a href="https://github.com/limxdynamics/tron2-robot-description" target="_blank" rel="noopener">https://github.com/limxdynamics/tron2-robot-description</a></div></article></div>
+    </section>
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">PART II · COMMUNITY DISCUSSIONS</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-15_01_topic_heat.png" alt="图 1 — 核心讨论主题热度分布（2026-12-15）" loading="lazy"><figcaption>图 1 — 核心讨论主题热度分布（2026-12-15）（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">仿真与遥操作，成本怎么比？</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1</span>在仿真中生成数据，再渲染成接近真机的视频，成本可能已经接近人工遥操作。若成功次数不同，两种方案该怎样比较？</li><li class="voice-item"><span class="speaker">成员2</span>追问群里提到的每小时 117 美元遥操作报价。这个数字引起了讨论，但还没有统一的报价口径。</li><li class="voice-item"><span class="speaker">成员5</span>遥操作需要人持续控制设备，实际采集很费精力。</li><li class="voice-item"><span class="speaker">成员1、成员6</span>另一条讨论线索是专用模型与通用智能体：随着通用能力提升，为特定场景设计的技巧还能保留多少优势？</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>先分清每小时报价和每次成功的数据成本。群里提出了可比较的指标，还没有得出哪条路线一定更便宜的结论。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-15_02_community_voice.png" alt="图 2 — 社区声音与互动维度结构（2026-12-15）" loading="lazy"><figcaption>图 2 — 社区声音与互动维度结构（2026-12-15）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">从钢琴演示到双臂适配</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员3</span>介绍了 PyRUA-Dex 用灵巧手弹钢琴的演示，邀请大家就实现细节与论文作者直接交流。</li><li class="voice-item"><span class="speaker">成员4</span>仿真部分和实验运行框架正在整理，后续会开放代码。</li><li class="voice-item"><span class="speaker">成员8</span>提出适配 TRON2 双臂的需求，分享机器人模型仓库，并表示可以协助准备接口和联调。</li><li class="voice-item"><span class="speaker">成员3</span>当前机械臂优先考虑 Piper 和 Franka，灵巧手方向包括 Wuji、Sharpa。团队会研究新提出的双臂方案。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>模型文件和接口支持为适配提供了起点。TRON2 仍在讨论阶段，当前的优先适配清单不等于已经支持的设备列表。</div></article><article class="theme-card" id="theme-3"><div class="theme-head"><span class="theme-num">03</span><h3 class="theme-title">移动双臂走进家庭，还要看手的重量</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员8</span>家庭场景通常需要跨位置操作，因此特别关注移动底盘和双臂结合的方案。</li><li class="voice-item"><span class="speaker">成员3、成员10</span>移动操作已进入规划，讨论还延伸到了未来的巡航能力。</li><li class="voice-item"><span class="speaker">成员4</span>小型本体搭载灵巧手要留意重量。就群里讨论的双臂方案而言，Wuji 可能更方便，Sharpa 的重量则需要仔细评估。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>同一只手装在不同机械臂上，适用性可能不同。选型时应把移动需求和末端负载放在一起考虑。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-15_03_rhythm.png" alt="图 3 — 社区讨论节奏与波峰分布（2026-12-15）" loading="lazy"><figcaption>图 3 — 社区讨论节奏与波峰分布（2026-12-15）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-4"><div class="theme-head"><span class="theme-num">04</span><h3 class="theme-title">跨本体复用与真机接口是两件事</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员6</span>PyRUA-Datafarm 的设计不绑定某一种机器人本体，数据流程可以和具体设备分开讨论。</li><li class="voice-item"><span class="speaker">成员8</span>分享了模型描述文件的覆盖情况，也提到已有其他灵巧手的适配经验，可为接口对接提供支持。</li><li class="voice-item"><span class="speaker">成员3</span>邀请不同方向的作者和硬件伙伴直接交流，继续核对双臂与灵巧手的适配需求。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>数据流程可以复用，但具体设备仍要核对机械结构和控制接口。可以先从文末的模型仓库开始。</div></article><article class="theme-card" id="theme-5"><div class="theme-head"><span class="theme-num">05</span><h3 class="theme-title">模型试用：论文计价与登录反馈</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员6</span>论文按 API 官方价格核算调用成本。实际使用个人订阅时，支出可能更低，比较结果时要说明计价方式。</li><li class="voice-item"><span class="speaker">成员13</span>申请模型 API 时，GitHub 授权返回页提示缺少有效的回调参数，因而无法继续申请。</li><li class="voice-item"><span class="speaker">成员14</span>回应将测试并修复这一问题。当前反馈对应授权返回环节，还没有新的修复结果。</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>计费方式影响成本比较；授权回调问题影响试用入口。两者需要分别核对，避免把登录失败误当作额度不足。</div></article>
+    </section>
+
+    <section class="sec" id="index">
+      <div class="sec-kicker">PART III · QUICK INDEX</div>
+      <h2>快速入口与参与共建</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源仓库</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex" target="_blank" rel="noopener">PyRUA-Lean：灵巧操作实验分支</a></h3><p class="res-body">查看 dex 分支与项目说明</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/dex</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源仓库</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/limxdynamics/tron2-robot-description" target="_blank" rel="noopener">TRON2 机器人模型与接口描述</a></h3><p class="res-body">核对双臂、双足和轮腿模型配置</p><div class="res-url"><a href="https://github.com/limxdynamics/tron2-robot-description" target="_blank" rel="noopener">https://github.com/limxdynamics/tron2-robot-description</a></div></article></div>
+    </section>
+
+    <footer class="site-footer">
+      <span>PyRUA-Daily · 北京大学 DAGroup 开源社区日报（每日 06:00 BJT 自动更新）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
+<script>
+document.querySelectorAll('.fig-card img').forEach(function(img){
+  img.addEventListener('click', function(){
+    document.getElementById('lb-img').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+});
+</script>
+</body>
+</html>
