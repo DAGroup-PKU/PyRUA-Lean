@@ -3,6 +3,27 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-16",
+      "title": "PyRUA 社区日报 · 2026-12-16",
+      "tldr": "2026-12-16 共有 33 位社区成员围绕「其他技术交流」等话题展开高密度技术交流，涵盖开源进展、方案对比与架构细节。",
+      "theme_count": 4,
+      "member_count": 33,
+      "resource_count": 3,
+      "theme_titles": [
+        "其他技术交流",
+        "Harness 开源与统一原语",
+        "Coder 范式与真机体验",
+        "开源节奏与 API 试用"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261216.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-16/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-16/PyRUA社区日报_20261216.pdf"
+    },
+    {
       "day": "2026-12-15",
       "title": "PyRUA 社区日报 · 2026-12-15",
       "tldr": "仿真生成的视频和人工遥操作，哪一种更省钱？两群从数据成本聊到灵巧手弹钢琴，又把双臂适配的讨论推进到模型文件、接口和末端负载。本文整理了两份项目资料，以及模型试用中遇到的登录问题。",

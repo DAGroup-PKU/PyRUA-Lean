@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyRUA-Daily · 2026-12-16 社区日报</title>
+<meta name="description" content="2026-12-16 共有 33 位社区成员围绕「其他技术交流」等话题展开高密度技术交流，涵盖开源进展、方案对比与架构细节。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="DAGroup, Peking University">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261216.pdf" download>下载 PDF</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    <a href="#resources">开源与论文 (3)</a>
+    <a href="#themes">核心讨论 (4)</a>
+    <a class="toc-sub" href="#theme-1">01 · 其他技术交流</a><a class="toc-sub" href="#theme-2">02 · Harness 开源与统一原语</a><a class="toc-sub" href="#theme-3">03 · Coder 范式与真机体验</a><a class="toc-sub" href="#theme-4">04 · 开源节奏与 API 试用</a>
+    <a href="#index">快速入口</a>
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="active" href="../2026-12-16/">2026-12-16</a><a class="" href="../2026-12-15/">2026-12-15</a><a class="" href="../2026-12-14/">2026-12-14</a><a class="" href="../2026-12-13/">2026-12-13</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
+
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">PYRUA COMMUNITY DAILY · NO. 20261216 · 2026-12-16</div>
+      <h1>PyRUA 社区日报 · 2026-12-16</h1>
+      <p class="sub">PyRUA 开源社区（PyRUA 社区交流群 &amp; PyRUA社区交流群二群）每日技术讨论精华——聚焦关键开源项目、前沿论文、在线 API 与跨本体实测观点。</p>
+
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill current" href="../2026-12-16/">2026-12-16</a><a class="issue-pill" href="../2026-12-15/">2026-12-15</a><a class="issue-pill" href="../2026-12-14/">2026-12-14</a><a class="issue-pill" href="../2026-12-13/">2026-12-13</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
+
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261216.pdf" download>↓ 下载手机大字版 PDF（PyRUA社区日报_20261216.pdf）</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">4</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">33</div><div class="metric-lbl">活跃讨论成员</div></div>
+        <div class="metric-card"><div class="metric-val">3</div><div class="metric-lbl">精选项目与论文</div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="tldr">
+      <div class="tldr-card">
+        <div class="tldr-label">TL;DR · 本日社区速览</div>
+        <p class="tldr-text">2026-12-16 共有 33 位社区成员围绕「其他技术交流」等话题展开高密度技术交流，涵盖开源进展、方案对比与架构细节。</p>
+      </div>
+    </section>
+
+    <section class="sec" id="resources">
+      <div class="sec-kicker">PART I · RESOURCES</div>
+      <h2>开源项目、论文与精选链接</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">DAGroup-PKU/ResearchBoost-Agent</a></h3><p class="res-body">An autonomous agent that profiles, optimizes, and validates AI training code.</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/ResearchBoost-Agent</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">DAGroup-PKU/PyRUA-Lean（分支：Coder，代码coming）</a></h3><p class="res-body">可通过原链接查看完整内容。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-green">RESOURCE · 实用链接</span><span class="res-domain">zhuanlan.zhihu.com</span></div><h3 class="res-title"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></h3><p class="res-body">可通过原链接查看完整内容。</p><div class="res-url"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></div></article></div>
+    </section>
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">PART II · COMMUNITY DISCUSSIONS</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-16_01_topic_heat.png" alt="图 1 — 核心讨论主题热度分布（2026-12-16）" loading="lazy"><figcaption>图 1 — 核心讨论主题热度分布（2026-12-16）（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">其他技术交流</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1</span>看上去 astra 下一代有可能就能实时操控机器人了？；anyway机器人感觉端侧永远有价值；因为以前做的不够好</li><li class="voice-item"><span class="speaker">成员2</span>11min加速到2min 很惊艳啊；[得意]；rua is solved（</li><li class="voice-item"><span class="speaker">成员3</span>这还是很有意义的；机器人还没进家庭给人干活；在工厂也还在和非标制造生产线进行竞争</li><li class="voice-item"><span class="speaker">成员4</span>要复杂一些；但是感觉对于 OpenAI 来说解决就是时间问题…；感觉普通人没啥干的了…</li><li class="voice-item"><span class="speaker">成员5</span>其实有点奇怪，感觉前两年各大厂商都在做手机ui操控这种但是近几个月也没怎么火，openai这波又火一波；这样；你们看过硅谷么，感觉现在已经发展到硅谷第五季的阶段了[破涕为笑][破涕为笑][破涕为笑]</li><li class="voice-item"><span class="speaker">成员6</span>rua也要被solve了嘛[流泪]；但感觉这波看下来，rua的延迟问题不是大问题？加速了很多吧</li><li class="voice-item"><span class="speaker">成员7</span>感觉如果cua是2d pixel grounding，rua就是3d space grounding吧；确实还是很相似的 不过robot肯定更困难就是了；3d还涉及到遮挡和观测的不完整性这些问题吧</li><li class="voice-item"><span class="speaker">成员8</span>[敲打]</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「其他技术交流」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-16_02_community_voice.png" alt="图 2 — 社区声音与互动维度结构（2026-12-16）" loading="lazy"><figcaption>图 2 — 社区声音与互动维度结构（2026-12-16）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">Harness 开源与统一原语</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1</span>比如全双工 异步的把 prefilll 和 decode Overlap掉 + 一个decode巨快的 Cerebra 芯片；看上去全双工  prefill 和 decode 是不是就可以</li><li class="voice-item"><span class="speaker">成员29</span>不使用PyRUA-Coder harness 单独调用可行嘛</li><li class="voice-item"><span class="speaker">成员2</span>https://github.com/DAGroup-PKU/ResearchBoost-Agent</li><li class="voice-item"><span class="speaker">成员3</span>skydive可能没那么吓人？6.1 terra+针对电脑桌面的harness</li><li class="voice-item"><span class="speaker">成员15</span>感觉 prefill 的速度不是瓶颈吧</li><li class="voice-item"><span class="speaker">成员25</span>PyRUA-SkyDive一镜到底，欢迎大家讨论，请关注https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming soon～</li><li class="voice-item"><span class="speaker">成员33</span>PyRUA-SkyDive一镜到底，欢迎大家讨论，请关注https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming soon～</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「Harness 开源与统一原语」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article><article class="theme-card" id="theme-3"><div class="theme-head"><span class="theme-num">03</span><h3 class="theme-title">Coder 范式与真机体验</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员10</span>这个很强，我们的coder模型上也有运用</li><li class="voice-item"><span class="speaker">成员25</span>我们今天也会发布pyrua-skydive的仿真和真机demo</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「Coder 范式与真机体验」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-16_03_rhythm.png" alt="图 3 — 社区讨论节奏与波峰分布（2026-12-16）" loading="lazy"><figcaption>图 3 — 社区讨论节奏与波峰分布（2026-12-16）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-4"><div class="theme-head"><span class="theme-num">04</span><h3 class="theme-title">开源节奏与 API 试用</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员16</span>隔夜开源时代</li><li class="voice-item"><span class="speaker">成员15</span>/realtime/sd
+
+有一个专门的 API 端点</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「开源节奏与 API 试用」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article>
+    </section>
+
+    <section class="sec" id="index">
+      <div class="sec-kicker">PART III · QUICK INDEX</div>
+      <h2>快速入口与参与共建</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源仓库</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">DAGroup-PKU/ResearchBoost-Agent</a></h3><p class="res-body">查看源码、文档或提交 PR 共建</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/ResearchBoost-Agent</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源仓库</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">DAGroup-PKU/PyRUA-Lean（分支：Coder，代码coming）</a></h3><p class="res-body">查看源码、文档或提交 PR 共建</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">社区资源</span><span class="res-domain">zhuanlan.zhihu.com</span></div><h3 class="res-title"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></h3><p class="res-body">快速直达项目主页或在线体验</p><div class="res-url"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></div></article></div>
+    </section>
+
+    <footer class="site-footer">
+      <span>PyRUA-Daily · 北京大学 DAGroup 开源社区日报（每日 06:00 BJT 自动更新）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
+<script>
+document.querySelectorAll('.fig-card img').forEach(function(img){
+  img.addEventListener('click', function(){
+    document.getElementById('lb-img').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+});
+</script>
+</body>
+</html>
