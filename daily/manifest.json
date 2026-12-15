@@ -4,16 +4,28 @@
   "issues": [
     {
       "day": "2026-12-16",
+      "window_start": "2026-12-15T06:00:00+08:00",
+      "window_end": "2026-12-16T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 199,
+        "pyrua-community-v2": 28
+      },
+      "text_count": 124,
+      "pdf_sha256": "2ef9617fcb22362362c6eb05a7918ae56a84406cfa463226418232508efe21e8",
+      "quality_passed": true,
+      "editorial_mode": "gemini",
       "title": "PyRUA 社区日报 · 2026-12-16",
-      "tldr": "2026-12-16 共有 33 位社区成员围绕「其他技术交流」等话题展开高密度技术交流，涵盖开源进展、方案对比与架构细节。",
-      "theme_count": 4,
+      "tldr": "Linux 上截图只用约 1 毫秒，为什么操作仍然慢？截图之后，模型还得读入画面、生成动作，再等设备反馈。两群从这段等待谈到异步解码、三维定位，以及怎样分辨 SkyDive 的表现究竟来自模型还是交互框架。",
+      "theme_count": 5,
       "member_count": 33,
-      "resource_count": 3,
+      "resource_count": 2,
       "theme_titles": [
-        "其他技术交流",
-        "Harness 开源与统一原语",
-        "Coder 范式与真机体验",
-        "开源节奏与 API 试用"
+        "截图只用 1 毫秒，慢在哪里？",
+        "预填充与解码能否同时进行？",
+        "视频流能解决三维定位吗？",
+        "SkyDive 的能力来自哪一层？",
+        "想复现评测，先从哪里入手？"
       ],
       "pdf_filename": "PyRUA社区日报_20261216.pdf",
       "groups": [

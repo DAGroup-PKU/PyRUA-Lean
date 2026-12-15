@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PyRUA-Daily · 2026-12-16 社区日报</title>
-<meta name="description" content="2026-12-16 共有 33 位社区成员围绕「其他技术交流」等话题展开高密度技术交流，涵盖开源进展、方案对比与架构细节。">
+<meta name="description" content="Linux 上截图只用约 1 毫秒，为什么操作仍然慢？截图之后，模型还得读入画面、生成动作，再等设备反馈。两群从这段等待谈到异步解码、三维定位，以及怎样分辨 SkyDive 的表现究竟来自模型还是交互框架。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
@@ -13,7 +13,7 @@
 <body>
 <header class="topbar">
   <a class="brand" href="../">
-    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="DAGroup, Peking University">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="">
     <span class="brand-sep" aria-hidden="true"></span>
     <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
   </a>
@@ -31,9 +31,9 @@
   <aside class="toc" aria-label="目录导航">
     <div class="toc-h">本期导航</div>
     <a href="#tldr" class="active">本日速览</a>
-    <a href="#resources">开源与论文 (3)</a>
-    <a href="#themes">核心讨论 (4)</a>
-    <a class="toc-sub" href="#theme-1">01 · 其他技术交流</a><a class="toc-sub" href="#theme-2">02 · Harness 开源与统一原语</a><a class="toc-sub" href="#theme-3">03 · Coder 范式与真机体验</a><a class="toc-sub" href="#theme-4">04 · 开源节奏与 API 试用</a>
+    <a href="#resources">精选资源 (2)</a>
+    <a href="#themes">核心讨论 (5)</a>
+    <a class="toc-sub" href="#theme-1">01 · 截图只用 1 毫秒，慢在哪里？</a><a class="toc-sub" href="#theme-2">02 · 预填充与解码能否同时进行？</a><a class="toc-sub" href="#theme-3">03 · 视频流能解决三维定位吗？</a><a class="toc-sub" href="#theme-4">04 · SkyDive 的能力来自哪一层？</a><a class="toc-sub" href="#theme-5">05 · 想复现评测，先从哪里入手？</a>
     <a href="#index">快速入口</a>
     <div class="toc-div"></div>
     <div class="toc-h">往期目录</div>
@@ -43,9 +43,9 @@
 
   <main class="main">
     <section class="hero" id="top">
-      <div class="eyebrow">PYRUA COMMUNITY DAILY · NO. 20261216 · 2026-12-16</div>
-      <h1>PyRUA 社区日报 · 2026-12-16</h1>
-      <p class="sub">PyRUA 开源社区（PyRUA 社区交流群 &amp; PyRUA社区交流群二群）每日技术讨论精华——聚焦关键开源项目、前沿论文、在线 API 与跨本体实测观点。</p>
+      <div class="eyebrow">开源社区日报 · 第 20261216 期</div>
+      <h1>PyRUA 社区日报</h1>
+      <p class="sub">北京时间 12-15 06:00 至 12-16 06:00 前 · 一群 199 条，二群 28 条，文本 124 条</p>
 
       <div class="issue-switch">
         <span>期号切换：</span>
@@ -54,48 +54,46 @@
       </div>
 
       <div class="actions">
-        <a class="btn dark" href="PyRUA社区日报_20261216.pdf" download>↓ 下载手机大字版 PDF（PyRUA社区日报_20261216.pdf）</a>
+        <a class="btn dark" href="PyRUA社区日报_20261216.pdf" download>↓ 下载手机大字版 PDF</a>
         <a class="btn" href="../">← 返回往期目录</a>
         <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
       </div>
 
       <div class="metrics">
-        <div class="metric-card"><div class="metric-val">4</div><div class="metric-lbl">核心技术议题</div></div>
-        <div class="metric-card"><div class="metric-val">33</div><div class="metric-lbl">活跃讨论成员</div></div>
-        <div class="metric-card"><div class="metric-val">3</div><div class="metric-lbl">精选项目与论文</div></div>
+        <div class="metric-card"><div class="metric-val">5</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">33</div><div class="metric-lbl">发言席位<br>（按群计）</div></div>
+        <div class="metric-card"><div class="metric-val">2</div><div class="metric-lbl">精选资源</div></div>
       </div>
     </section>
 
     <section class="sec" id="tldr">
       <div class="tldr-card">
-        <div class="tldr-label">TL;DR · 本日社区速览</div>
-        <p class="tldr-text">2026-12-16 共有 33 位社区成员围绕「其他技术交流」等话题展开高密度技术交流，涵盖开源进展、方案对比与架构细节。</p>
+        <div class="tldr-label">本日社区速览</div>
+        <p class="tldr-text">Linux 上截图只用约 1 毫秒，为什么操作仍然慢？截图之后，模型还得读入画面、生成动作，再等设备反馈。两群从这段等待谈到异步解码、三维定位，以及怎样分辨 SkyDive 的表现究竟来自模型还是交互框架。</p>
       </div>
     </section>
 
     <section class="sec" id="resources">
-      <div class="sec-kicker">PART I · RESOURCES</div>
-      <h2>开源项目、论文与精选链接</h2>
-      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">DAGroup-PKU/ResearchBoost-Agent</a></h3><p class="res-body">An autonomous agent that profiles, optimizes, and validates AI training code.</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/ResearchBoost-Agent</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-slate">OPEN SOURCE · 开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">DAGroup-PKU/PyRUA-Lean（分支：Coder，代码coming）</a></h3><p class="res-body">可通过原链接查看完整内容。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-green">RESOURCE · 实用链接</span><span class="res-domain">zhuanlan.zhihu.com</span></div><h3 class="res-title"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></h3><p class="res-body">可通过原链接查看完整内容。</p><div class="res-url"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></div></article></div>
+      <div class="sec-kicker">第一部分</div>
+      <h2>精选公开资源</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-slate">开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">ResearchBoost-Agent：自动优化训练代码</a></h3><p class="res-body">在 Linux GPU 主机上接入训练仓库，智能体在沙箱内定位耗时、改写代码。评判程序预先固定，改动通过结构与数值校验后，才比较训练用时。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/ResearchBoost-Agent</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-slate">开源项目</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean 的 Coder 分支：仿真评测入口</a></h3><p class="res-body">分支提供 PyRUA-Coder 1.0 评测框架、Robot API 沙箱和安装脚本。推理使用托管接口，分支不含模型权重、训练代码或真机工作站。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder</a></div></article></div>
     </section>
 
     <section class="sec" id="themes">
-      <div class="sec-kicker">PART II · COMMUNITY DISCUSSIONS</div>
+      <div class="sec-kicker">第二部分</div>
       <h2>核心讨论主题与互动趋势</h2>
-      <figure class="fig-card"><img src="charts/pyrua_2026-12-16_01_topic_heat.png" alt="图 1 — 核心讨论主题热度分布（2026-12-16）" loading="lazy"><figcaption>图 1 — 核心讨论主题热度分布（2026-12-16）（点击图表放大预览）</figcaption></figure>
-      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">其他技术交流</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1</span>看上去 astra 下一代有可能就能实时操控机器人了？；anyway机器人感觉端侧永远有价值；因为以前做的不够好</li><li class="voice-item"><span class="speaker">成员2</span>11min加速到2min 很惊艳啊；[得意]；rua is solved（</li><li class="voice-item"><span class="speaker">成员3</span>这还是很有意义的；机器人还没进家庭给人干活；在工厂也还在和非标制造生产线进行竞争</li><li class="voice-item"><span class="speaker">成员4</span>要复杂一些；但是感觉对于 OpenAI 来说解决就是时间问题…；感觉普通人没啥干的了…</li><li class="voice-item"><span class="speaker">成员5</span>其实有点奇怪，感觉前两年各大厂商都在做手机ui操控这种但是近几个月也没怎么火，openai这波又火一波；这样；你们看过硅谷么，感觉现在已经发展到硅谷第五季的阶段了[破涕为笑][破涕为笑][破涕为笑]</li><li class="voice-item"><span class="speaker">成员6</span>rua也要被solve了嘛[流泪]；但感觉这波看下来，rua的延迟问题不是大问题？加速了很多吧</li><li class="voice-item"><span class="speaker">成员7</span>感觉如果cua是2d pixel grounding，rua就是3d space grounding吧；确实还是很相似的 不过robot肯定更困难就是了；3d还涉及到遮挡和观测的不完整性这些问题吧</li><li class="voice-item"><span class="speaker">成员8</span>[敲打]</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「其他技术交流」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-16_02_community_voice.png" alt="图 2 — 社区声音与互动维度结构（2026-12-16）" loading="lazy"><figcaption>图 2 — 社区声音与互动维度结构（2026-12-16）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">Harness 开源与统一原语</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员1</span>比如全双工 异步的把 prefilll 和 decode Overlap掉 + 一个decode巨快的 Cerebra 芯片；看上去全双工  prefill 和 decode 是不是就可以</li><li class="voice-item"><span class="speaker">成员29</span>不使用PyRUA-Coder harness 单独调用可行嘛</li><li class="voice-item"><span class="speaker">成员2</span>https://github.com/DAGroup-PKU/ResearchBoost-Agent</li><li class="voice-item"><span class="speaker">成员3</span>skydive可能没那么吓人？6.1 terra+针对电脑桌面的harness</li><li class="voice-item"><span class="speaker">成员15</span>感觉 prefill 的速度不是瓶颈吧</li><li class="voice-item"><span class="speaker">成员25</span>PyRUA-SkyDive一镜到底，欢迎大家讨论，请关注https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming soon～</li><li class="voice-item"><span class="speaker">成员33</span>PyRUA-SkyDive一镜到底，欢迎大家讨论，请关注https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming soon～</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「Harness 开源与统一原语」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article><article class="theme-card" id="theme-3"><div class="theme-head"><span class="theme-num">03</span><h3 class="theme-title">Coder 范式与真机体验</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员10</span>这个很强，我们的coder模型上也有运用</li><li class="voice-item"><span class="speaker">成员25</span>我们今天也会发布pyrua-skydive的仿真和真机demo</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「Coder 范式与真机体验」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-16_03_rhythm.png" alt="图 3 — 社区讨论节奏与波峰分布（2026-12-16）" loading="lazy"><figcaption>图 3 — 社区讨论节奏与波峰分布（2026-12-16）（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-4"><div class="theme-head"><span class="theme-num">04</span><h3 class="theme-title">开源节奏与 API 试用</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成员16</span>隔夜开源时代</li><li class="voice-item"><span class="speaker">成员15</span>/realtime/sd
-
-有一个专门的 API 端点</li></ul><div class="consensus"><span class="consensus-lbl">核心共识</span>围绕「开源节奏与 API 试用」，多位社区成员分享了一线实践体验与技术思考，形成了颇具参考价值的讨论沉淀。</div></article>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-16_01_topic_heat.png" alt="图 1 — 各议题引用的讨论文本数" loading="lazy"><figcaption>图 1 — 各议题引用的讨论文本数（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">截图只用 1 毫秒，慢在哪里？</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">复刻反馈</span>在 Linux 上复刻时，截图耗时降到约 1 毫秒，接下来卡住的是模型推理。讨论还提到了用 WebSocket 传送截图流。</li><li class="voice-item"><span class="speaker">对照缺口</span>另一条 Linux 反馈提到，使用 TryCUA 和 WS 获得了 3.7 倍加速。两次反馈没有共同基线，不能据此把倍数换算成截图延迟。</li><li class="voice-item"><span class="speaker">分段计时</span>建议对同一任务连续记录四个时段：截取画面、传到模型端、生成动作、设备回传结果。只看第一段，会漏掉后面三段的等待。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>一次截图完成，不代表一次动作完成。若要判断提速是否改善操作体验，可在同一设备上对比从画面变化到动作生效的总时间。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-16_02_community_voice.png" alt="图 2 — 双群文本分布" loading="lazy"><figcaption>图 2 — 双群文本分布（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">预填充与解码能否同时进行？</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">异步设想</span>让模型一边读取新画面，一边输出动作，能否缩短等待？一种设想是把输入预填充与输出解码重叠起来，而不是等一轮结束才接收下一帧。</li><li class="voice-item"><span class="speaker">假设算例</span>假设一次动作要解码 30 个词元，按每秒 300 或 1000 个词元，单算解码约需 100 或 30 毫秒。输入和反馈另计，这不是实测。</li><li class="voice-item"><span class="speaker">串行约束</span>异议在于下一帧从哪里来。如果下一步必须先看到上一步的动作结果，那张新画面还没产生，流水线也不能提前处理它。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>把每轮生成的词元数除以解码速度，只能估计输出用时。要判断重叠计算能省多少时间，还得找出哪些输入不依赖上一轮结果。</div></article><article class="theme-card" id="theme-3"><div class="theme-head"><span class="theme-num">03</span><h3 class="theme-title">视频流能解决三维定位吗？</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">空间观测</span>有观点把电脑操作智能体（CUA）的二维像素定位类比为机器人的三维空间定位。反对者追问：只看到屏幕上的一个点，深度从哪里来？</li><li class="voice-item"><span class="speaker">交互架构</span>即使使用相近的模型，交互层也可能以不同方式从连续画面中取信息。演示看起来连贯，不能单凭这一点判断模型直接接收了视频流。</li><li class="voice-item"><span class="speaker">接口依赖</span>有人提出实时交互可以参考 Realtime API。另一种考虑是，如果机器人控制流程依赖单家接口，迁移时就得重新处理输入输出约定。</li><li class="voice-item"><span class="speaker">编码取舍</span>逐帧发送原图更占带宽，视频压缩又需要编解码。讨论提到基于 Llama 推理的展示，但它不能证明另一套演示使用相同架构。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>可以把输入方式与定位任务分开验证：固定场景，对比原始帧与压缩视频的传输耗时；再检查两种输入下能否还原目标的三维位置。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-16_03_rhythm.png" alt="图 3 — 从截稿前一天到当日的讨论节奏" loading="lazy"><figcaption>图 3 — 从截稿前一天到当日的讨论节奏（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-4"><div class="theme-head"><span class="theme-num">04</span><h3 class="theme-title">SkyDive 的能力来自哪一层？</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">归因分歧</span>讨论提到 GPT-6.1 Terra。有人试图从模型名称判断 SkyDive 的能力来源，另一方追问：差异会不会主要来自负责交互的 Harness？</li><li class="voice-item"><span class="speaker">单变量对照</span>保持任务、输入与控制接口一致，做两组单变量对照：先固定模型，只换 Harness；再固定 Harness，只换模型，分别记录完成情况与耗时。</li><li class="voice-item"><span class="speaker">协议移植</span>复用原版 SkyDive 的交互协议，可能少写一部分适配代码。究竟能省下多少工作，取决于原来的输入、动作和反馈约定能保留多少。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>移植时少写了多少代码，和更换模型后能否完成同一个任务，是两项不同的结果。前者衡量接入成本，后者才回答能力归因。</div></article><article class="theme-card" id="theme-5"><div class="theme-head"><span class="theme-num">05</span><h3 class="theme-title">想复现评测，先从哪里入手？</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">演示预告</span>PyRUA-Skydive 的仿真和真机演示有了发布预告，两群随后分享了 Coder 分支。代码入口可以打开，不能把预告当作真机测试结果。</li><li class="voice-item"><span class="speaker">二群追问</span>PyRUA-Coder 的 Harness 能否单独调用？公开分支提供了完整评测流程和脚本，但这与单独提供调用接口是两回事。</li><li class="voice-item"><span class="speaker">运行条件</span>按仓库说明，先在 Linux 主机上为 SAM3 预留约 7 GB 的 NVIDIA 显存，再检查托管推理接口能否响应，最后启动仿真评测。</li><li class="voice-item"><span class="speaker">训练优化</span>如果耗时出在训练代码，另一个入口是 ResearchBoost-Agent。让候选改动先通过固定的校验程序，再判断训练加速是否有效。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>复现评测先分清本地与远端的分工：本地准备仿真和视觉组件，远端提供推理。若要单独接入 Harness，还需核对它接收什么观测、返回什么动作。</div></article>
     </section>
 
     <section class="sec" id="index">
-      <div class="sec-kicker">PART III · QUICK INDEX</div>
+      <div class="sec-kicker">第三部分</div>
       <h2>快速入口与参与共建</h2>
-      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源仓库</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">DAGroup-PKU/ResearchBoost-Agent</a></h3><p class="res-body">查看源码、文档或提交 PR 共建</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/ResearchBoost-Agent</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">开源仓库</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">DAGroup-PKU/PyRUA-Lean（分支：Coder，代码coming）</a></h3><p class="res-body">查看源码、文档或提交 PR 共建</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder，代码coming</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">社区资源</span><span class="res-domain">zhuanlan.zhihu.com</span></div><h3 class="res-title"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></h3><p class="res-body">快速直达项目主页或在线体验</p><div class="res-url"><a href="https://zhuanlan.zhihu.com/p/2116160971127383682" target="_blank" rel="noopener">https://zhuanlan.zhihu.com/p/2116160971127383682</a></div></article></div>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">训练优化</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">ResearchBoost-Agent</a></h3><p class="res-body">从仓库的快速开始指南接入训练代码，先保存基线，再查看每项改动的验证结果。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/ResearchBoost-Agent" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/ResearchBoost-Agent</a></div></article><article class="res-card"><div class="res-meta"><span class="badge badge-pku">评测框架</span><span class="res-domain">github.com</span></div><h3 class="res-title"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">PyRUA-Lean · Coder 分支</a></h3><p class="res-body">按 Python 3.11 安装说明准备环境，用 serve/check_server.py 检查托管接口。</p><div class="res-url"><a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder</a></div></article></div>
     </section>
 
     <footer class="site-footer">
-      <span>PyRUA-Daily · 北京大学 DAGroup 开源社区日报（每日 06:00 BJT 自动更新）</span>
+      <span>PyRUA 社区日报 · 北京大学 DAGroup 开源社区（每日北京时间 06:00 截稿）</span>
       <span>
         <a href="../">往期目录</a> ·
         <a href="../manifest.json">manifest.json</a> ·
