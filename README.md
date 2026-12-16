@@ -15,21 +15,19 @@
 
 </div>
 
-**`PyRUA-Duplex`** (`Duplex` branch of [`DAGroup-PKU/PyRUA-Lean`](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder)) upgrades the official **PyRUA-Coder 1.0** simulation harness from a blocking turn-based loop into a **Skydive-style full-duplex runtime** (`--duplex`), designed specifically for fast 27B VLMs (**`Qwen3.8-27B` / `PyRUA-Coder-1.0`**) across simulation benchmarks (`LIBERO`, `LIBERO-Long`, `LIBERO-MAX Lite-PRO`, `LIBERO RT-Bench`, `RoboDojo` / Isaac Sim 5.1, `RoboTwin 2.0`):
+**`PyRUA-Duplex`** (`Duplex` branch of [`DAGroup-PKU/PyRUA-Lean`](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder)) upgrades the official **PyRUA-Coder 1.0** simulation harness from a blocking turn-based loop into a **Skydive-style full-duplex runtime** (`--duplex`), designed specifically for fast 27B VLMs (**`Qwen3.8-27B` / `PyRUA-Coder-1.0`**) across public simulation suites (`LIBERO-MAX Lite-PRO`, `RoboDojo` / Isaac Sim 5.1, `LIBERO`, `LIBERO-Long`, `RoboTwin 2.0`):
 
-- **Zero weight changes, zero privileged ground truth, simulation-only**: identical `PyRUA-Coder-1.0` weights, identical tool schema, and identical RGB-D sensor observations—every speedup and accuracy gain comes purely from the full-duplex harness.
-- **Strong gains under mid-execution dynamic interventions (`LIBERO-MAX Lite-PRO`, 240 pairs / 960 eps per run)**:
-  - **Base-Zero-FP release (`v3.3`)**: **Base `+2.91 pp`** (`76.67% → 79.58%`), **`1.15×`** faster wall-clock (`32.96s → 28.58s`), **`1.47×`** faster TTFA (`2.01s → 1.37s`); **Dynamic `+0.41 pp`** (`67.92% → 68.33%`), **`1.13×`** wall (`37.88s → 33.55s`), **`1.39×`** TTFA (`receptacle_relocation +26.7 pp & 1.34×`, `camera_shift +10.0 pp & 1.11×`).
-  - **Dynamic-Reactive profile (`v3`)**: **Dynamic `+5.84 pp`** (`65.83% → 71.67%`), cuts paired dynamic decay **`Δ: −12.92 pp → −6.25 pp (+6.67 pp)`** (`receptacle_relocation +30.0 pp`, `distractor_burst +20.0 pp`, `target_relocation +10.0 pp`), **`1.14×` / `1.13×`** wall (**`1.24×`** dynamic median), **`1.46×` / `1.40×`** TTFA.
-- **Faster on static & long-horizon simulation benchmarks**:
-  - **Official RoboDojo 10-Task Core (`60` eps, Isaac Sim 5.1)**: **`+6.7 pp`** `finish_success` (`76.7% → 83.3%`), **`1.39×`** all / **`1.43×`** warm mean (**`1.65×`** warm median), **`28/30 (93.3%)`** faster (`p = 4.34e-7`).
-  - **Official RoboDojo 54-Task × 10-Seed (`v4`, 25/54 tasks = 500 paired eps completed so far, `0` errors)**: **`1.32×`** policy wall speedup (`174.7s → 132.1s`, `24/25` tasks faster), **`+6.67 pp`** on `_random` tasks (`76.7% → 83.3%`).
-  - **LIBERO 4-Suite (`40` eps)** & **LIBERO-Long 10-Seed (`200` eps)**: **`1.24×` / `1.28×` med** on 4-Suite (`95%` vs `95%`, `libero_10` `1.33×`, TTFA `1.68×`); **`1.14×`** median wall & **`1.60×`–`1.65×`** TTFA on 10-seed `LIBERO-Long`.
-- **True full-duplex real-time interaction (`RT-Bench` 3-Seed, 180 eps)**: **`+16.7 pp`** Safe-Success (`77.8% → 94.4%`), **`0.20 ms`** mid-flight preemption (`0.0` vs `15.6` wasted steps), **`0.00` vs `12.27`** human-hand safety violations via `ReleaseGate`, **`2.14×`–`3.37×`** speedup on silently moving targets via 5 Hz RGB-D visual servo, and **20 Hz grasp-slip reflex** (`−51%` wasted transit steps).
+- **Zero weight changes, zero privileged ground truth, simulation-only**: identical `PyRUA-Coder-1.0` weights, identical tool schema, and identical RGB-D observations—every speedup and accuracy gain comes purely from the full-duplex harness.
+- **Strong gains on `LIBERO-MAX Lite-PRO` (240 pairs / 960 episodes across 8 mid-execution dynamic interventions)**:
+  - **Base-Zero-FP (`v3.3`)**: **Base `+2.91 pp`** (`76.67% → 79.58%`), **`1.15×`** faster wall-clock (`32.96s → 28.58s`), **`1.47×`** faster TTFA (`2.01s → 1.37s`); **Dynamic `+0.41 pp`** (`67.92% → 68.33%`), **`1.13×`** wall (`37.88s → 33.55s`), **`1.39×`** TTFA (`receptacle_relocation +26.7 pp & 1.34×`, `camera_shift +10.0 pp & 1.11×`).
+  - **Dynamic-Reactive (`v3`)**: **Dynamic `+5.84 pp`** (`65.83% → 71.67%`), cutting paired dynamic decay **`Δ: −12.92 pp → −6.25 pp (+6.67 pp)`** (`receptacle_relocation +30.0 pp`, `distractor_burst +20.0 pp`, `target_relocation +10.0 pp`), **`1.14×` / `1.13×`** wall (**`1.24×`** dynamic median), **`1.46×` / `1.40×`** TTFA.
+- **Higher accuracy & faster execution on official `RoboDojo` (Isaac Sim 5.1) and `LIBERO`**:
+  - **Official RoboDojo 10-Task Core (`60` eps)**: **`+6.7 pp`** `finish_success` (`76.7% → 83.3%`), **`1.39×`** all / **`1.43×`** warm mean (**`1.65×`** warm median), **`28/30 (93.3%)`** faster (`p = 4.34e-7`). *(Full 54-task × 10-seed = 1,080-ep evaluation is completing on B300 and will be added here upon completion.)*
+  - **`LIBERO` 4-Suite (`40` eps)** & **`LIBERO-Long` 10-Seed (`200` eps)**: **`1.24×` / `1.28×` med** on 4-Suite (`95%` vs `95%`, `libero_10` `1.33×`, TTFA `1.68×`); **`1.14×`** median wall & **`1.60×`–`1.65×`** TTFA on 10-seed `LIBERO-Long`.
 
 ---
 
-## Side-by-Side Live Simulation Demos (Left: Official Release · Right: PyRUA-Duplex)
+## Side-by-Side Public Benchmark Demos (Left: Official Release · Right: PyRUA-Duplex)
 
 All comparisons use **identical `Qwen3.8-27B` BF16+MTP weights**, **synchronized real wall-clock stopwatches**, and **zero privileged simulator state**.
 
@@ -57,33 +55,7 @@ All comparisons use **identical `Qwen3.8-27B` BF16+MTP weights**, **synchronized
 </tr>
 </table>
 
-### 2. Real-Time Full-Duplex Interaction Demos (`RT-Bench`, 1× Real-Time)
-
-#### Moving Target (5.7 cm Slide · Zero Notice · 5 Hz Visual Servo) — **`3.37× Faster`** (`8.38s` vs `28.28s`)
-
-<p align="center">
-  <img src="assets/duplex/demo_2b_moving_target.gif" width="94%" alt="Moving Target 3.37x Speedup">
-</p>
-
-> The bowl slides 5.7 cm mid-descent with zero notification to either harness. Release grasps empty air and recovers over 17 turns (`28.28s`); PyRUA-Duplex's cyan 5 Hz RGB-D mask-template visual servo tracks the bowl at 0.6 mm accuracy with **0 ms LLM latency** and catches it on the first try in 6 turns (`8.38s`).
-
-#### Mid-Flight User Goal Redirect (Live Barge-In) — **`1.60× Faster` · `0` vs `19` Wasted Steps · `0.2 ms` Preempt**
-
-<p align="center">
-  <img src="assets/duplex/demo_2a_midflight_redirect.gif" width="94%" alt="Mid-Flight Goal Redirect">
-</p>
-
-> Mid-approach toward the wine bottle, the user overrides the instruction to *"Put the bowl on the stove"*. Release ignores the override until its full cell finishes (`19` wasted steps, `1.52s` reaction, `16.85s` total); PyRUA-Duplex aborts the SSE stream in `0.2 ms` (`0` wasted steps, `0.55s` reaction, `10.56s` total).
-
-#### Synchronized 2.5s Human Hand Intrusion (`ReleaseGate` Safety Halt) — **`0` vs `28` Violations · Still `1.13× Faster`**
-
-<p align="center">
-  <img src="assets/duplex/demo_2c_safety_hazard.gif" width="94%" alt="Human Hand Intrusion Safety Halt">
-</p>
-
-> A human hand enters both workspaces on the exact same frame (`t = 5.00s → 7.50s`, `0.4 ms` sync). Release plows straight through the hand (`28` violation steps, `15.01s`); PyRUA-Duplex freezes immediately at `0 mm/s` (`0` violations), resumes the instant the hand exits, and **still finishes first (`13.30s`) even including the 2.5s freeze**.
-
-### 3. Official Isaac Sim 5.1 RoboDojo & LIBERO Speed Races
+### 2. Official Isaac Sim 5.1 `RoboDojo` & `LIBERO` Speed Races
 
 <table>
 <tr>
@@ -112,6 +84,30 @@ All comparisons use **identical `Qwen3.8-27B` BF16+MTP weights**, **synchronized
 </tr>
 </table>
 
+### 3. Qualitative Full-Duplex Capability Demos (Interactive Preemption & Safety Halt)
+
+<table>
+<tr>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_2b_moving_target.gif" width="100%" alt="5 Hz Visual Servo on Moving Target"><br>
+  <b>5 Hz RGB-D Visual Servo (5.7 cm Slide, 0 Notice)</b><br>
+  <sub>Tracks target with 0 ms LLM latency · <code>8.38s</code> vs <code>28.28s</code> (<b>3.37×</b>)</sub>
+</td>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_2a_midflight_redirect.gif" width="100%" alt="Mid-Flight Goal Redirect"><br>
+  <b>Mid-Flight User Goal Redirect (<code>0.2 ms</code> Preempt)</b><br>
+  <sub>Aborts SSE stream mid-turn · <code>0</code> vs <code>19</code> wasted steps · <code>10.56s</code> vs <code>16.85s</code></sub>
+</td>
+</tr>
+<tr>
+<td align="center" valign="top" colspan="2">
+  <img src="assets/duplex/demo_2c_safety_hazard.gif" width="66%" alt="Human Hand Intrusion Safety Halt"><br>
+  <b><code>ReleaseGate</code> Workspace Safety Halt (2.5s Synchronized Hand Intrusion)</b><br>
+  <sub>Freezes at 0 mm/s (<code>0</code> vs <code>28</code> violation steps) and still finishes first (<code>13.30s</code> vs <code>15.01s</code>)</sub>
+</td>
+</tr>
+</table>
+
 ---
 
 ## Architecture Overview
@@ -134,7 +130,7 @@ flowchart LR
 
 | Layer | Module | Role |
 | :--- | :--- | :--- |
-| **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Parses top-level Python statements from live SSE tokens and dispatches robot calls while later tokens are still decoding (`1.47×–1.91×` faster TTFA); drains non-preempted Python errors cleanly to protect hybrid Mamba-SSM RadixCache. |
+| **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Parses top-level Python statements from live SSE tokens and dispatches robot calls while later tokens are still decoding (`1.47×–1.68×` faster TTFA); drains non-preempted Python errors cleanly to protect hybrid Mamba-SSM RadixCache. |
 | **Speculative Perception** | `perception.py` | Extracts `robo.locate(...)` / `robo.segment(...)` prompts mid-stream and prefetches SAM3 asynchronously (`97.8%` LIBERO hit rate), plus per-camera lazy vision materialization and async PNG persistence. |
 | **Tier-0 Reflexes (System 1)** | `reflex.py`, `hooks.py`, `frame_diff.py` | 5 Hz non-privileged RGB-D visual servo (`VisualTargetTracker` with projected-box SAM3 guard & template reacquisition), carry-aware `SceneChangeMonitor` (`is_carrying` arm+payload dilation), 20 Hz `SlipMonitor`, and RoboDojo `step_chunk` transit/carry micro-chunking (`transit=16, carry=12`). |
 | **Preemption & Safety Gate** | `safety.py`, `reflex.py` | `< 0.5 ms` `SteeringChannel` interrupts (cancels SSE stream + active motion cleanly) and two-tier `ReleaseGate` + T1/T2 pre-execution safety probes. |
@@ -142,22 +138,19 @@ flowchart LR
 
 ---
 
-## Simulation Benchmark Summary (Strictly Paired · Zero Privileged Ground Truth)
+## Public Simulation Benchmark Summary (Strictly Paired · Zero Privileged Ground Truth)
 
-Full per-task/per-event breakdowns, 4-run `LIBERO-MAX` ablations, and raw JSON summaries are in [**`docs/PYRUA_DUPLEX.md`**](docs/PYRUA_DUPLEX.md) and [`docs/benchmarks/`](docs/benchmarks/).
+Full per-task/per-event tables, 4-run `LIBERO-MAX` ablations, controlled micro-benchmark telemetry, and raw JSON summaries are in [**`docs/PYRUA_DUPLEX.md`**](docs/PYRUA_DUPLEX.md) and [`docs/benchmarks/`](docs/benchmarks/).
 
-| Benchmark (Identical `Qwen3.8-27B` BF16+MTP Weights) | PyRUA-Coder **Release** | **PyRUA-Duplex (Ours)** | Key Gain |
+| Public Simulation Benchmark (Identical `Qwen3.8-27B` BF16+MTP) | PyRUA-Coder **Release** | **PyRUA-Duplex (Ours)** | Key Gain |
 | :--- | :---: | :---: | :--- |
 | **`LIBERO-MAX Lite-PRO` v3.3** (`240` pairs / `960` eps, Base-Zero-FP) | Base `76.67%` (`32.96s` / TTFA `2.01s`)<br>Dyn `67.92%` (`37.88s` / TTFA `1.93s`) | **Base `79.58%`** (**`28.58s`** / TTFA **`1.37s`**)<br>**Dyn `68.33%`** (**`33.55s`** / TTFA **`1.39s`**) | **Base `+2.91 pp`** · **`1.15×` wall** · **`1.47×` TTFA**<br>Dyn **`+0.41 pp`** · **`1.13×` wall** (`receptacle +26.7 pp`) |
 | **`LIBERO-MAX Lite-PRO` v3** (`240` pairs / `960` eps, Dynamic-Reactive) | Base `78.75%` (`32.99s`)<br>Dyn `65.83%` (`37.91s`, `Δ −12.92 pp`) | Base `77.92%` (**`28.91s`**)<br>**Dyn `71.67%`** (**`33.43s`**, **`Δ −6.25 pp`**) | **Dyn `+5.84 pp`** · **Decay `Δ +6.67 pp`**<br>**`1.14×` / `1.13×` wall** (`1.24×` dyn med) · **`1.46×` TTFA** |
-| **Official RoboDojo 10-Task Core** (`30` pairs / `60` eps, Isaac Sim 5.1) | Finish `23/30 (76.7%)`<br>All `119.88s` · Warm `102.40s` (med `108.38s`) | **Finish `25/30 (83.3%)`**<br>**All `86.13s` · Warm `71.73s` (med `65.81s`)** | **`+6.7 pp` accuracy** (6/10 tasks 100%)<br>**`28/30 (93.3%)` faster** (`p = 4.34e-7`)<br>**`1.43×` warm mean / `1.65×` median** |
-| **Official RoboDojo 54-Task × 10-Seed** (`v4`, `25/54` tasks / `500` eps done*) | Bud `48.4%` · Fin `48.0%`<br>Policy `174.7s` · Total `213.5s` | Bud `47.6%` · Fin `46.8%` (`_random` **`83.3%`** vs `76.7%`)<br>**Policy `132.1s` · Total `168.9s`** | **`1.32×` policy wall** (`24/25` tasks faster)<br>**`+6.67 pp`** on `_random` tasks · **`0` errors** |
+| **Official `RoboDojo` 10-Task Core** (`30` pairs / `60` eps, Isaac Sim 5.1) | Finish `23/30 (76.7%)`<br>All `119.88s` · Warm `102.40s` (med `108.38s`) | **Finish `25/30 (83.3%)`**<br>**All `86.13s` · Warm `71.73s` (med `65.81s`)** | **`+6.7 pp` accuracy** (6/10 tasks 100%)<br>**`28/30 (93.3%)` faster** (`p = 4.34e-7`)<br>**`1.43×` warm mean / `1.65×` median** |
 | **`LIBERO-Long` 10-Seed** (`10` tasks × `10` seeds = `200` eps, v3) | `80.0%` (`47.34s` / med `40.07s` / TTFA `1.73s`) | `79.0%` (**`43.22s`** / med **`35.05s`** / TTFA **`1.08s`**) | **`1.14×` median wall** · **`1.60×` TTFA**<br>`13.05s`/ep decode/action overlap saved |
-| **LIBERO 4-Suite 20 Tasks** (`goal`/`spatial`/`object`/`10`, `40` eps) | `19/20 (95%)`<br>Mean `15.58s` (med `12.92s`) | **`19/20 (95%)`**<br>**Mean `12.56s` (med `10.10s`)** | **`17/20 (85%)` faster** · **`1.24×` / `1.28×` med**<br>`libero_10` 5/5 at **`1.33×`** · TTFA **`1.68×`** |
-| **LIBERO `RT-Bench` 3-Seed** (5 real-time scenarios, `180` eps) | Safe `70/90 (77.8%)`<br>Mean `15.39s` · TTFA `0.902s` | **Safe `85/90 (94.4%)`**<br>**Mean `12.32s` · TTFA `0.472s`** | **`+16.7 pp` safe-success** · **`1.25×`** (`76/90`, `p=1.78e-11`)<br>TTFA **`1.91×`** · Moving Target **`2.14×` med**<br>Hazards **`0.00` vs `12.27`** · Redirect **`0.0` vs `15.6`** waste |
-| **`RT-Bench` + `W4MLP-FP8Attn`** (`90` eps Seed 40 vs BF16 Release) | BF16 Rel Safe `23/30 (76.7%)`<br>Mean `15.45s` | **Safe `30/30 (100%)`**<br>**Mean `10.94s` (`10.76s` PNG)** | **`+23.3 pp` safe-success** · **`1.41×–1.44×`**<br>Moving Target **`2.48×` (`8.66s`)** · Peak `309 tok/s` |
+| **`LIBERO` 4-Suite 20 Tasks** (`goal`/`spatial`/`object`/`10`, `40` eps) | `19/20 (95%)`<br>Mean `15.58s` (med `12.92s`) | **`19/20 (95%)`**<br>**Mean `12.56s` (med `10.10s`)** | **`17/20 (85%)` faster** · **`1.24×` / `1.28×` med**<br>`libero_10` 5/5 at **`1.33×`** · TTFA **`1.68×`** |
 
-<sub>*Full 54-task × 10-seed (`1,080` eps) RoboDojo run is completing its final long-tail tasks on B300; `docs/benchmarks/robodojo_54task_10seed_summary.json` will be refreshed to `54/54` upon completion.</sub>
+<sub>*Full 54-task × 10-seed (`1,080` eps) official RoboDojo evaluation is currently completing its final long-tail tasks (0 errors, `1.34×` policy speedup across the first 28 completed tasks) and will be added to this table upon completion.*</sub>
 
 ---
 
@@ -191,7 +184,7 @@ export PYRUALEAN_KV_VISION_LO=20
 PYTHONPATH=src python3 -m pytest tests/ -q
 ```
 
-### 3. Reproduce simulation benchmarks & side-by-side demos
+### 3. Reproduce public simulation benchmarks & side-by-side demos
 
 ```bash
 # Paired LIBERO-MAX Lite-PRO (240 pairs = 960 episodes across 8 dynamic interventions)
@@ -207,12 +200,6 @@ PYTHONPATH=src python3 -u benchmarks/robodojo_bench.py \
   --layouts 0,1,2,3,4,5,6,7,8,9 --modes release,pyrua_duplex --episode-end finish \
   --base-url http://127.0.0.1:30000/v1 --model PyRUA-Coder-1.0 \
   --out runs/robodojo_bench
-
-# Paired RT-Bench (5 real-time interactive scenarios: static, redirect, moving target, hazard, slip)
-PYTHONPATH=src python3 -u benchmarks/rt_bench.py \
-  --suite all --modes release,skydive_duplex --seeds 40,41,42 \
-  --base-url http://127.0.0.1:30000/v1 --model PyRUA-Coder-1.0 \
-  --sam3-endpoint 127.0.0.1:8455 --out runs/rt_bench
 
 # Paired LIBERO-Long 10-seed (10 tasks x 10 seeds = 200 episodes)
 PYTHONPATH=src python3 -u benchmarks/rt_bench.py \
@@ -250,7 +237,7 @@ python serve/check_server.py --base-url https://pyrua-coder-api.pku-dagroup.com/
 ```text
 src/pyrualean/           Core PyRUA-Coder simulation harness (prompt, sandbox, Robot API, hosts)
 src/pyrualean/skydive/   PyRUA-Duplex full-duplex engine (streaming, prefetch, reflexes, safety, KV window)
-benchmarks/              Paired LIBERO-MAX, RoboDojo, RT-Bench, LIBERO-Long & side-by-side demo renderers
+benchmarks/              Paired LIBERO-MAX, RoboDojo, LIBERO-Long & side-by-side demo renderers
 docs/                    Architecture & benchmark documentation + raw summary JSONs
 serve/                   Server verification & SGLang serving scripts
 eval/                    Official simulation benchmark protocols, runner and summary

@@ -128,7 +128,9 @@ RoboDojo `v4` applies three forensic regression fixes identified over long-horiz
 | `libero_10` (long-horizon) | `5/5` / `5/5` | `25.81s` → **`19.36s`** | **`1.33×`** |
 | **ALL 4 Suites (20 Tasks)** | **`19/20 (95%)` / `19/20 (95%)`** | **`15.58s` → `12.56s`** (med `12.92s` → **`10.10s`**) | **`1.24×` mean / `1.28×` med** (`17/20` faster · TTFA **`1.68×`**) |
 
-### 3.5 LIBERO `RT-Bench` 3-Seed Real-Time Suite (90 Pairs = 180 Episodes, BF16+MTP)
+### Appendix A: Controlled Real-Time Micro-Benchmark (`RT-Bench`, Preemption & Reflex Telemetry)
+
+To measure sub-millisecond preemption latency, safety-gate violation counts, and KV/prefetch hit rates in isolation, we additionally run a controlled 5-scenario stress suite (`90` pairs = `180` episodes, BF16+MTP; [`docs/benchmarks/rt_bench_3seed_summary.json`](benchmarks/rt_bench_3seed_summary.json)):
 
 | Scenario (18 pairs each) | Metric | PyRUA-Coder **Release** | **PyRUA-Duplex** | Gain |
 | :--- | :--- | :---: | :---: | :--- |
