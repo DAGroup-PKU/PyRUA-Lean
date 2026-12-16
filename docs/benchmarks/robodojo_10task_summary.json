@@ -1,0 +1,146 @@
+{
+  "n_tasks": 10,
+  "n_pairs": 30,
+  "tasks": {
+    "general_pickup": {
+      "rel_fin": "2/3",
+      "sky_fin": "3/3",
+      "rel_sum_s": 221.8,
+      "sky_sum_s": 155.3,
+      "all_speedup": 1.43,
+      "rel_warm_mean_s": 77.9,
+      "sky_warm_mean_s": 46.7,
+      "warm_speedup": 1.67
+    },
+    "swap_T": {
+      "rel_fin": "2/3",
+      "sky_fin": "2/3",
+      "rel_sum_s": 248.5,
+      "sky_sum_s": 143.0,
+      "all_speedup": 1.74,
+      "rel_warm_mean_s": 77.2,
+      "sky_warm_mean_s": 31.7,
+      "warm_speedup": 2.43
+    },
+    "stack_blocks": {
+      "rel_fin": "3/3",
+      "sky_fin": "3/3",
+      "rel_sum_s": 239.6,
+      "sky_sum_s": 179.2,
+      "all_speedup": 1.34,
+      "rel_warm_mean_s": 63.9,
+      "sky_warm_mean_s": 42.8,
+      "warm_speedup": 1.49
+    },
+    "align_blocks": {
+      "rel_fin": "3/3",
+      "sky_fin": "2/3",
+      "rel_sum_s": 219.4,
+      "sky_sum_s": 150.1,
+      "all_speedup": 1.46,
+      "rel_warm_mean_s": 53.0,
+      "sky_warm_mean_s": 37.9,
+      "warm_speedup": 1.4
+    },
+    "solve_equation": {
+      "rel_fin": "1/3",
+      "sky_fin": "1/3",
+      "rel_sum_s": 197.7,
+      "sky_sum_s": 229.7,
+      "all_speedup": 0.86,
+      "rel_warm_mean_s": 51.8,
+      "sky_warm_mean_s": 65.0,
+      "warm_speedup": 0.8
+    },
+    "stack_bowls": {
+      "rel_fin": "2/3",
+      "sky_fin": "3/3",
+      "rel_sum_s": 570.7,
+      "sky_sum_s": 371.8,
+      "all_speedup": 1.53,
+      "rel_warm_mean_s": 201.7,
+      "sky_warm_mean_s": 136.2,
+      "warm_speedup": 1.48
+    },
+    "put_bottles_into_dustbin": {
+      "rel_fin": "2/3",
+      "sky_fin": "3/3",
+      "rel_sum_s": 551.0,
+      "sky_sum_s": 375.8,
+      "all_speedup": 1.47,
+      "rel_warm_mean_s": 134.5,
+      "sky_warm_mean_s": 110.5,
+      "warm_speedup": 1.22
+    },
+    "match_and_pick_from_conveyor": {
+      "rel_fin": "3/3",
+      "sky_fin": "3/3",
+      "rel_sum_s": 521.9,
+      "sky_sum_s": 357.4,
+      "all_speedup": 1.46,
+      "rel_warm_mean_s": 131.9,
+      "sky_warm_mean_s": 65.2,
+      "warm_speedup": 2.02
+    },
+    "cover_blocks": {
+      "rel_fin": "3/3",
+      "sky_fin": "3/3",
+      "rel_sum_s": 410.3,
+      "sky_sum_s": 256.2,
+      "all_speedup": 1.6,
+      "rel_warm_mean_s": 114.6,
+      "sky_warm_mean_s": 68.8,
+      "warm_speedup": 1.67
+    },
+    "fold_clothes_random": {
+      "rel_fin": "2/3",
+      "sky_fin": "2/3",
+      "rel_sum_s": 415.7,
+      "sky_sum_s": 365.4,
+      "all_speedup": 1.14,
+      "rel_warm_mean_s": 117.5,
+      "sky_warm_mean_s": 112.4,
+      "warm_speedup": 1.05
+    }
+  },
+  "release": {
+    "n": 30,
+    "finish_success": 23,
+    "finish_success_rate": 0.7667,
+    "solved_within_budget": 24,
+    "solved_within_budget_rate": 0.8,
+    "policy_wall_s_sum": 3596.51,
+    "policy_wall_s_mean": 119.88,
+    "policy_wall_s_median": 110.69,
+    "warm_n": 20,
+    "warm_policy_wall_s_mean": 102.4,
+    "warm_policy_wall_s_median": 108.38
+  },
+  "skydive_duplex": {
+    "n": 30,
+    "finish_success": 25,
+    "finish_success_rate": 0.8333,
+    "solved_within_budget": 25,
+    "solved_within_budget_rate": 0.8333,
+    "policy_wall_s_sum": 2583.85,
+    "policy_wall_s_mean": 86.13,
+    "policy_wall_s_median": 79.17,
+    "warm_n": 20,
+    "warm_policy_wall_s_mean": 71.73,
+    "warm_policy_wall_s_median": 65.81
+  },
+  "paired": {
+    "faster_all": 28,
+    "faster_all_rate": 0.9333,
+    "sign_p_all": 4.33996319770813e-07,
+    "faster_warm": 19,
+    "warm_pairs": 20,
+    "faster_warm_rate": 0.95,
+    "all_speedup": 1.392,
+    "warm_speedup": 1.428,
+    "both_solved_warm_n": 14,
+    "both_solved_warm_rel_mean": 89.21,
+    "both_solved_warm_sky_mean": 62.0,
+    "both_solved_warm_speedup": 1.439
+  }
+}

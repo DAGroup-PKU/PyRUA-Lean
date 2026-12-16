@@ -1,0 +1,36 @@
+{
+  "rt_static_libero": {
+    "release": {
+      "n": 20,
+      "solved": 19,
+      "success_rate": 0.95,
+      "wall_s_mean": 15.58,
+      "wall_s_median": 12.92,
+      "ttfa_s_mean": 0.799,
+      "turns_mean": 9.95,
+      "steps_mean": 188.4,
+      "reaction_latency_s_mean": null,
+      "wasted_steps_mean": null,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": null
+    },
+    "skydive_duplex": {
+      "n": 20,
+      "solved": 19,
+      "success_rate": 0.95,
+      "wall_s_mean": 12.56,
+      "wall_s_median": 10.1,
+      "ttfa_s_mean": 0.476,
+      "turns_mean": 10.1,
+      "steps_mean": 187.1,
+      "reaction_latency_s_mean": null,
+      "wasted_steps_mean": null,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": 4.08
+    }
+  }
+}

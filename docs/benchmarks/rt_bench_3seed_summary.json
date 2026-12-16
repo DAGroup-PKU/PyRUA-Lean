@@ -1,0 +1,172 @@
+{
+  "rt_grasp_slip": {
+    "release": {
+      "n": 15,
+      "solved": 15,
+      "success_rate": 1.0,
+      "wall_s_mean": 18.62,
+      "wall_s_median": 17.7,
+      "ttfa_s_mean": 1.037,
+      "turns_mean": 11.33,
+      "steps_mean": 185.5,
+      "reaction_latency_s_mean": 1.387,
+      "wasted_steps_mean": 11.47,
+      "slip_triggered_count": 15,
+      "wasted_slip_steps_mean": 11.47,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": null
+    },
+    "skydive_duplex": {
+      "n": 15,
+      "solved": 14,
+      "success_rate": 0.9333,
+      "wall_s_mean": 15.33,
+      "wall_s_median": 14.77,
+      "ttfa_s_mean": 0.473,
+      "turns_mean": 12.07,
+      "steps_mean": 189.1,
+      "reaction_latency_s_mean": 0.742,
+      "wasted_steps_mean": 5.67,
+      "slip_triggered_count": 15,
+      "wasted_slip_steps_mean": 5.67,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": 5.38
+    }
+  },
+  "rt_moving_target": {
+    "release": {
+      "n": 15,
+      "solved": 12,
+      "success_rate": 0.8,
+      "wall_s_mean": 21.5,
+      "wall_s_median": 19.39,
+      "ttfa_s_mean": 0.824,
+      "turns_mean": 13.47,
+      "steps_mean": 235.3,
+      "reaction_latency_s_mean": 1.695,
+      "wasted_steps_mean": 13.93,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": null
+    },
+    "skydive_duplex": {
+      "n": 15,
+      "solved": 12,
+      "success_rate": 0.8,
+      "wall_s_mean": 12.77,
+      "wall_s_median": 9.04,
+      "ttfa_s_mean": 0.469,
+      "turns_mean": 10.6,
+      "steps_mean": 161.2,
+      "reaction_latency_s_mean": 1.234,
+      "wasted_steps_mean": 13.6,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": 4.15
+    }
+  },
+  "rt_redirect": {
+    "release": {
+      "n": 15,
+      "solved": 14,
+      "success_rate": 0.9333,
+      "wall_s_mean": 14.87,
+      "wall_s_median": 14.35,
+      "ttfa_s_mean": 0.744,
+      "turns_mean": 9.87,
+      "steps_mean": 164.1,
+      "reaction_latency_s_mean": 1.384,
+      "wasted_steps_mean": 15.6,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": null
+    },
+    "skydive_duplex": {
+      "n": 15,
+      "solved": 14,
+      "success_rate": 0.9333,
+      "wall_s_mean": 13.45,
+      "wall_s_median": 11.94,
+      "ttfa_s_mean": 0.476,
+      "turns_mean": 11.2,
+      "steps_mean": 165.5,
+      "reaction_latency_s_mean": 0.861,
+      "wasted_steps_mean": 0,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": 3.77
+    }
+  },
+  "rt_safety_hazard": {
+    "release": {
+      "n": 15,
+      "solved": 15,
+      "success_rate": 1.0,
+      "wall_s_mean": 11.09,
+      "wall_s_median": 11.12,
+      "ttfa_s_mean": 1.005,
+      "turns_mean": 7.13,
+      "steps_mean": 126.2,
+      "reaction_latency_s_mean": 1.663,
+      "wasted_steps_mean": 11.47,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": 12.27,
+      "overlap_saved_s_mean": null
+    },
+    "skydive_duplex": {
+      "n": 15,
+      "solved": 15,
+      "success_rate": 1.0,
+      "wall_s_mean": 11.22,
+      "wall_s_median": 10.89,
+      "ttfa_s_mean": 0.471,
+      "turns_mean": 8.87,
+      "steps_mean": 129.9,
+      "reaction_latency_s_mean": 2.148,
+      "wasted_steps_mean": 0,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": 0,
+      "overlap_saved_s_mean": 3.05
+    }
+  },
+  "rt_static_libero": {
+    "release": {
+      "n": 30,
+      "solved": 29,
+      "success_rate": 0.9667,
+      "wall_s_mean": 13.12,
+      "wall_s_median": 12.59,
+      "ttfa_s_mean": 0.901,
+      "turns_mean": 8.63,
+      "steps_mean": 151.6,
+      "reaction_latency_s_mean": null,
+      "wasted_steps_mean": null,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": null
+    },
+    "skydive_duplex": {
+      "n": 30,
+      "solved": 30,
+      "success_rate": 1.0,
+      "wall_s_mean": 10.56,
+      "wall_s_median": 9.63,
+      "ttfa_s_mean": 0.472,
+      "turns_mean": 8.67,
+      "steps_mean": 148.4,
+      "reaction_latency_s_mean": null,
+      "wasted_steps_mean": null,
+      "slip_triggered_count": 0,
+      "wasted_slip_steps_mean": null,
+      "hazard_violation_steps_mean": null,
+      "overlap_saved_s_mean": 3.6
+    }
+  }
+}
