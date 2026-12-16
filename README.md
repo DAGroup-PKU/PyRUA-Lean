@@ -4,6 +4,12 @@
 
 ### A Skydive-Style Full-Duplex & Streaming RUA Harness for PyRUA-Coder 1.0
 
+<p align="center">
+  Yintianrun Zhang · <a href="https://xiwen1.github.io/">Kewei Zhang</a> · Wenbo Huang · Guodong Lv · <a href="https://ruiyangsi.github.io/">Ruiyang Si</a> · <a href="https://yeyeah.life/">Ye Huang</a> · <a href="https://gongshukai.github.io/">Shukai Gong</a><br>
+  <a href="https://vme0522.github.io/">Feixiang Ruan</a> · Jiayu Huang · Hao Chen · Yichen Liu · Yufan Deng · <a href="https://zhoudaquan.github.io/homepage.io/index.html">Daquan Zhou<sup>†</sup></a><br>
+  <sub>† Corresponding author</sub>
+</p>
+
 <p>
   <a href="https://dagroup-pku.github.io/pyrua-duplex/"><img src="https://img.shields.io/badge/Blog%20%26%20Project%20Page-PyRUA--Duplex-8C0000.svg" alt="Blog & Project Page"></a> &ensp;
   <a href="https://arxiv.org/abs/2612.17172"><img src="https://img.shields.io/badge/Base%20model-2612.17172-b31b1b.svg" alt="arXiv 2612.17172"></a> &ensp;
@@ -194,6 +200,7 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for third-party 
             Huang, Jiayu and
             Chen, Hao and
             Liu, Yichen and
+            Deng, Yufan and
             Zhou, Daquan},
   year   = {2026},
   note   = {Research preview, DAGroup, Peking University},
