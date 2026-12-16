@@ -5,12 +5,16 @@
 ### A Skydive-Style Full-Duplex & Streaming RUA Harness for PyRUA-Coder 1.0
 
 <p>
-  <a href="https://dagroup-pku.github.io/pyrua-duplex/"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg" alt="Project Page"></a> &ensp;
+  <a href="https://dagroup-pku.github.io/pyrua-duplex/"><img src="https://img.shields.io/badge/Blog%20%26%20Project%20Page-PyRUA--Duplex-8C0000.svg" alt="Blog & Project Page"></a> &ensp;
   <a href="https://arxiv.org/abs/2612.17172"><img src="https://img.shields.io/badge/Base%20model-2612.17172-b31b1b.svg" alt="arXiv 2612.17172"></a> &ensp;
   <a href="https://pyrua-coder-api.pku-dagroup.com/"><img src="https://img.shields.io/badge/API-PyRUA--Coder%201.0-1f4e8c.svg" alt="PyRUA-Coder 1.0 API"></a> &ensp;
   <a href="docs/PYRUA_DUPLEX.md"><img src="https://img.shields.io/badge/Docs-Architecture%20%26%20Benchmarks-0ea5e9.svg" alt="Duplex Docs"></a> &ensp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a> &ensp;
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white" alt="Python 3.10+"></a>
+</p>
+
+<p>
+  <b>Blog &amp; Project Page:</b> <a href="https://dagroup-pku.github.io/pyrua-duplex/">https://dagroup-pku.github.io/pyrua-duplex/</a>
 </p>
 
 </div>
@@ -22,7 +26,7 @@
 - **Mid-motion redirects.** After a goal change the old cell continued for a mean of 15.6 extra simulator steps with the turn-based harness and zero with Duplex.
 - **Zero privileged state for target poses.** The non-privileged target tracker estimates object motion from RGB-D and SAM3. The policy receives no simulator-provided target position, velocity or displacement vector. [Observation protocol](docs/PYRUA_DUPLEX.md#observations)
 
-[Project and real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
+[Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
 
 ## Side-by-Side Simulation Demos
 
