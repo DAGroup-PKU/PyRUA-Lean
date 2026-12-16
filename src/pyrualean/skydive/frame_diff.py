@@ -148,6 +148,7 @@ class TargetAnchor:
     drift_streak: int = 0
     tmpl_grad: np.ndarray | None = None
     jump_confirm_count: int = 0
+    projected_box: bool = False
 
 
 @dataclass(frozen=True)
@@ -266,6 +267,7 @@ class VisualTargetTracker:
         intrinsic: np.ndarray | None = None,
         extrinsic: np.ndarray | None = None,
         step: int = 0,
+        projected_box: bool = False,
     ) -> None:
         """Register or refresh an anchor from a completed ``robo.locate`` result."""
         if camera != "cam_head":
@@ -358,11 +360,56 @@ class VisualTargetTracker:
             last_yaw_rad=origin_yaw,
             last_track_t=now_t,
             tmpl_grad=_grad_mag_u8(tmpl_rgb),
+            projected_box=bool(projected_box),
         )
         self._anchors = [a for a in self._anchors if a.prompt != prompt]
         self._anchors.append(anchor)
         if len(self._anchors) > self._max_anchors:
             self._anchors = self._anchors[-self._max_anchors :]
+
+    def has_recent_near(
+        self,
+        xyz: tuple[float, float, float],
+        *,
+        current_step: int,
+        radius_m: float = 0.06,
+        max_age_steps: int = 80,
+    ) -> bool:
+        """Return True if an active ``cam_head`` anchor already tracks an object near ``xyz``."""
+        for a in self._anchors:
+            if current_step - a.registered_step > max_age_steps:
+                continue
+            d_last = math.hypot(float(xyz[0]) - a.last_xyz[0], float(xyz[1]) - a.last_xyz[1])
+            d_orig = math.hypot(float(xyz[0]) - a.center_xyz[0], float(xyz[1]) - a.center_xyz[1])
+            if min(d_last, d_orig) <= radius_m:
+                return True
+        return False
+
+    @staticmethod
+    def project_world_to_pixel(
+        xyz: tuple[float, float, float],
+        intrinsic: np.ndarray | None,
+        extrinsic: np.ndarray | None,
+    ) -> tuple[float, float, float] | None:
+        """Project world 3D ``(x, y, z)`` into ``(row, col, depth_m)`` under OpenGL camera convention."""
+        if intrinsic is None or extrinsic is None:
+            return None
+        try:
+            k = np.asarray(intrinsic, dtype=np.float64)
+            t = np.asarray(extrinsic, dtype=np.float64)
+            fx, fy, cx, cy = float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2])
+            if fx <= 0 or fy <= 0:
+                return None
+            p_w = np.array([float(xyz[0]), float(xyz[1]), float(xyz[2])], dtype=np.float64)
+            p_c = t[:3, :3].T @ (p_w - t[:3, 3])
+            depth_m = float(-p_c[2])
+            if depth_m <= 0.05 or depth_m >= 5.0:
+                return None
+            col = cx + (float(p_c[0]) / depth_m) * fx
+            row = cy - (float(p_c[1]) / depth_m) * fy
+            return (row, col, depth_m)
+        except Exception:
+            return None
 
     @staticmethod
     def _pca_yaw_xy(pts_xy: np.ndarray) -> float | None:
@@ -672,6 +719,7 @@ class VisualTargetTracker:
         robot_mask: np.ndarray | None = None,
         robot_mask_fn: Any = None,
         table_z: float = 0.765,
+        allow_single_frame_vanish: bool = False,
     ) -> TrackUpdate:
         """Track ``anchor`` in a live RGB-D (or monocular plane-raycast) frame (~1-2 ms on CPU).
 
@@ -724,12 +772,15 @@ class VisualTargetTracker:
                 robot_mask = robot_mask_fn()
             except Exception:
                 robot_mask = None
+        old_occluded = False
         if robot_mask is not None and robot_mask.shape[:2] == (h, w):
             rob_overlap = float(robot_mask[or0:or1, oc0:oc1].mean())
             if rob_overlap >= 0.14:
-                # Robot arm/gripper is occluding the anchor box itself -> do NOT hallucinate a jump!
-                anchor.jump_confirm_count = 0
-                return TrackUpdate("occluded", prompt=anchor.prompt, confidence=0.0)
+                # Old box is covered by the robot arm/gripper. Do NOT claim "vanished",
+                # and do NOT early-return before checking whether the target cleanly relocated
+                # to an UNOCCLUDED spot inside the search ROI (e.g. pen holder slid aside while
+                # the carrying arm hovers over the old spot!).
+                old_occluded = True
 
         # #3 Constant-velocity ROI center prediction (shrinks drift lag on moving targets!)
         pred_dr = int(round(max(-45.0, min(45.0, anchor.vel_rc[0] * dt)))) if self.enable_velocity_lead else 0
@@ -790,11 +841,23 @@ class VisualTargetTracker:
         nr1 = nr0 + th
         nc1 = nc0 + tw
 
-        # Check robot occlusion at the candidate match box too
+        # Check robot occlusion at the candidate match box too:
+        # Reject heavy robot coverage (>=48%) outright; allow partial edge overlap (14-48%, e.g.
+        # a moved pen holder sitting right beside the white Franka wrist!) ONLY when the candidate's
+        # center pixel is unoccluded AND appearance confidence is strong (checked below).
+        cand_partial_occ = False
         if robot_mask is not None and robot_mask.shape[:2] == (h, w):
-            if float(robot_mask[nr0:nr1, nc0:nc1].mean()) >= 0.14:
+            cand_rob_ov = float(robot_mask[nr0:nr1, nc0:nc1].mean())
+            if cand_rob_ov >= 0.48:
                 anchor.jump_confirm_count = 0
                 return TrackUpdate("occluded", prompt=anchor.prompt, confidence=0.0)
+            if cand_rob_ov >= 0.14:
+                mid_r = min(h - 1, (nr0 + nr1) // 2)
+                mid_c = min(w - 1, (nc0 + nc1) // 2)
+                if bool(robot_mask[mid_r, mid_c]):
+                    anchor.jump_confirm_count = 0
+                    return TrackUpdate("occluded", prompt=anchor.prompt, confidence=0.0)
+                cand_partial_occ = True
 
         # Combine RGB NCC, fine-aligned RGB MAD, and illumination-invariant Sobel gradient correlation
         cand_mad = best_mad if math.isfinite(best_mad) else 255.0
@@ -806,7 +869,13 @@ class VisualTargetTracker:
             0.55 * max(0.0, ncc_score) + 0.45 * appear_sim,
             eff_appear if eff_appear >= 0.82 else 0.0,
         )
-        if conf < self.min_confidence or eff_appear < 0.56:
+        strict_occ = old_occluded or cand_partial_occ
+        min_conf_eff = max(self.min_confidence, 0.68) if strict_occ else self.min_confidence
+        min_appear_eff = 0.65 if strict_occ else 0.56
+        if conf < min_conf_eff or eff_appear < min_appear_eff:
+            if strict_occ:
+                anchor.jump_confirm_count = 0
+                return TrackUpdate("occluded", prompt=anchor.prompt, confidence=0.0)
             # Object appears absent from its anchor box AND no match found in ROI.
             # Gate strictly against arm-shadow / lighting false positives:
             # (1) no robot pixels within a 14 px halo around the anchor box;
@@ -820,6 +889,10 @@ class VisualTargetTracker:
                 if float(robot_mask[hr0:hr1, hc0:hc1].mean()) >= 0.04:
                     halo_clear = False
             depth_changed = True
+            obj_height_m = float(anchor.center_xyz[2]) - float(table_z)
+            # Thin flat tabletop objects (e.g. a 1.2 cm marker pen) only change ZED depth by ~1 cm
+            # when pulled away, so use an 8 mm depth gate for flat objects and 25 mm for tall ones!
+            min_depth_delta = 0.008 if obj_height_m < 0.035 else 0.025
             if anchor.origin_depth_m is not None and depth_m is not None:
                 try:
                     d_now = np.asarray(depth_m[or0:or1, oc0:oc1], dtype=np.float64)
@@ -827,12 +900,53 @@ class VisualTargetTracker:
                         d_now = d_now[..., 0]
                     dv = d_now[np.isfinite(d_now) & (d_now > 0.05) & (d_now < 4.0)]
                     if dv.size >= 8:
-                        depth_changed = abs(float(np.median(dv)) - anchor.origin_depth_m) >= 0.025
+                        depth_changed = abs(float(np.median(dv)) - anchor.origin_depth_m) >= min_depth_delta
                 except Exception:
                     pass
-            if patch_mad >= 24.0 and halo_clear and depth_changed:
+            # Illumination/shadow-invariant chroma or strong appearance disappearance backup
+            # for flat tabletop objects (e.g. a thin white plate on a table where depth delta is ~1 cm)
+            chroma_changed = False
+            if obj_height_m < 0.035 and patch_mad >= 28.0:
+                try:
+                    cur_ch = cur_patch - cur_patch.mean(axis=2, keepdims=True)
+                    ref_ch = anchor.patch_rgb - anchor.patch_rgb.mean(axis=2, keepdims=True)
+                    chroma_changed = float(np.abs(cur_ch - ref_ch).mean()) >= 8.0
+                except Exception:
+                    chroma_changed = False
+                if not chroma_changed and allow_single_frame_vanish and patch_mad >= 36.0 and eff_appear < 0.35:
+                    chroma_changed = True
+            # 3D depth vacancy guard: if live depth at the old anchor mask STILL sits at the
+            # object's original height (e.g. distractors spawned nearby without moving target!),
+            # do NOT falsely declare "vanished" or let SAM3 snap onto a newly spawned distractor!
+            old_still_occupied = False
+            if (
+                depth_m is not None
+                and anchor.origin_mask_z is not None
+                and anchor.center_xyz[2] >= table_z + 0.015
+            ):
+                old_geom_chk = self._backproject_mask_geom(
+                    or0, oc0, anchor.tmpl_mask, depth_m, intrinsic, extrinsic, plane_z=anchor.center_xyz[2]
+                )
+                if (
+                    old_geom_chk is not None
+                    and old_geom_chk[2] >= table_z + 0.015
+                    and abs(float(old_geom_chk[2]) - float(anchor.origin_mask_z)) <= 0.022
+                ):
+                    old_still_occupied = True
+            if old_still_occupied:
+                anchor.jump_confirm_count = 0
+                return TrackUpdate(
+                    status="static",
+                    prompt=anchor.prompt,
+                    anchor_xyz=anchor.center_xyz,
+                    new_xyz=anchor.last_xyz,
+                    delta_xyz=(0.0, 0.0, 0.0),
+                    shift_m=0.0,
+                    confidence=1.0,
+                )
+            if patch_mad >= 24.0 and halo_clear and (depth_changed or chroma_changed):
                 anchor.jump_confirm_count += 1
-                if anchor.jump_confirm_count >= 2:
+                if anchor.jump_confirm_count >= 2 or allow_single_frame_vanish:
                     return TrackUpdate(
                         status="vanished",
                         prompt=anchor.prompt,
@@ -897,24 +1011,53 @@ class VisualTargetTracker:
             anchor.centroid_rc[1] + (nc0 - c0_b),
         )
         total_shift_m = math.hypot(total_dx, total_dy)
+        step_shift_m = math.hypot(new_x - anchor.last_xyz[0], new_y - anchor.last_xyz[1])
+        step_dz = abs(new_z - anchor.last_xyz[2])
 
         # Old-spot vacating verification: if the object STILL matches well at its previous pixels
-        # (only faint arm shadow / slight lighting ripple), do NOT hallucinate smooth_drift!
+        # (only faint arm shadow / slight lighting ripple), OR live 3D depth at the old mask STILL
+        # sits at origin_mask_z (object physically hasn't vacated!), OR anchor is a coarse
+        # wrist-projected box (wait for warm SAM3 vanish rather than box drift), suppress drift!
         if (
-            total_shift_m >= self.smooth_min_m
-            and total_shift_m < self.jump_threshold_m
+            not old_occluded
+            and step_shift_m >= self.smooth_min_m
+            and step_shift_m < self.jump_threshold_m
             and or0 + th <= h
             and oc0 + tw <= w
         ):
             old_mad = float(np.abs(rgb[or0 + mrs_s, oc0 + mcs_s, :3] - tmpl_pts).mean())
-            if old_mad <= cand_mad + 12.0:
+            still_at_old_3d = False
+            if (
+                depth_m is not None
+                and anchor.origin_mask_z is not None
+                and anchor.center_xyz[2] >= table_z + 0.015
+                and step_shift_m < 0.055
+            ):
+                old_g_sd = self._backproject_mask_geom(
+                    or0, oc0, anchor.tmpl_mask, depth_m, intrinsic, extrinsic, plane_z=anchor.center_xyz[2]
+                )
+                if (
+                    old_g_sd is not None
+                    and old_g_sd[2] >= table_z + 0.015
+                    and abs(float(old_g_sd[2]) - float(anchor.origin_mask_z)) <= 0.016
+                ):
+                    still_at_old_3d = True
+            if anchor.projected_box or old_mad <= cand_mad + 16.0 or (still_at_old_3d and old_mad <= cand_mad + 26.0):
+                step_shift_m = 0.0
                 total_shift_m = 0.0
                 total_dx = 0.0
                 total_dy = 0.0
                 total_dz = 0.0
+                step_dz = 0.0
 
-        if total_shift_m < self.smooth_min_m and abs(total_dz) < 0.022:
+        min_shift_eff = max(self.smooth_min_m, 0.025) if old_occluded else self.smooth_min_m
+        # Compare incremental motion relative to anchor.last_xyz! After a prior smooth_drift or
+        # Warm-SAM3 re-acquisition (e.g. +15 cm), a stationary target at anchor.last_xyz has
+        # step_shift_m ~ 0 and MUST return "static" rather than looping bogus "large_jump"!
+        if step_shift_m < min_shift_eff and (old_occluded or step_dz < 0.022):
             anchor.jump_confirm_count = 0
+            if old_occluded:
+                return TrackUpdate("occluded", prompt=anchor.prompt, confidence=0.0)
             anchor.drift_streak = 0
             anchor.vel_xy = (anchor.vel_xy[0] * 0.25, anchor.vel_xy[1] * 0.25)
             anchor.vel_rc = (anchor.vel_rc[0] * 0.25, anchor.vel_rc[1] * 0.25)
@@ -923,9 +1066,9 @@ class VisualTargetTracker:
                 status="static",
                 prompt=anchor.prompt,
                 anchor_xyz=anchor.center_xyz,
-                new_xyz=(new_x, new_y, new_z),
+                new_xyz=anchor.last_xyz,
                 delta_xyz=(0.0, 0.0, 0.0),
-                shift_m=total_shift_m,
+                shift_m=0.0,
                 confidence=conf,
             )
 
@@ -943,8 +1086,33 @@ class VisualTargetTracker:
         vc = alpha_v * inst_vc + (1.0 - alpha_v) * anchor.vel_rc[1]
 
         if total_shift_m >= self.jump_threshold_m:
+            # 3D depth vacancy guard before claiming a large jump (prevents distractor snap!):
+            if (
+                not old_occluded
+                and depth_m is not None
+                and anchor.origin_mask_z is not None
+                and anchor.center_xyz[2] >= table_z + 0.015
+            ):
+                old_geom_jmp = self._backproject_mask_geom(
+                    or0, oc0, anchor.tmpl_mask, depth_m, intrinsic, extrinsic, plane_z=anchor.center_xyz[2]
+                )
+                if (
+                    old_geom_jmp is not None
+                    and old_geom_jmp[2] >= table_z + 0.015
+                    and abs(float(old_geom_jmp[2]) - float(anchor.origin_mask_z)) <= 0.022
+                ):
+                    anchor.jump_confirm_count = 0
+                    return TrackUpdate(
+                        status="static",
+                        prompt=anchor.prompt,
+                        anchor_xyz=anchor.center_xyz,
+                        new_xyz=anchor.last_xyz,
+                        delta_xyz=(0.0, 0.0, 0.0),
+                        shift_m=0.0,
+                        confidence=1.0,
+                    )
             anchor.jump_confirm_count += 1
-            if anchor.jump_confirm_count < 2 and conf < 0.82:
+            if anchor.jump_confirm_count < 2 and conf < 0.82 and not allow_single_frame_vanish:
                 return TrackUpdate("occluded", prompt=anchor.prompt, confidence=conf)
             anchor.last_xyz = (new_x, new_y, new_z)
             anchor.last_centroid_rc = new_rc
@@ -1036,13 +1204,14 @@ def estimate_image_noise_sigma(rgb: np.ndarray) -> float:
 def restore_degraded_rgb(
     rgb: np.ndarray,
     *,
-    noise_sigma_threshold: float = 10.5,
-    dark_luma_threshold: float = 40.0,
-    bright_luma_threshold: float = 218.0,
+    noise_sigma_threshold: float = 15.0,
+    dark_luma_threshold: float = 38.0,
+    bright_luma_threshold: float = 222.0,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Non-privileged quality-gated RGB restoration for severe sensor noise or exposure shifts.
 
-    Bit-identical zero-copy pass-through on clean images (sigma < 10.5 and normal brightness).
+    Bit-identical zero-copy pass-through on clean images (sigma < 15.0 and normal brightness).
+    Uses fast edge-preserving median+bilateral filtering (~3 ms on CPU vs ~500 ms NLM!).
     """
     arr = np.asarray(rgb)
     if arr.ndim != 3 or arr.shape[2] < 3:
@@ -1075,9 +1244,11 @@ def restore_degraded_rgb(
         try:
             import cv2
 
-            h_param = float(min(18.0, max(8.0, 0.48 * sigma)))
-            # Fast bilateral + NLM keeps sharp object edges for SAM3 while suppressing Gaussian noise
-            out = cv2.fastNlMeansDenoisingColored(out, None, h_param, h_param, 5, 13)
+            sig_c = float(min(95.0, max(45.0, 2.2 * sigma)))
+            # Fast edge-preserving denoising (~3 ms on CPU vs ~500 ms fastNlMeans!)
+            if sigma >= 25.0:
+                out = cv2.medianBlur(out, 3)
+            out = cv2.bilateralFilter(out, d=7, sigmaColor=sig_c, sigmaSpace=sig_c)
         except Exception:
             # Pure-NumPy 3x3 box-filter fallback if cv2 is unavailable
             pad = np.pad(out.astype(np.float32), ((1, 1), (1, 1), (0, 0)), mode="edge")
@@ -1116,16 +1287,29 @@ class SceneChangeEvent:
     non_robot_diff_pct: float = 0.0
     non_robot_mean_diff: float = 0.0
     dirty_bbox: tuple[float, float, float, float] | None = None
+    obstacle_xyz: tuple[float, float, float] | None = None
+    obstacle_top_z: float | None = None
+
+
+def _depth_grid(depth_m: np.ndarray, grid_h: int = 48, grid_w: int = 64) -> np.ndarray:
+    """Downsample HxW depth map (m) to (grid_h, grid_w) float32 grid in <0.3 ms."""
+    arr = np.asarray(depth_m, dtype=np.float32)
+    if arr.ndim == 3:
+        arr = arr[..., 0]
+    h, w = arr.shape[:2]
+    ri = np.linspace(0, h - 1, grid_h).astype(np.intp)
+    ci = np.linspace(0, w - 1, grid_w).astype(np.intp)
+    return arr[np.ix_(ri, ci)]
 
 
 class SceneChangeMonitor:
     """Tier-0 non-robot sudden scene-change detector for mid-motion preemption (<0.5 ms typical).
 
-    Compares consecutive ``cam_head`` frames (64x48 luma grid) over a single motion stride.
-    Lazily fetches the robot segmentation mask ONLY when raw stride change exceeds a fast
-    pre-gate, dilates the robot mask generously so held objects and interacted fixtures stay
-    excluded, and fires ONLY on sudden non-robot physical/visual shifts (object relocation,
-    inserted obstacles/distractors, camera shift, lighting/theme/sensor onset).
+    Compares consecutive ``cam_head`` frames (64x48 luma + optional depth grid) over a single
+    motion stride. Lazily fetches the robot segmentation mask ONLY when raw stride change
+    exceeds a fast pre-gate, dilates the robot mask generously so held objects and interacted
+    fixtures stay excluded, and fires ONLY on sudden non-robot physical/visual shifts (object
+    relocation, inserted obstacles/distractors, camera shift, lighting/theme/sensor onset).
     """
 
     def __init__(
@@ -1138,7 +1322,10 @@ class SceneChangeMonitor:
         global_mean_diff: float = 15.0,
         object_diff_pct: float = 0.048,
         min_object_cells: int = 45,
-        robot_dilate_cells: int = 5,
+        depth_jump_m: float = 0.045,
+        min_depth_object_cells: int = 42,
+        robot_dilate_cells: int = 6,
+        carry_dilate_cells: int = 9,
         cooldown_steps: int = 24,
         max_triggers: int = 2,
     ) -> None:
@@ -1149,21 +1336,28 @@ class SceneChangeMonitor:
         self.global_mean_diff = float(global_mean_diff)
         self.object_diff_pct = float(object_diff_pct)
         self.min_object_cells = int(min_object_cells)
+        self.depth_jump_m = float(depth_jump_m)
+        self.min_depth_object_cells = int(min_depth_object_cells)
         self.robot_dilate_cells = int(robot_dilate_cells)
+        self.carry_dilate_cells = int(carry_dilate_cells)
         self.cooldown_steps = int(cooldown_steps)
         self.max_triggers = int(max_triggers)
         self._prev_grid: np.ndarray | None = None
+        self._prev_depth: np.ndarray | None = None
         self._prev_noisy: bool = False
         self._last_trigger_step: int = -1000
         self._trigger_count: int = 0
 
-    def reset_motion(self, rgb: np.ndarray | None = None) -> None:
+    def reset_motion(self, rgb: np.ndarray | None = None, depth_m: np.ndarray | None = None) -> None:
         """Re-anchor stride baseline at the start of a new motion primitive."""
         self._prev_grid = _luma_grid(rgb, self.grid_h, self.grid_w) if rgb is not None else None
-        self._prev_noisy = bool(rgb is not None and estimate_image_noise_sigma(rgb) >= 10.5)
+        self._prev_depth = _depth_grid(depth_m, self.grid_h, self.grid_w) if depth_m is not None else None
+        self._prev_noisy = bool(rgb is not None and estimate_image_noise_sigma(rgb) >= 12.0)
 
-    def _downsample_and_dilate_mask(self, robot_mask: np.ndarray) -> np.ndarray:
-        """Downsample HxW bool robot mask to (grid_h, grid_w) and dilate by ``robot_dilate_cells``."""
+    def _downsample_and_dilate_mask(
+        self, robot_mask: np.ndarray, *, dilate_cells: int | None = None
+    ) -> np.ndarray:
+        """Downsample HxW bool robot mask to (grid_h, grid_w) and dilate by ``dilate_cells``."""
         h, w = robot_mask.shape[:2]
         sh = max(1, h // self.grid_h)
         sw = max(1, w // self.grid_w)
@@ -1174,7 +1368,7 @@ class SceneChangeMonitor:
             ri = np.linspace(0, h - 1, self.grid_h).astype(np.intp)
             ci = np.linspace(0, w - 1, self.grid_w).astype(np.intp)
             small = robot_mask[np.ix_(ri, ci)].astype(bool)
-        r = self.robot_dilate_cells
+        r = self.robot_dilate_cells if dilate_cells is None else int(dilate_cells)
         if r <= 0 or not small.any():
             return small
         # Fast separable box dilation in pure NumPy (<0.05 ms on 48x64)
@@ -1195,13 +1389,20 @@ class SceneChangeMonitor:
         *,
         robot_mask: np.ndarray | None = None,
         robot_mask_fn: Any = None,
+        depth_m: np.ndarray | None = None,
+        intrinsic: np.ndarray | None = None,
+        extrinsic: np.ndarray | None = None,
+        is_carrying: bool = False,
     ) -> SceneChangeEvent:
-        """Compare ``rgb`` against the previous stride frame; return event if world suddenly changed."""
+        """Compare ``rgb`` (and optional ``depth_m``) against previous stride frame."""
         grid = _luma_grid(rgb, self.grid_h, self.grid_w)
+        d_grid = _depth_grid(depth_m, self.grid_h, self.grid_w) if depth_m is not None else None
         prev = self._prev_grid
+        prev_d = self._prev_depth
         self._prev_grid = grid
+        self._prev_depth = d_grid
         if prev is None or prev.shape != grid.shape:
-            self._prev_noisy = estimate_image_noise_sigma(rgb) >= 10.5
+            self._prev_noisy = estimate_image_noise_sigma(rgb) >= 12.0
             return SceneChangeEvent(False)
         if self._trigger_count >= self.max_triggers:
             return SceneChangeEvent(False)
@@ -1212,15 +1413,39 @@ class SceneChangeMonitor:
         raw_changed = diff >= self.pixel_threshold
         raw_pct = float(raw_changed.mean())
         raw_mean = float(diff.mean())
+        d_raw_mask: np.ndarray | None = None
+        d_raw_pct = 0.0
+        # Sensitive 3D depth-gated obstacle detector runs ONLY on empty-gripper moves!
+        # While carrying a tall object (wine bottle, moka pot, soup can), the held object itself
+        # moves outside robot_pixels and changes depth by 10-20 cm, so carrying uses a wider halo
+        # and relies on VisualTargetTracker for receptacle relocations!
+        if (
+            not is_carrying
+            and d_grid is not None
+            and prev_d is not None
+            and d_grid.shape == prev_d.shape
+        ):
+            d_valid = (
+                np.isfinite(d_grid)
+                & np.isfinite(prev_d)
+                & (d_grid > 0.05)
+                & (d_grid < 4.0)
+                & (prev_d > 0.05)
+                & (prev_d < 4.0)
+            )
+            d_abs = np.abs(d_grid - prev_d)
+            d_raw_mask = d_valid & (d_abs >= self.depth_jump_m) & (diff >= 18.0)
+            d_raw_pct = float(d_raw_mask.mean())
+        min_pregate_pct = 0.015 if d_raw_mask is not None else self.object_diff_pct
         # Fast path: calm static steps exit in <0.3 ms without calling robot_mask_fn or noise est
-        if raw_pct < self.object_diff_pct and raw_mean < 2.2:
+        if raw_pct < min_pregate_pct and d_raw_pct < 0.015 and raw_mean < 2.2:
             self._prev_noisy = False
             return SceneChangeEvent(False)
 
         # Detect fresh heavy sensor noise onset (zero-mean noise averages down on the 48x64 grid,
         # so high-frequency Laplacian sigma catches onset immediately, while suppressing re-triggers
         # once noise is ongoing!)
-        cur_noisy = estimate_image_noise_sigma(rgb) >= 12.0
+        cur_noisy = estimate_image_noise_sigma(rgb) >= 14.0
         was_noisy = self._prev_noisy
         self._prev_noisy = cur_noisy
         if cur_noisy and not was_noisy:
@@ -1235,7 +1460,7 @@ class SceneChangeMonitor:
             )
         if was_noisy and cur_noisy:
             return SceneChangeEvent(False)
-        if raw_pct < self.object_diff_pct and raw_mean < self.global_mean_diff * 0.6:
+        if raw_pct < min_pregate_pct and d_raw_pct < 0.015 and raw_mean < self.global_mean_diff * 0.6:
             return SceneChangeEvent(False)
 
         if robot_mask is None and callable(robot_mask_fn):
@@ -1245,7 +1470,10 @@ class SceneChangeMonitor:
                 robot_mask = None
 
         if robot_mask is not None and robot_mask.shape[:2] == rgb.shape[:2]:
-            excl = self._downsample_and_dilate_mask(np.asarray(robot_mask, dtype=bool))
+            dil_r = self.carry_dilate_cells if is_carrying else self.robot_dilate_cells
+            excl = self._downsample_and_dilate_mask(
+                np.asarray(robot_mask, dtype=bool), dilate_cells=dil_r
+            )
             bg = ~excl
         else:
             bg = np.ones((self.grid_h, self.grid_w), dtype=bool)
@@ -1259,6 +1487,9 @@ class SceneChangeMonitor:
         non_rob_mean = float(diff[bg].mean())
 
         kind = ""
+        active_cells_mask = bg_changed
+        eff_obj_pct = max(self.object_diff_pct, 0.065) if is_carrying else self.object_diff_pct
+        eff_obj_cells = max(self.min_object_cells, 75) if is_carrying else self.min_object_cells
         if non_rob_pct >= self.global_diff_pct or non_rob_mean >= self.global_mean_diff:
             # Distinguish structural / noise shifts (camera shift, sensor noise, theme swap) from
             # pure uniform illumination scaling (which preserves spatial structure & 3D geometry!):
@@ -1270,15 +1501,24 @@ class SceneChangeMonitor:
             ncc = float(np.dot(p_c, g_c) / denom) if denom > 1e-6 else 1.0
             if cur_noisy or ncc < 0.90:
                 kind = "global_visual_shift"
-        elif non_rob_pct >= self.object_diff_pct and changed_cells >= self.min_object_cells:
+        elif non_rob_pct >= eff_obj_pct and changed_cells >= eff_obj_cells:
             # Verify it isn't tiny flicker: require meaningful intensity jump in the changed patch
             if float(diff[bg_changed].mean()) >= self.pixel_threshold * 1.25:
                 kind = "world_object_change"
+        elif d_raw_mask is not None:
+            # 3D depth-gated localized object/obstacle detector (empty-gripper only): catches
+            # medium obstacles (even isoluminant red/gray on wood!) with ZERO shadow/carry FPs!
+            bg_rgb_depth = bg & d_raw_mask
+            d_cells = int(bg_rgb_depth.sum())
+            if d_cells >= self.min_depth_object_cells and float(d_cells / bg_count) >= 0.015:
+                kind = "world_object_change"
+                active_cells_mask = bg_rgb_depth
+                non_rob_pct = max(non_rob_pct, float(d_cells / bg_count))
 
         if not kind:
             return SceneChangeEvent(False)
 
-        rs, cs = np.nonzero(bg_changed)
+        rs, cs = np.nonzero(active_cells_mask)
         bbox = (
             (
                 round(float(rs.min()) / self.grid_h, 3),
@@ -1289,6 +1529,42 @@ class SceneChangeMonitor:
             if rs.size
             else None
         )
+        obs_xyz: tuple[float, float, float] | None = None
+        obs_top_z: float | None = None
+        if (
+            kind == "world_object_change"
+            and d_grid is not None
+            and intrinsic is not None
+            and extrinsic is not None
+            and rs.size >= 8
+        ):
+            try:
+                h_img, w_img = rgb.shape[:2]
+                k = np.asarray(intrinsic, dtype=np.float64)
+                t = np.asarray(extrinsic, dtype=np.float64)
+                fx, fy, cx, cy = float(k[0, 0]), float(k[1, 1]), float(k[0, 2]), float(k[1, 2])
+                if fx > 0 and fy > 0:
+                    dv = d_grid[rs, cs].astype(np.float64)
+                    ok_d = np.isfinite(dv) & (dv > 0.05) & (dv < 4.0)
+                    if int(ok_d.sum()) >= 8:
+                        rr_px = (rs[ok_d].astype(np.float64) + 0.5) * (h_img / self.grid_h)
+                        cc_px = (cs[ok_d].astype(np.float64) + 0.5) * (w_img / self.grid_w)
+                        dv_ok = dv[ok_d]
+                        pts_c = np.stack(
+                            [(cc_px - cx) / fx * dv_ok, -(rr_px - cy) / fy * dv_ok, -dv_ok, np.ones_like(dv_ok)],
+                            axis=0,
+                        )
+                        pts_w = (t @ pts_c)[:3].T
+                        obs_xyz = (
+                            round(float(np.median(pts_w[:, 0])), 4),
+                            round(float(np.median(pts_w[:, 1])), 4),
+                            round(float(np.median(pts_w[:, 2])), 4),
+                        )
+                        obs_top_z = round(float(np.percentile(pts_w[:, 2], 90)), 4)
+            except Exception:
+                obs_xyz = None
+                obs_top_z = None
+
         self._last_trigger_step = int(step)
         self._trigger_count += 1
         return SceneChangeEvent(
@@ -1297,4 +1573,6 @@ class SceneChangeMonitor:
             non_robot_diff_pct=round(non_rob_pct, 4),
             non_robot_mean_diff=round(non_rob_mean, 2),
             dirty_bbox=bbox,
+            obstacle_xyz=obs_xyz,
+            obstacle_top_z=obs_top_z,
         )

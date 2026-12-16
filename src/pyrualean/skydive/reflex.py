@@ -82,6 +82,73 @@ class SteeringChannel:
         self.preempt_flag = threading.Event()
         self.gate = gate
         self.history: list[PreemptionEvent] = []
+        self._pending_transcripts = 0
+        self._transcript_ready = threading.Event()
+        self._transcript_ready.set()
+
+    def begin_pending_transcript(self) -> None:
+        """Mark that an asynchronous Phase-2 ASR transcript is in-flight for a Phase-1 preempt."""
+        with self._lock:
+            self._pending_transcripts += 1
+            self._transcript_ready.clear()
+
+    def resolve_pending_transcript(
+        self,
+        text: str | None = None,
+        *,
+        replace_event: PreemptionEvent | None = None,
+    ) -> None:
+        """Attach a finished Phase-2 ASR transcript to the queued event and release the barrier."""
+        with self._lock:
+            if text:
+                updated = False
+                if replace_event is not None:
+                    new_q: collections.deque[PreemptionEvent] = collections.deque()
+                    for ev in self._queue:
+                        if not updated and ev is replace_event:
+                            new_data = dict(ev.data)
+                            new_data["transcript_resolved"] = True
+                            new_ev = PreemptionEvent(
+                                kind=ev.kind,
+                                message=str(text),
+                                timestamp=ev.timestamp,
+                                data=new_data,
+                            )
+                            new_q.append(new_ev)
+                            updated = True
+                        else:
+                            new_q.append(ev)
+                    self._queue = new_q
+                    for i in range(len(self.history) - 1, -1, -1):
+                        if self.history[i] is replace_event:
+                            new_data = dict(replace_event.data)
+                            new_data["transcript_resolved"] = True
+                            self.history[i] = PreemptionEvent(
+                                kind=replace_event.kind,
+                                message=str(text),
+                                timestamp=replace_event.timestamp,
+                                data=new_data,
+                            )
+                            break
+                if not updated:
+                    ev = PreemptionEvent(
+                        kind="user_steer",
+                        message=str(text),
+                        data={"transcript_resolved": True},
+                    )
+                    self._queue.append(ev)
+                    self.history.append(ev)
+                    self.preempt_flag.set()
+            if self._pending_transcripts > 0:
+                self._pending_transcripts -= 1
+            if self._pending_transcripts == 0:
+                self._transcript_ready.set()
+
+    def wait_pending_transcript(self, timeout_s: float = 2.0) -> bool:
+        """Wait for any in-flight Phase-2 ASR transcript to attach before Turn k+1 drains steering."""
+        if self._transcript_ready.is_set():
+            return True
+        return self._transcript_ready.wait(timeout=max(0.0, float(timeout_s)))
 
     def push_steering(self, text: str, **data: Any) -> PreemptionEvent:
         """Inject a live human steering / redirect instruction at any moment."""
@@ -250,6 +317,7 @@ class DuplexController:
         intrinsic: Any = None,
         extrinsic: Any = None,
         step: int | None = None,
+        projected_box: bool = False,
     ) -> None:
         """Record a non-privileged visual anchor after ``robo.locate`` succeeds."""
         if not self.config.enable_visual_servo:
@@ -269,6 +337,7 @@ class DuplexController:
             intrinsic=intrinsic,
             extrinsic=extrinsic,
             step=self._step_counter if step is None else int(step),
+            projected_box=projected_box,
         )
 
     def check_visual_servo(
@@ -283,6 +352,9 @@ class DuplexController:
         robot_mask_fn: Any = None,
         reacquire_fn: Any = None,
         reacquire_min_score: float = 0.40,
+        allow_single_frame_vanish: bool = False,
+        preempt_on_unresolved: bool = True,
+        max_reacquire_shift_m: float = 0.45,
     ) -> TrackUpdate:
         """Run one ~1-3 ms visual-servo update, with optional ~100 ms warm SAM3 zero-LLM re-acquisition."""
         upd = self.tracker.track(
@@ -294,6 +366,7 @@ class DuplexController:
             robot_mask=robot_mask,
             robot_mask_fn=robot_mask_fn,
             table_z=self.table_z,
+            allow_single_frame_vanish=allow_single_frame_vanish,
         )
         # #1 Tier-0 Warm SAM3 ~100 ms Zero-LLM Re-Acquisition before preempting back to 27B VLM!
         if upd.status in ("large_jump", "vanished") and callable(reacquire_fn):
@@ -330,7 +403,7 @@ class DuplexController:
                         confidence=float(reacq.get("score") or 0.9),
                         reacquired_via_sam3=True,
                     )
-                if shift_m <= 0.35:
+                if shift_m <= float(max_reacquire_shift_m):
                     # SAM3 cleanly re-acquired relocated target in ~100 ms -> steer in-flight, 0 LLM wait!
                     anchor.last_xyz = nxyz
                     anchor.jump_confirm_count = 0
@@ -362,6 +435,8 @@ class DuplexController:
                 confidence=round(upd.confidence, 3),
             )
         elif upd.status in ("large_jump", "vanished"):
+            if not preempt_on_unresolved:
+                return TrackUpdate("occluded", prompt=anchor.prompt, confidence=upd.confidence)
             msg = (
                 f"target {upd.prompt!r} moved {upd.shift_m:.3f} m "
                 f"(from {[round(v, 3) for v in (upd.anchor_xyz or (0, 0, 0))]} "
@@ -399,22 +474,139 @@ class DuplexController:
         *,
         robot_mask: Any = None,
         robot_mask_fn: Any = None,
+        depth_m: Any = None,
+        intrinsic: Any = None,
+        extrinsic: Any = None,
+        reacquire_fn: Any = None,
+        preempt_on_global_shift: bool = False,
+        clear_anchors: bool = False,
+        is_carrying: bool = False,
     ) -> SceneChangeEvent:
-        """Check for sudden non-robot visual/world perturbation mid-motion and preempt cleanly."""
+        """Check for sudden non-robot physical world perturbation mid-motion and preempt cleanly.
+
+        Global appearance shifts (lighting, theme, noise, camera tilt) do NOT move 3D objects in
+        world coordinates; by default they invalidate stale perception caches without wasting
+        extra replan turns, whereas localized ``world_object_change`` (obstacles/relocations)
+        audits existing visual anchors (preserving them with updated ``last_xyz`` so downstream
+        moves using stale variables auto-inherit shifts!) and preempts with exact 3D context.
+        """
         if not self.config.enable_scene_change or rgb is None:
             return SceneChangeEvent(False)
         ev_sc = self.scene_monitor.check(
-            rgb, step, robot_mask=robot_mask, robot_mask_fn=robot_mask_fn
+            rgb,
+            step,
+            robot_mask=robot_mask,
+            robot_mask_fn=robot_mask_fn,
+            depth_m=depth_m,
+            intrinsic=intrinsic,
+            extrinsic=extrinsic,
+            is_carrying=is_carrying,
         )
         if not ev_sc.triggered:
             return ev_sc
-        # Clear stale visual anchors so follow-up moves do not inherit outdated coordinates!
-        self.tracker.clear()
-        msg = (
-            f"sudden {ev_sc.kind.replace('_', ' ')} detected mid-motion at step {step} "
-            f"(non-robot frame diff {ev_sc.non_robot_diff_pct * 100:.1f}%, mean {ev_sc.non_robot_mean_diff:.1f}); "
-            "stopped early — inspect the fresh head image and re-locate affected objects before continuing"
-        )
+        if ev_sc.kind == "global_visual_shift" and not preempt_on_global_shift:
+            self.telemetry.record_reflex(
+                "scene_change:global_visual_shift_passive",
+                non_robot_diff_pct=ev_sc.non_robot_diff_pct,
+                non_robot_mean_diff=ev_sc.non_robot_mean_diff,
+            )
+            return ev_sc
+
+        moved_notes: list[str] = []
+        moved_data: list[dict[str, Any]] = []
+        if clear_anchors:
+            self.tracker.clear()
+        elif ev_sc.kind == "world_object_change" and self.tracker._anchors:
+            # Non-privileged visual audit across up to 4 most-recent anchors: identify WHICH
+            # located object moved (e.g. a relocated receptacle!) and update its last_xyz while
+            # preserving center_xyz so stale Python variables auto-inherit the relocation delta!
+            rm_cached = robot_mask
+            if rm_cached is None and callable(robot_mask_fn):
+                try:
+                    rm_cached = robot_mask_fn()
+                except Exception:
+                    rm_cached = None
+            sam3_calls_left = 2
+            for anchor in list(reversed(self.tracker._anchors[-4:])):
+                try:
+                    upd = self.tracker.track(
+                        anchor,
+                        rgb,
+                        depth_m,
+                        intrinsic,
+                        extrinsic,
+                        robot_mask=rm_cached,
+                        table_z=self.table_z,
+                        allow_single_frame_vanish=True,
+                    )
+                except Exception:
+                    continue
+                if upd.status == "smooth_drift" and upd.shift_m >= 0.03 and upd.new_xyz is not None:
+                    moved_notes.append(
+                        f"{anchor.prompt!r} moved from {[round(v, 3) for v in anchor.center_xyz]} "
+                        f"to {[round(v, 3) for v in upd.new_xyz]} (shift {upd.shift_m:.3f} m)"
+                    )
+                    moved_data.append(
+                        {
+                            "prompt": anchor.prompt,
+                            "old_xyz": [round(v, 4) for v in anchor.center_xyz],
+                            "new_xyz": [round(v, 4) for v in upd.new_xyz],
+                            "shift_m": round(upd.shift_m, 4),
+                        }
+                    )
+                elif upd.status in ("large_jump", "vanished") and callable(reacquire_fn) and sam3_calls_left > 0:
+                    sam3_calls_left -= 1
+                    try:
+                        reacq = reacquire_fn(anchor.prompt)
+                    except Exception:
+                        reacq = None
+                    if (
+                        isinstance(reacq, dict)
+                        and reacq.get("found")
+                        and reacq.get("center_xyz") is not None
+                        and float(reacq.get("score") or 1.0) >= 0.35
+                    ):
+                        nxyz = tuple(float(v) for v in reacq["center_xyz"][:3])
+                        sh = math.hypot(nxyz[0] - anchor.center_xyz[0], nxyz[1] - anchor.center_xyz[1])
+                        if 0.03 <= sh <= 0.48:
+                            anchor.last_xyz = nxyz
+                            anchor.jump_confirm_count = 0
+                            moved_notes.append(
+                                f"{anchor.prompt!r} relocated from {[round(v, 3) for v in anchor.center_xyz]} "
+                                f"to {[round(v, 3) for v in nxyz]} (shift {sh:.3f} m)"
+                            )
+                            moved_data.append(
+                                {
+                                    "prompt": anchor.prompt,
+                                    "old_xyz": [round(v, 4) for v in anchor.center_xyz],
+                                    "new_xyz": [round(v, 4) for v in nxyz],
+                                    "shift_m": round(sh, 4),
+                                }
+                            )
+
+        if moved_notes:
+            detail = "; ".join(moved_notes[:2])
+            msg = (
+                f"sudden {ev_sc.kind.replace('_', ' ')} detected mid-motion at step {step}: "
+                f"visual check shows {detail}; stopped early — inspect the fresh head image "
+                "and re-locate affected objects before continuing"
+            )
+        elif ev_sc.obstacle_xyz is not None:
+            ox, oy, oz = ev_sc.obstacle_xyz
+            top_str = f", top_z~{ev_sc.obstacle_top_z:.3f} m" if ev_sc.obstacle_top_z is not None else ""
+            msg = (
+                f"sudden {ev_sc.kind.replace('_', ' ')} detected mid-motion at step {step}: "
+                f"new object/obstacle appeared near world xyz=[{ox:.3f}, {oy:.3f}, {oz:.3f}]{top_str} "
+                f"(non-robot frame diff {ev_sc.non_robot_diff_pct * 100:.1f}%); stopped early — "
+                "inspect the fresh head image and plan a high-clearance path or re-locate affected objects"
+            )
+        else:
+            msg = (
+                f"sudden {ev_sc.kind.replace('_', ' ')} detected mid-motion at step {step} "
+                f"(non-robot frame diff {ev_sc.non_robot_diff_pct * 100:.1f}%, mean {ev_sc.non_robot_mean_diff:.1f}); "
+                "stopped early — inspect the fresh head image and re-locate affected objects before continuing"
+            )
+
         ev = self.steering.push_reflex(
             "scene_changed",
             msg,
@@ -422,6 +614,9 @@ class DuplexController:
             non_robot_diff_pct=ev_sc.non_robot_diff_pct,
             non_robot_mean_diff=ev_sc.non_robot_mean_diff,
             dirty_bbox=list(ev_sc.dirty_bbox) if ev_sc.dirty_bbox else None,
+            moved_anchors=moved_data or None,
+            obstacle_xyz=list(ev_sc.obstacle_xyz) if ev_sc.obstacle_xyz else None,
+            obstacle_top_z=ev_sc.obstacle_top_z,
         )
         now = time.perf_counter()
         self._awaiting_replan_event = ev
@@ -430,6 +625,8 @@ class DuplexController:
             f"scene_change:{ev_sc.kind}",
             non_robot_diff_pct=ev_sc.non_robot_diff_pct,
             non_robot_mean_diff=ev_sc.non_robot_mean_diff,
+            moved_anchors=[m["prompt"] for m in moved_data] if moved_data else None,
+            obstacle_xyz=list(ev_sc.obstacle_xyz) if ev_sc.obstacle_xyz else None,
         )
         raise TurnPreempted(ev)
 

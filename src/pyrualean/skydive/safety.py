@@ -135,7 +135,7 @@ def _extract_literal_move_z(stmt: str) -> list[float]:
 
 
 class SafetyStack:
-    """Two-tier safety & stagnation monitor for Skydive-Duplex."""
+    """Two-tier safety & stagnation monitor for PyRUA-Duplex."""
 
     def __init__(
         self,

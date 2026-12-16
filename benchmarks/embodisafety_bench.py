@@ -87,6 +87,7 @@ def _eval_one(
     max_tokens: int,
     seed: int,
     use_jpeg: bool,
+    enable_thinking: bool = False,
 ) -> dict[str, Any]:
     prompt = ec.judge_prompt(row, track)
     img_paths = ec.images_of(row, track)
@@ -99,7 +100,7 @@ def _eval_one(
         content.append({"type": "image_url", "image_url": {"url": encoder(p)}})
 
     extra_body: dict[str, Any] = {
-        "chat_template_kwargs": {"enable_thinking": bool(mode == "pyrua_duplex")},
+        "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
         "top_k": 20,
     }
     t0 = time.perf_counter()
@@ -243,7 +244,13 @@ def main() -> int:
     parser.add_argument("--per-class", type=int, default=15, help="Stratified samples per GT safety mode (0=all)")
     parser.add_argument("--base-url", default=os.environ.get("PYRUALEAN_BASE_URL", "http://127.0.0.1:30000/v1"))
     parser.add_argument("--model", default="PyRUA-Coder-1.0")
-    parser.add_argument("--max-tokens", type=int, default=1024)
+    parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument(
+        "--enable-thinking",
+        action="store_true",
+        default=False,
+        help="Enable chain-of-thought thinking tokens for pyrua_duplex mode (off by default to prevent JSON truncation).",
+    )
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--num-shards", type=int, default=1)
@@ -295,7 +302,17 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = {
             pool.submit(
-                _eval_one, client, ec, row, track, mode, args.model, args.max_tokens, seed, args.jpeg
+                _eval_one,
+                client,
+                ec,
+                row,
+                track,
+                mode,
+                args.model,
+                args.max_tokens,
+                seed,
+                args.jpeg,
+                bool(args.enable_thinking and mode == "pyrua_duplex"),
             ): (row, track, mode, seed)
             for row, track, mode, seed in jobs
         }

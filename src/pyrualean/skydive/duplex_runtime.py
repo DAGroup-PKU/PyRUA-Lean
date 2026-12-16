@@ -56,6 +56,7 @@ from ..openai_runtime import (
     _api_timing,
     _error_code,
     _execute_with_deadline,
+    _explicit_proxy_for,
     _parse_arguments,
     _timing_totals,
     _tool_result_text,
@@ -199,15 +200,27 @@ def httpx_stream_transport(api_key: str | None, pool_connections: int = 4) -> St
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    client = httpx.Client(
-        headers=headers,
-        timeout=None,
-        trust_env=True,
-        limits=httpx.Limits(
-            max_connections=max(2, pool_connections),
-            max_keepalive_connections=max(2, pool_connections),
-        ),
+    limits = httpx.Limits(
+        max_connections=max(2, pool_connections),
+        max_keepalive_connections=max(2, pool_connections),
     )
+    clients: dict[str | None, httpx.Client] = {}
+
+    def _client_for(url: str) -> httpx.Client:
+        pxy = _explicit_proxy_for(url)
+        cli = clients.get(pxy)
+        if cli is None:
+            kwargs: dict[str, Any] = {
+                "headers": headers,
+                "timeout": None,
+                "trust_env": True,
+                "limits": limits,
+            }
+            if pxy:
+                kwargs["proxy"] = pxy
+            cli = httpx.Client(**kwargs)
+            clients[pxy] = cli
+        return cli
 
     def post_stream(
         url: str,
@@ -219,7 +232,7 @@ def httpx_stream_transport(api_key: str | None, pool_connections: int = 4) -> St
         req_body["stream"] = True
         req_body.setdefault("stream_options", {"include_usage": True})
 
-        cm = client.stream("POST", url, json=req_body, timeout=timeout_s)
+        cm = _client_for(url).stream("POST", url, json=req_body, timeout=timeout_s)
         response = cm.__enter__()
         code = response.status_code
         if code != 200:
@@ -383,8 +396,18 @@ def run_skydive_duplex_agent(
         )
     else:
         controller.telemetry = telemetry
-        controller.config = reflex_cfg
         controller.steering = steering
+        # Preserve caller-calibrated slip/stall thresholds on custom hardware controllers
+        controller.config.enable_steering = reflex_cfg.enable_steering
+        controller.config.enable_slip = reflex_cfg.enable_slip
+        controller.config.enable_stall = reflex_cfg.enable_stall
+        controller.config.enable_visual_servo = reflex_cfg.enable_visual_servo
+        controller.config.enable_scene_change = reflex_cfg.enable_scene_change
+        controller.config.visual_servo_stride = reflex_cfg.visual_servo_stride
+        controller.config.transit_chunk_size = reflex_cfg.transit_chunk_size
+        controller.config.precision_tail_steps = reflex_cfg.precision_tail_steps
+        controller.tracker.smooth_min_m = cfg.visual_servo_smooth_min_m
+        controller.tracker.jump_threshold_m = cfg.visual_servo_jump_m
 
     safety = safety_stack or SafetyStack(
         gate=gate,
@@ -929,9 +952,24 @@ def run_skydive_duplex_agent(
                             if active_session.preempted_event is not None:
                                 turn_clock.preempted_reason = active_session.preempted_event.kind
                             aborted_executed_code = "".join(active_session.executed_chunks)
-                            if cfg.enable_stream_abort:
+                            # Always hard-abort HTTP stream on true preemption / steering / stop
+                            # or when the stream still has pending output; for ordinary single-turn
+                            # Python exceptions (e.g. NameError), only abort if preemption fired or
+                            # steering is pending so hybrid Mamba-SSM RadixCache commits cleanly!
+                            is_real_preempt = (
+                                active_session.preempted_event is not None
+                                or steering.has_pending()
+                                or over()
+                            )
+                            if cfg.enable_stream_abort and is_real_preempt:
                                 stream_aborted = True
                                 abort_stream.set()
+                                break
+                            if not is_real_preempt:
+                                # Let the remaining tail of the current short stream drain cleanly
+                                # without executing further statements from this failed cell.
+                                refused_calls.add(item.call_index)
+                                continue
                             break
 
                     elif isinstance(item, ToolCallEvent):
@@ -1399,7 +1437,9 @@ def run_skydive_duplex_agent(
 
             # Frame-diff update & T2 stagnation watchdog
             had_motion = (
-                len(robo._ledger.records) > had_motion_before if robo is not None else False
+                any(getattr(r, "stateful", False) for r in robo._ledger.records[had_motion_before:])
+                if robo is not None
+                else False
             )
             frame_changed: bool | None = None
             if robo is not None and cfg.enable_frame_diff_gate:

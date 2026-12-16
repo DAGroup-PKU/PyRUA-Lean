@@ -165,12 +165,18 @@ class Model(ModelTemplate):
         if duplex:
             from pyrualean.skydive.config import DuplexConfig
 
+            api_proto_env = (os.environ.get("PYRUALEAN_API_PROTOCOL") or "qwen").strip().lower()
+            default_hi = "64" if api_proto_env == "openai_tools" else "48"
+            default_lo = "20" if api_proto_env == "openai_tools" else "20"
             dcfg = DuplexConfig(
                 transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "16")),
-                carry_chunk_size=int(os.environ.get("PYRUALEAN_CARRY_CHUNK", "8")),
+                carry_chunk_size=int(os.environ.get("PYRUALEAN_CARRY_CHUNK", "12")),
                 enable_lazy_vision=os.environ.get("PYRUALEAN_LAZY_VISION", "1") != "0",
-                kv_vision_hi=int(os.environ.get("PYRUALEAN_KV_VISION_HI", "14")),
-                kv_vision_lo=int(os.environ.get("PYRUALEAN_KV_VISION_LO", "4")),
+                enable_stall_reflex=os.environ.get("PYRUALEAN_STALL_REFLEX", "0") == "1",
+                enable_t2_loop_guard=os.environ.get("PYRUALEAN_T2_LOOP_GUARD", "0") == "1",
+                kv_vision_hi=int(os.environ.get("PYRUALEAN_KV_VISION_HI", default_hi)),
+                kv_vision_lo=int(os.environ.get("PYRUALEAN_KV_VISION_LO", default_lo)),
+                kv_max_prompt_tokens=200000 if api_proto_env == "openai_tools" else 110000,
                 image_transport_format=os.environ.get("PYRUALEAN_IMAGE_FORMAT", "png"),
                 inject_state_projection=os.environ.get("PYRUALEAN_INJECT_STATE", "0") == "1",
             )

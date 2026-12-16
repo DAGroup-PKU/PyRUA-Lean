@@ -9,7 +9,7 @@
 
 """RT-Bench: Fair, objective real-time interactive robotics benchmark on real MuJoCo/LIBERO physics.
 
-Evaluates PyRUA-Coder Release (turn-based half-duplex) vs Skydive-Duplex (full-duplex streaming +
+Evaluates PyRUA-Coder Release (turn-based half-duplex) vs PyRUA-Duplex (full-duplex streaming +
 Tier-0 reflexes + Two-Tier safety + ReleaseGate + KV prefix preservation) on identical model weights,
 identical seeds, identical MuJoCo physics, and identical LIBERO success predicates with ZERO
 privileged ground-truth leaks to either harness.
@@ -408,7 +408,7 @@ def run_single_episode(
                 delta_l = scene.frame.rot.T @ delta_c
                 delta_step_l = delta_l / 8.0
 
-        # Wrap scene.act() identically for Release and Skydive-Duplex!
+        # Wrap scene.act() identically for Release and PyRUA-Duplex!
         orig_scene_act = scene.act
 
         def hooked_scene_act(action: Any, posture: Any = None) -> bool:

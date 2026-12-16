@@ -219,6 +219,17 @@ def openai_tools(spec: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # -- transport ------------------------------------------------------------------
 
 
+def _explicit_proxy_for(url: str) -> str | None:
+    """Optional proxy URL (``PYRUALEAN_HTTP_PROXY``) that survives conda/wrapper proxy unsets."""
+    proxy = (os.environ.get("PYRUALEAN_HTTP_PROXY") or "").strip()
+    if not proxy:
+        return None
+    low = url.lower()
+    if any(h in low for h in ("//127.0.0.1", "//localhost", "//[::1]")):
+        return None
+    return proxy
+
+
 def httpx_transport(api_key: str | None) -> Transport:
     """The default transport: one ``httpx`` client, bearer auth, JSON in and out."""
 
@@ -227,10 +238,21 @@ def httpx_transport(api_key: str | None) -> Transport:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    client = httpx.Client(headers=headers, timeout=None, trust_env=True)
+    clients: dict[str | None, httpx.Client] = {}
+
+    def _client_for(url: str) -> httpx.Client:
+        pxy = _explicit_proxy_for(url)
+        cli = clients.get(pxy)
+        if cli is None:
+            kwargs: dict[str, Any] = {"headers": headers, "timeout": None, "trust_env": True}
+            if pxy:
+                kwargs["proxy"] = pxy
+            cli = httpx.Client(**kwargs)
+            clients[pxy] = cli
+        return cli
 
     def post(url: str, body: dict[str, Any], timeout_s: float) -> tuple[int, Any]:
-        response = client.post(url, json=body, timeout=timeout_s)
+        response = _client_for(url).post(url, json=body, timeout=timeout_s)
         try:
             payload: Any = response.json()
         except ValueError:

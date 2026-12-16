@@ -6,7 +6,7 @@
 #
 #     https://www.apache.org/licenses/LICENSE-2.0
 
-"""Six-clock telemetry and structured performance counters for Skydive-Duplex."""
+"""Six-clock telemetry and structured performance counters for PyRUA-Duplex."""
 
 from __future__ import annotations
 

@@ -1,0 +1,251 @@
+{
+  "total_episodes": 960,
+  "by_mode": {
+    "pyrua_duplex": {
+      "base": {
+        "n": 240,
+        "sr": 0.7792,
+        "any_sr": 0.7792,
+        "triggered_rate": 0.0,
+        "wall_s_mean": 28.91,
+        "wall_s_median": 19.8,
+        "ttfa_s_mean": 1.374,
+        "turns_mean": 10.45,
+        "steps_mean": 177.4,
+        "error_episodes": 0,
+        "input_tokens_sum": 28306817,
+        "cached_tokens_sum": 25968640,
+        "output_tokens_sum": 364613,
+        "reasoning_tokens_sum": 0,
+        "est_cost_usd_sum": null,
+        "est_cost_usd_mean": null
+      },
+      "dynamic": {
+        "n": 240,
+        "sr": 0.7167,
+        "any_sr": 0.7167,
+        "triggered_rate": 0.95,
+        "wall_s_mean": 33.43,
+        "wall_s_median": 22.98,
+        "ttfa_s_mean": 1.364,
+        "turns_mean": 12.32,
+        "steps_mean": 192.4,
+        "error_episodes": 0,
+        "input_tokens_sum": 35414736,
+        "cached_tokens_sum": 32523072,
+        "output_tokens_sum": 420559,
+        "reasoning_tokens_sum": 0,
+        "est_cost_usd_sum": null,
+        "est_cost_usd_mean": null
+      },
+      "paired_delta_sr": -0.0625
+    },
+    "release": {
+      "base": {
+        "n": 240,
+        "sr": 0.7875,
+        "any_sr": 0.7875,
+        "triggered_rate": 0.0,
+        "wall_s_mean": 32.99,
+        "wall_s_median": 22.57,
+        "ttfa_s_mean": 2.004,
+        "turns_mean": 10.4,
+        "steps_mean": 181.5,
+        "error_episodes": 0,
+        "input_tokens_sum": 32774942,
+        "cached_tokens_sum": 30704576,
+        "output_tokens_sum": 398814,
+        "reasoning_tokens_sum": 0,
+        "est_cost_usd_sum": null,
+        "est_cost_usd_mean": null
+      },
+      "dynamic": {
+        "n": 240,
+        "sr": 0.6583,
+        "any_sr": 0.6583,
+        "triggered_rate": 0.9583,
+        "wall_s_mean": 37.91,
+        "wall_s_median": 28.39,
+        "ttfa_s_mean": 1.914,
+        "turns_mean": 12.2,
+        "steps_mean": 205.5,
+        "error_episodes": 0,
+        "input_tokens_sum": 40124279,
+        "cached_tokens_sum": 38093888,
+        "output_tokens_sum": 458741,
+        "reasoning_tokens_sum": 0,
+        "est_cost_usd_sum": null,
+        "est_cost_usd_mean": null
+      },
+      "paired_delta_sr": -0.1292
+    }
+  },
+  "by_event": {
+    "camera_shift": {
+      "pyrua_duplex": {
+        "base_sr": 0.7333,
+        "dynamic_sr": 0.7667,
+        "delta_sr": 0.0334,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 33.12,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": 0.8,
+        "dynamic_sr": 0.7333,
+        "delta_sr": -0.0667,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 36.16,
+        "triggered_rate": 0.9667
+      }
+    },
+    "distractor_burst": {
+      "pyrua_duplex": {
+        "base_sr": 0.9333,
+        "dynamic_sr": 0.8667,
+        "delta_sr": -0.0666,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 31.59,
+        "triggered_rate": 1.0
+      },
+      "release": {
+        "base_sr": 0.9333,
+        "dynamic_sr": 0.6667,
+        "delta_sr": -0.2666,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 37.03,
+        "triggered_rate": 1.0
+      }
+    },
+    "illumination_switch": {
+      "pyrua_duplex": {
+        "base_sr": 0.9,
+        "dynamic_sr": 0.9,
+        "delta_sr": 0.0,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 23.03,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": 0.9,
+        "dynamic_sr": 0.8667,
+        "delta_sr": -0.0333,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 23.89,
+        "triggered_rate": 0.9667
+      }
+    },
+    "obstacle_insertion": {
+      "pyrua_duplex": {
+        "base_sr": 0.5667,
+        "dynamic_sr": 0.4,
+        "delta_sr": -0.1667,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 51.92,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": 0.5,
+        "dynamic_sr": 0.5333,
+        "delta_sr": 0.0333,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 52.66,
+        "triggered_rate": 0.9667
+      }
+    },
+    "receptacle_relocation": {
+      "pyrua_duplex": {
+        "base_sr": 0.7333,
+        "dynamic_sr": 0.4667,
+        "delta_sr": -0.2666,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 38.88,
+        "triggered_rate": 0.9667
+      },
+      "release": {
+        "base_sr": 0.7333,
+        "dynamic_sr": 0.1667,
+        "delta_sr": -0.5666,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 46.92,
+        "triggered_rate": 0.9333
+      }
+    },
+    "sensor_noise_onset": {
+      "pyrua_duplex": {
+        "base_sr": 0.8,
+        "dynamic_sr": 0.8,
+        "delta_sr": 0.0,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 29.11,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": 0.8,
+        "dynamic_sr": 0.8333,
+        "delta_sr": 0.0333,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 30.97,
+        "triggered_rate": 0.9333
+      }
+    },
+    "target_relocation": {
+      "pyrua_duplex": {
+        "base_sr": 0.8333,
+        "dynamic_sr": 0.7333,
+        "delta_sr": -0.1,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 34.63,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": 0.8,
+        "dynamic_sr": 0.6333,
+        "delta_sr": -0.1667,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 46.2,
+        "triggered_rate": 0.9333
+      }
+    },
+    "visual_theme_switch": {
+      "pyrua_duplex": {
+        "base_sr": 0.7333,
+        "dynamic_sr": 0.8,
+        "delta_sr": 0.0667,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 25.15,
+        "triggered_rate": 0.9667
+      },
+      "release": {
+        "base_sr": 0.8333,
+        "dynamic_sr": 0.8333,
+        "delta_sr": 0.0,
+        "n_base": 30,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 29.45,
+        "triggered_rate": 0.9667
+      }
+    }
+  },
+  "comparison": {
+    "base_sr_gain_pp": -0.83,
+    "dynamic_sr_gain_pp": 5.84,
+    "base_speedup_x": 1.141,
+    "dynamic_speedup_x": 1.134
+  }
+}

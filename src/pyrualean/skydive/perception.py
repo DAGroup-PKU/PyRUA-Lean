@@ -439,6 +439,7 @@ def install_async_step_store(
     image_transport_format: str = "png",
     jpeg_quality: int = 92,
     ensure_vision_fn: Any = None,
+    ensure_camera_fn: Any = None,
     prewarm_fn: Any = None,
 ) -> AsyncStepImageWriter | None:
     """Attach zero-stall in-memory + async disk recording to a ``NativeToolkit`` or ``LiberoToolkit``.
@@ -460,6 +461,7 @@ def install_async_step_store(
     writer = AsyncStepImageWriter(png_compress_level=png_compress_level)
     steps._skydive_async_writer = writer
     pending_vision: set[int] = set()
+    populated_cams: dict[int, set[str]] = {}
     last_cameras: dict[str, Any] = {}
     if steps.records:
         last_cameras = dict(steps.records[-1].get("cameras") or {})
@@ -503,8 +505,40 @@ def install_async_step_store(
             except Exception:
                 pass
 
-    def _materialize_if_pending(idx: int) -> None:
-        if idx not in pending_vision or not callable(ensure_vision_fn):
+    def _populate_camera_vision(idx: int, cam_name: str, cam_view: dict[str, Any]) -> None:
+        nonlocal last_cameras
+        folder = steps.root / f"{idx:04d}"
+        folder.mkdir(exist_ok=True)
+        color = (cam_view or {}).get("color")
+        if color is not None:
+            fname = f"{cam_name}.png"
+            writer.put(idx, fname, folder / fname, color)
+        cams = _extract_cameras({"vision": {cam_name: cam_view}})
+        if cams:
+            last_cameras.update(cams)
+            if 0 <= idx < len(steps.records):
+                rec_cams = dict(steps.records[idx].get("cameras") or {})
+                rec_cams.update(cams)
+                steps.records[idx]["cameras"] = rec_cams
+        populated_cams.setdefault(idx, set()).add(cam_name)
+        if cam_name == "cam_head" and color is not None and callable(prewarm_fn):
+            try:
+                prewarm_fn(color)
+            except Exception:
+                pass
+
+    def _materialize_if_pending(idx: int, name: str | None = None) -> None:
+        if idx not in pending_vision:
+            return
+        if callable(ensure_camera_fn) and name:
+            cam_name = name[:-4] if name.endswith(".png") else name
+            if cam_name in populated_cams.get(idx, ()):
+                return
+            cam_view = ensure_camera_fn(cam_name)
+            if isinstance(cam_view, dict) and cam_view.get("color") is not None:
+                _populate_camera_vision(idx, cam_name, cam_view)
+                return
+        if not callable(ensure_vision_fn):
             return
         obs = ensure_vision_fn()
         if isinstance(obs, dict) and (obs.get("vision") or {}):
@@ -544,7 +578,7 @@ def install_async_step_store(
 
     def fast_load_bytes(name: str, step: int = -1) -> bytes:
         idx = steps.index(step)
-        _materialize_if_pending(idx)
+        _materialize_if_pending(idx, name)
         path = steps.root / f"{idx:04d}" / name
         return writer.get_bytes(
             idx, name, path, fmt=image_transport_format, jpeg_quality=jpeg_quality
@@ -552,7 +586,7 @@ def install_async_step_store(
 
     def fast_load_rgb(name: str, step: int = -1) -> np.ndarray | None:
         idx = steps.index(step)
-        _materialize_if_pending(idx)
+        _materialize_if_pending(idx, name)
         return writer.get_rgb(idx, name)
 
     steps.record = fast_record

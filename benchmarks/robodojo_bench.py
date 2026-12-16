@@ -7,9 +7,9 @@
 #
 #     https://www.apache.org/licenses/LICENSE-2.0
 
-"""Paired official RoboDojo benchmark runner (PyRUA-Coder Release vs Skydive-Duplex).
+"""Paired official RoboDojo benchmark runner (PyRUA-Coder Release vs PyRUA-Duplex).
 
-Builds a writable RoboDojo workspace outside read-only ``/mnt/pfs`` using
+Builds a writable RoboDojo workspace outside read-only asset trees using
 :func:`pyrualean.hosts.robodojo_client_root.lay_out`, installs both ``PyRUA_Lean_Release`` and
 ``PyRUA_Lean_Skydive`` adapters cleanly, and runs paired episodes under the exact official paper
 protocol (``eval_seed=2``, ``episode_end=finish``, ``observation=rgbd``, ``action_type=joint``,
@@ -162,7 +162,7 @@ def run_task_batch(
     """Run all ``layouts`` of ``task`` in one Isaac Sim + ``sam3_local.shared`` process.
 
     Layout 0 warms ``sam3_local`` once; layouts 1..N-1 run back-to-back with warm SAM3 and
-    zero Isaac Sim reboot overhead, identically for Release and Skydive-Duplex!
+    zero Isaac Sim reboot overhead, identically for Release and PyRUA-Duplex!
     """
     from pyrualean.openai_runtime import estimate_api_cost_usd
 
@@ -467,8 +467,8 @@ def main() -> int:
     parser.add_argument("--eval-env", default="xpl-sim")
     parser.add_argument("--transit-chunk", default="16")
     parser.add_argument("--lazy-vision", default="1")
-    parser.add_argument("--kv-hi", default="14")
-    parser.add_argument("--kv-lo", default="4")
+    parser.add_argument("--kv-hi", default="")
+    parser.add_argument("--kv-lo", default="")
     parser.add_argument("--image-format", default="png")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
@@ -489,10 +489,12 @@ def main() -> int:
     duplex_env = {
         "PYRUALEAN_TRANSIT_CHUNK": str(args.transit_chunk),
         "PYRUALEAN_LAZY_VISION": str(args.lazy_vision),
-        "PYRUALEAN_KV_VISION_HI": str(args.kv_hi),
-        "PYRUALEAN_KV_VISION_LO": str(args.kv_lo),
         "PYRUALEAN_IMAGE_FORMAT": str(args.image_format),
     }
+    if str(args.kv_hi).strip():
+        duplex_env["PYRUALEAN_KV_VISION_HI"] = str(args.kv_hi).strip()
+    if str(args.kv_lo).strip():
+        duplex_env["PYRUALEAN_KV_VISION_LO"] = str(args.kv_lo).strip()
 
     rows_path = out_root / "rows.jsonl"
     existing: set[tuple[str, str]] = set()

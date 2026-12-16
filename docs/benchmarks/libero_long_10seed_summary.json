@@ -1,0 +1,75 @@
+{
+  "protocol": "LIBERO-Long (libero_10), 10 tasks x 10 seeds (40..49) x 2 modes = 200 episodes per run, Qwen3.8-27B BF16+MTP",
+  "v3": {
+    "libero_long": {
+      "pyrua_duplex": {
+        "n": 100,
+        "solved": 79,
+        "success_rate": 0.79,
+        "wall_s_mean": 43.22,
+        "wall_s_median": 35.05,
+        "ttfa_s_mean": 1.08,
+        "turns_mean": 16.77,
+        "steps_mean": 307.7,
+        "reaction_latency_s_mean": null,
+        "wasted_steps_mean": null,
+        "slip_triggered_count": 0,
+        "wasted_slip_steps_mean": null,
+        "hazard_violation_steps_mean": null,
+        "overlap_saved_s_mean": 13.05
+      },
+      "release": {
+        "n": 100,
+        "solved": 80,
+        "success_rate": 0.8,
+        "wall_s_mean": 47.34,
+        "wall_s_median": 40.07,
+        "ttfa_s_mean": 1.727,
+        "turns_mean": 15.81,
+        "steps_mean": 317.3,
+        "reaction_latency_s_mean": null,
+        "wasted_steps_mean": null,
+        "slip_triggered_count": 0,
+        "wasted_slip_steps_mean": null,
+        "hazard_violation_steps_mean": null,
+        "overlap_saved_s_mean": null
+      }
+    }
+  },
+  "v33": {
+    "libero_long": {
+      "pyrua_duplex": {
+        "n": 100,
+        "solved": 75,
+        "success_rate": 0.75,
+        "wall_s_mean": 42.31,
+        "wall_s_median": 36.67,
+        "ttfa_s_mean": 1.045,
+        "turns_mean": 16.07,
+        "steps_mean": 321.5,
+        "reaction_latency_s_mean": null,
+        "wasted_steps_mean": null,
+        "slip_triggered_count": 0,
+        "wasted_slip_steps_mean": null,
+        "hazard_violation_steps_mean": null,
+        "overlap_saved_s_mean": 12.72
+      },
+      "release": {
+        "n": 100,
+        "solved": 79,
+        "success_rate": 0.79,
+        "wall_s_mean": 48.06,
+        "wall_s_median": 40.13,
+        "ttfa_s_mean": 1.728,
+        "turns_mean": 16.23,
+        "steps_mean": 320.1,
+        "reaction_latency_s_mean": null,
+        "wasted_steps_mean": null,
+        "slip_triggered_count": 0,
+        "wasted_slip_steps_mean": null,
+        "hazard_violation_steps_mean": null,
+        "overlap_saved_s_mean": null
+      }
+    }
+  }
+}

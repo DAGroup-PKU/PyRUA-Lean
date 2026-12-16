@@ -31,7 +31,7 @@ from .._backend import EpisodeFinished
 from ..arms import ArmResult, ArmToolkit, _blocked_message, _to_png, _trim
 from ..sandbox import audit_source, blocked_names
 from .config import DuplexConfig
-from .frame_diff import restore_degraded_rgb
+from .frame_diff import VisualTargetTracker, restore_degraded_rgb
 from .perception import CachedSam3Client, encode_image_fast, install_async_step_store
 from .reflex import DuplexController, SlipMonitor, StallMonitor, TurnPreempted
 from .safety import SafetyStack
@@ -355,7 +355,8 @@ def get_live_camera_rgb(
             views = getattr(session, "_views", None)
             if not views or getattr(session, "_views_at", None) != session.scene.steps:
                 return None
-            view = views.get(camera)
+            # Use dict.get directly so _LazyCameraViews never triggers a Mesa render off-thread!
+            view = dict.get(views, camera) if isinstance(views, dict) else views.get(camera)
             return np.asarray(view["color"]) if view and view.get("color") is not None else None
         try:
             view = session.views().get(camera)
@@ -497,8 +498,9 @@ def attach_skydive_hooks(
             else:
                 hooks.sam3_wrapper = tk._primitives.sam3_client
 
-    # 2. Zero-stall async step recording + on-demand lazy RTX vision capture
+    # 2. Zero-stall async step recording + on-demand lazy single-camera rendering (RoboDojo + LIBERO)
     ensure_vision_fn = None
+    ensure_camera_fn = None
     if is_robodojo and config.enable_lazy_vision:
         _env = getattr(tk._primitives, "env", None)
         if callable(getattr(_env, "ensure_vision", None)):
@@ -508,6 +510,12 @@ def attach_skydive_hooks(
                 return obs
 
             ensure_vision_fn = _ensure_vis
+    elif is_libero and config.enable_lazy_vision:
+        def _ensure_libero_cam(cam_name: str) -> dict[str, Any]:
+            views = tk.session.views()
+            return views[cam_name] if cam_name in views else views.get(cam_name)
+
+        ensure_camera_fn = _ensure_libero_cam
     prewarm_fn = hooks.sam3_wrapper.prewarm_image if hooks.sam3_wrapper is not None else None
     if config.enable_async_step_io:
         hooks.async_writer = install_async_step_store(
@@ -516,6 +524,7 @@ def attach_skydive_hooks(
             image_transport_format=config.image_transport_format,
             jpeg_quality=config.jpeg_quality,
             ensure_vision_fn=ensure_vision_fn,
+            ensure_camera_fn=ensure_camera_fn,
             prewarm_fn=prewarm_fn,
         )
 
@@ -556,35 +565,78 @@ def _hook_libero_toolkit(
     orig_grip = tk._tools["grip"]
     orig_home = tk._tools["home"]
 
-    # Non-privileged quality-gated RGB restoration on session.views() (zero-cost pass-through
-    # on clean renders; denoises/normalizes only when heavy noise or extreme exposure hits)
-    if (
-        getattr(config, "enable_quality_gated_restore", True)
-        and not getattr(session, "_skydive_views_hooked", False)
-    ):
-        orig_session_views = session.views
+    # Lazy per-camera rendering + non-privileged quality-gated RGB restoration on session.views().
+    # Renders ONLY the specific camera accessed (e.g. cam_head, skipping unused cam_wrist!),
+    # cached per scene.steps, with fast (~1.5 ms) bilateral restoration only on heavy noise/exposure!
+    if not getattr(session, "_skydive_views_hooked", False):
+        use_restore = bool(getattr(config, "enable_quality_gated_restore", True))
+        use_lazy = bool(getattr(config, "enable_lazy_vision", True))
+
+        class _LazyCameraViews(dict):
+            """Dict of LIBERO camera views that renders each camera strictly on demand."""
+
+            def __init__(self, _scene: Any, _valid_cams: tuple[str, ...]) -> None:
+                super().__init__()
+                self._scene = _scene
+                self._valid_cams = _valid_cams
+
+            def _render_one(self, cam_name: str) -> dict[str, Any]:
+                if dict.__contains__(self, cam_name):
+                    return dict.__getitem__(self, cam_name)
+                cam_view = self._scene.view(cam_name)
+                if (
+                    use_restore
+                    and isinstance(cam_view, dict)
+                    and cam_view.get("color") is not None
+                    and not cam_view.get("_pyrua_restored")
+                ):
+                    clean, info = restore_degraded_rgb(cam_view["color"])
+                    if info.get("restored"):
+                        cam_view["color"] = clean
+                        cam_view["_pyrua_restored"] = True
+                        controller.telemetry.record_reflex(
+                            "quality_gated_restore",
+                            camera=cam_name,
+                            actions=info.get("actions"),
+                            sigma=info.get("sigma"),
+                            mean_luma=info.get("mean_luma"),
+                        )
+                dict.__setitem__(self, cam_name, cam_view)
+                return cam_view
+
+            def __contains__(self, key: object) -> bool:
+                return key in self._valid_cams or dict.__contains__(self, key)
+
+            def __getitem__(self, key: str) -> dict[str, Any]:
+                if dict.__contains__(self, key):
+                    return dict.__getitem__(self, key)
+                if key in self._valid_cams:
+                    return self._render_one(key)
+                raise KeyError(key)
+
+            def get(self, key: str, default: Any = None) -> Any:
+                if key in self._valid_cams or dict.__contains__(self, key):
+                    return self[key]
+                return default
+
+            def items(self):  # type: ignore[override]
+                for c in self._valid_cams:
+                    self._render_one(c)
+                return dict.items(self)
+
+        valid_cams = tuple(ldt.CAMERAS)
 
         def hooked_views(*args: Any, **kwargs: Any) -> dict[str, Any]:
-            views = orig_session_views(*args, **kwargs)
-            if not isinstance(views, dict):
-                return views
-            for cam_name, cam_view in views.items():
-                if not isinstance(cam_view, dict) or cam_view.get("color") is None:
-                    continue
-                if cam_view.get("_pyrua_restored"):
-                    continue
-                clean, info = restore_degraded_rgb(cam_view["color"])
-                if info.get("restored"):
-                    cam_view["color"] = clean
-                    cam_view["_pyrua_restored"] = True
-                    controller.telemetry.record_reflex(
-                        "quality_gated_restore",
-                        camera=cam_name,
-                        actions=info.get("actions"),
-                        sigma=info.get("sigma"),
-                        mean_luma=info.get("mean_luma"),
-                    )
-            return views
+            if session._views_at != session.scene.steps or not isinstance(
+                session._views, _LazyCameraViews
+            ):
+                lazy_v = _LazyCameraViews(session.scene, valid_cams)
+                if not use_lazy:
+                    for c in valid_cams:
+                        lazy_v._render_one(c)
+                session._views = lazy_v
+                session._views_at = session.scene.steps
+            return session._views
 
         session.views = hooked_views
         session._skydive_views_hooked = True
@@ -595,39 +647,87 @@ def _hook_libero_toolkit(
         if isinstance(cache, dict):
             cache.clear()
 
-    # Intercept `locate` to register non-privileged visual tracking anchors (with exact SAM3 mask!)
+    # Intercept `locate` to register non-privileged visual tracking anchors (with exact SAM3 mask
+    # on cam_head, or 3D-projected cam_head anchor when located from cam_right_wrist!)
     def skydive_locate(
         text_prompt: str, camera: str = "cam_head", min_score: float = 0.2
     ) -> dict[str, Any]:
         controller.mark_action_started()
         res = orig_locate(text_prompt=text_prompt, camera=camera, min_score=min_score)
-        if res.get("found") and camera == "cam_head":
+        if res.get("found") and res.get("center_xyz") is not None:
             try:
-                view = session.views().get(camera) or {}
-                color = view.get("color")
-                if color is not None:
-                    mask = None
-                    sam3 = getattr(session, "sam3_client", None)
-                    peek = getattr(sam3, "peek_cached", None)
-                    if callable(peek):
-                        seg = peek(color, text_prompt=text_prompt, min_score=min_score)
-                        if seg is not None and getattr(seg, "found", False):
-                            if getattr(seg, "mask", None) is not None:
-                                mask = np.asarray(seg.mask, dtype=bool)
-                            if getattr(seg, "box", None) is not None and "box_px" not in res:
-                                res = dict(res)
-                                res["box_px"] = [float(v) for v in seg.box]
-                    controller.register_locate(
-                        prompt=text_prompt,
-                        camera=camera,
-                        result=res,
-                        color_rgb=color,
-                        mask=mask,
-                        depth_m=view.get("depth"),
-                        intrinsic=view.get("intrinsic_matrix"),
-                        extrinsic=view.get("extrinsic_matrix"),
-                        step=session.scene.steps,
-                    )
+                if camera == "cam_head":
+                    view = session.views().get(camera) or {}
+                    color = view.get("color")
+                    if color is not None:
+                        mask = None
+                        sam3 = getattr(session, "sam3_client", None)
+                        peek = getattr(sam3, "peek_cached", None)
+                        if callable(peek):
+                            seg = peek(color, text_prompt=text_prompt, min_score=min_score)
+                            if seg is not None and getattr(seg, "found", False):
+                                if getattr(seg, "mask", None) is not None:
+                                    mask = np.asarray(seg.mask, dtype=bool)
+                                if getattr(seg, "box", None) is not None and "box_px" not in res:
+                                    res = dict(res)
+                                    res["box_px"] = [float(v) for v in seg.box]
+                        controller.register_locate(
+                            prompt=text_prompt,
+                            camera=camera,
+                            result=res,
+                            color_rgb=color,
+                            mask=mask,
+                            depth_m=view.get("depth"),
+                            intrinsic=view.get("intrinsic_matrix"),
+                            extrinsic=view.get("extrinsic_matrix"),
+                            step=session.scene.steps,
+                        )
+                else:
+                    # Non-head locate (e.g. cam_right_wrist): project 3D center_xyz into cam_head
+                    # ONLY when no recent exact cam_head anchor already tracks this object!
+                    cxyz = tuple(float(v) for v in res["center_xyz"][:3])
+                    if not controller.tracker.has_recent_near(
+                        cxyz, current_step=int(session.scene.steps), radius_m=0.06, max_age_steps=80
+                    ):
+                        hview = session.views().get("cam_head") or {}
+                        hcolor = hview.get("color")
+                        hintr = hview.get("intrinsic_matrix")
+                        hextr = hview.get("extrinsic_matrix")
+                        if hcolor is not None and hintr is not None and hextr is not None:
+                            proj = VisualTargetTracker.project_world_to_pixel(cxyz, hintr, hextr)
+                            if proj is not None:
+                                pr, pc, pd = proj
+                                hh, hw = hcolor.shape[:2]
+                                if 16 <= pr < hh - 16 and 16 <= pc < hw - 16:
+                                    rob_m = scene.robot_pixels("cam_head")
+                                    if rob_m is None or not bool(rob_m[int(round(pr)), int(round(pc))]):
+                                        obj_span = max(
+                                            float(res.get("length_m") or 0.08),
+                                            float(res.get("width_m") or 0.08),
+                                            0.07,
+                                        )
+                                        fx = float(np.asarray(hintr)[0, 0])
+                                        half_px = max(14, min(68, int(round(0.55 * obj_span * fx / max(pd, 0.2)))))
+                                        proj_res = dict(res)
+                                        proj_res["centroid_rc"] = (int(round(pr)), int(round(pc)))
+                                        proj_res["box_px"] = [
+                                            max(0.0, pc - half_px),
+                                            max(0.0, pr - half_px),
+                                            min(float(hw), pc + half_px),
+                                            min(float(hh), pr + half_px),
+                                        ]
+                                        controller.register_locate(
+                                            prompt=text_prompt,
+                                            camera="cam_head",
+                                            result=proj_res,
+                                            color_rgb=hcolor,
+                                            mask=None,
+                                            depth_m=hview.get("depth"),
+                                            intrinsic=hintr,
+                                            extrinsic=hextr,
+                                            step=session.scene.steps,
+                                            projected_box=True,
+                                        )
             except Exception:
                 pass
         return res
@@ -658,10 +758,11 @@ def _hook_libero_toolkit(
 
     held_by_grip: dict[str, bool] = {"holding": False}
 
-    def _reacquire_libero(prompt: str) -> dict[str, Any] | None:
-        if active_motion["sam3_reacquires_left"] <= 0:
-            return None
-        active_motion["sam3_reacquires_left"] -= 1
+    def _reacquire_libero(prompt: str, *, consume_move_budget: bool = True) -> dict[str, Any] | None:
+        if consume_move_budget:
+            if active_motion["sam3_reacquires_left"] <= 0:
+                return None
+            active_motion["sam3_reacquires_left"] -= 1
         _invalidate_sam3_cache()
         try:
             res = orig_locate(text_prompt=prompt, camera="cam_head", min_score=0.2)
@@ -682,7 +783,12 @@ def _hook_libero_toolkit(
                                 mask = np.asarray(seg.mask, dtype=bool)
                     # Refresh anchor appearance template while preserving original center_xyz
                     # AND shifting origin_mask_xy/z so follow-up delta_xyz stays consistent!
-                    old_anchor = active_motion.get("anchor")
+                    old_anchor = next(
+                        (a for a in reversed(controller.tracker._anchors) if a.prompt == prompt),
+                        None,
+                    )
+                    if old_anchor is None:
+                        old_anchor = active_motion.get("anchor")
                     orig_center = old_anchor.center_xyz if old_anchor is not None else None
                     controller.register_locate(
                         prompt=prompt,
@@ -709,10 +815,15 @@ def _hook_libero_toolkit(
                             )
                         if new_anchor.origin_mask_z is not None:
                             new_anchor.origin_mask_z = new_anchor.origin_mask_z - dz_r
-                        active_motion["anchor"] = new_anchor
+                        cur_active = active_motion.get("anchor")
+                        if cur_active is not None and cur_active.prompt == prompt:
+                            active_motion["anchor"] = new_anchor
             except Exception:
                 pass
         return res
+
+    def _audit_reacquire_libero(prompt: str) -> dict[str, Any] | None:
+        return _reacquire_libero(prompt, consume_move_budget=False)
 
     # Intercept `scene.act` to run full 20 Hz preemption + SlipReflex + VisualServoReflex v2 +
     # Tier-0 SceneChangeMonitor WITHOUT breaking `ldt.servo`'s continuous OSC state!
@@ -745,18 +856,23 @@ def _hook_libero_toolkit(
                     held_by_grip["holding"] = False
                     raise
 
-            # Tier-0 VisualServoReflex v2 + SceneChangeMonitor at configured stride during motion
+            # Tier-0 Decoupled Medium Clock: 5 Hz VisualServoReflex v2 + depth-gated SceneChangeMonitor
+            # Only polls cam_head when tracking an anchor or on active horizontal approach/carry
+            # (never on vertical lifts/retreats!), using exact 5 Hz cadence (stride=4) so early
+            # obstacles/relocations at steps 4..12 are caught cleanly with single-camera lazy render!
             anchor = active_motion["anchor"]
             want_servo = anchor is not None and active_motion["can_replan"]
             want_scene = bool(
-                active_motion["in_move"] and config.enable_scene_change_preempt
+                active_motion["in_move"]
+                and config.enable_scene_change_preempt
+                and active_motion.get("monitor_scene", False)
             )
             if (want_servo or want_scene) and not scene.over():
                 active_motion["step_n"] += 1
                 stride = max(1, int(config.visual_servo_stride))
                 if active_motion["step_n"] % stride == 0:
                     try:
-                        view = scene.view("cam_head")
+                        view = session.views()["cam_head"]
                         rgb = view.get("color")
                         depth = view.get("depth")
                         intr = view.get("intrinsic_matrix")
@@ -769,11 +885,29 @@ def _hook_libero_toolkit(
                             return rob_mask_cache["m"]
 
                         if want_scene and rgb is not None:
-                            controller.check_scene_change(
+                            ev_sc = controller.check_scene_change(
                                 rgb,
                                 int(scene.steps),
                                 robot_mask_fn=_lazy_robot_mask,
+                                depth_m=depth,
+                                intrinsic=intr,
+                                extrinsic=extr,
+                                reacquire_fn=(
+                                    _audit_reacquire_libero
+                                    if getattr(config, "enable_warm_sam3_reacquire", True)
+                                    else None
+                                ),
+                                preempt_on_global_shift=False,
+                                clear_anchors=False,
+                                is_carrying=bool(active_motion.get("is_carrying", False)),
                             )
+                            if ev_sc.triggered and ev_sc.kind == "global_visual_shift":
+                                _invalidate_sam3_cache()
+                                # Global camera/theme/noise shift invalidates 2D pixel templates for
+                                # this move without moving 3D objects -> disable pixel-template
+                                # visual_servo_preempt for the remainder of this move!
+                                active_motion["can_replan"] = False
+                                want_servo = False
 
                         if want_servo and rgb is not None and depth is not None:
                             reacq_cb = (
@@ -924,8 +1058,12 @@ def _hook_libero_toolkit(
         active_motion["target_xyz"] = target_xyz
         active_motion["cur_xyz"] = cur_xyz
         active_motion["step_n"] = 0
-        active_motion["can_replan"] = True
+        active_motion["can_replan"] = approaching_anchor is not None
         active_motion["sam3_reacquires_left"] = int(getattr(config, "warm_sam3_max_per_move", 2))
+        # Exact Release OSC settle tolerances (zero precision degradation on elevated cabinets/rims!)
+        settle_m = ldt.SETTLE_M
+        rest_mps = ldt.REST_MPS
+        rest_radps = ldt.REST_RADPS
 
         try:
             while True:
@@ -937,10 +1075,10 @@ def _hook_libero_toolkit(
                 e_goal_p = float(np.linalg.norm(goal_p - p))
                 e_goal_r = float(np.linalg.norm(rotvec(goal_r @ r.T)))
                 at_rest = (
-                    float(np.linalg.norm(v)) < ldt.REST_MPS
-                    and float(np.linalg.norm(w)) < ldt.REST_RADPS
+                    float(np.linalg.norm(v)) < rest_mps
+                    and float(np.linalg.norm(w)) < rest_radps
                 )
-                if e_goal_p < ldt.SETTLE_M and e_goal_r < ldt.SETTLE_RAD and at_rest:
+                if e_goal_p < settle_m and e_goal_r < ldt.SETTLE_RAD and at_rest:
                     outcome = "reached"
                     break
                 idle = (
@@ -1058,9 +1196,16 @@ def _hook_libero_toolkit(
             "ik_error": None,
         }
         if any(abs(v) > 1e-4 for v in applied_shift):
+            loc_str = ""
+            if approaching_anchor is not None:
+                loc_str = (
+                    f" ({approaching_anchor.prompt!r} now at "
+                    f"{[round(v, 4) for v in approaching_anchor.last_xyz]})"
+                )
             servo_note = (
                 f"visual servo adjusted target by "
-                f"[{applied_shift[0]:+.3f}, {applied_shift[1]:+.3f}, {applied_shift[2]:+.3f}] m to follow moving target"
+                f"[{applied_shift[0]:+.3f}, {applied_shift[1]:+.3f}, {applied_shift[2]:+.3f}] m "
+                f"to follow moving target{loc_str}"
             )
             note = f"{note}; {servo_note}" if note else servo_note
         if note:
@@ -1093,18 +1238,24 @@ def _hook_libero_toolkit(
         controller.mark_action_started()
         controller.check_preempt()
 
-        # Check if we are genuinely carrying an object grasped via set_gripper(CLOSE)
-        # (never treat closing an empty wide-open gripper >=0.90 or brushing a drawer <=0.05 as carry!)
+        # Decouple carry detection:
+        # - carrying_for_slip: strict >=0.06 so thin bowl rims/drawers never false-trigger SlipMonitor
+        # - carrying_for_servo: >=0.015 so even thin bowl rims get full receptacle visual servo!
         start_opening = float(scene.opening())
         grip_cmd = ldt._grip_value(session, gripper)
         if grip_cmd < 0.0:
             held_by_grip["holding"] = False
-        carrying = bool(
+        carrying_for_slip = bool(
             held_by_grip["holding"]
             and grip_cmd >= 0.0
-            and 0.05 <= start_opening <= 0.88
+            and 0.06 <= start_opening <= 0.88
         )
-        slip_mon = SlipMonitor(controller, arm, start_opening, carrying)
+        carrying_for_servo = bool(
+            held_by_grip["holding"]
+            and grip_cmd >= 0.0
+            and 0.015 <= start_opening <= 0.92
+        )
+        slip_mon = SlipMonitor(controller, arm, start_opening, carrying_for_slip)
 
         try:
             target_xyz = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
@@ -1116,26 +1267,28 @@ def _hook_libero_toolkit(
         cur_tcp = scene.tcp_pose()[:3, 3]
         xy_travel = math.hypot(target_xyz[0] - float(cur_tcp[0]), target_xyz[1] - float(cur_tcp[1]))
         is_retreat_or_in_place = xy_travel < 0.035 and target_xyz[2] >= float(cur_tcp[2]) - 0.02
+        is_descending_place = bool(carrying_for_servo and target_xyz[2] < float(cur_tcp[2]) - 0.02)
         approaching_anchor = None
         if (
             config.enable_visual_servo_reflex
-            and not is_retreat_or_in_place
             and (
-                (not carrying and start_opening > 0.5)
+                (not carrying_for_servo and not is_retreat_or_in_place and start_opening > 0.5)
                 or (
-                    carrying
-                    and xy_travel >= 0.06
+                    carrying_for_servo
+                    and (xy_travel >= 0.06 or is_descending_place)
                     and getattr(config, "enable_receptacle_visual_servo", True)
                 )
             )
         ):
+            # Wider 9.5 cm match radius when carrying toward large baskets/plates/cabinets!
+            match_radius = 0.095 if carrying_for_servo else 0.045
             approaching_anchor = controller.tracker.match_target(
-                target_xyz, current_step=scene.steps
+                target_xyz, current_step=scene.steps, max_xy_dist_m=match_radius
             )
 
         cur_xyz = list(target_xyz)
         applied_shift = [0.0, 0.0, 0.0]
-        # Inherit live tracked drift offset for follow-up approach moves (e.g. descend after above_obj)
+        # Inherit live tracked drift offset for follow-up approach/lower moves
         if approaching_anchor is not None:
             adx = approaching_anchor.last_xyz[0] - approaching_anchor.center_xyz[0]
             ady = approaching_anchor.last_xyz[1] - approaching_anchor.center_xyz[1]
@@ -1153,13 +1306,82 @@ def _hook_libero_toolkit(
                     cur_xyz[1] = target_xyz[1] + ady
                     applied_shift = [adx, ady, 0.0]
 
-        if config.enable_scene_change_preempt:
+        # For straight-down placement (lower, xy_travel < 0.06): inherit any ALREADY-tracked
+        # shift above cleanly, then disable fresh mid-descent replanning so hovering a held object
+        # 2 cm over a static plate never causes a false sideways visual_servo_adjust!
+        if is_descending_place and xy_travel < 0.06:
+            approaching_anchor = None
+
+        # Step-0 Pre-Move Anchor Verification: before moving 1 mm toward a previously located
+        # target/receptacle (e.g. a plate relocated while grasping the bowl!), run a <1 ms check
+        # on unoccluded cam_head; ONLY apply a Step-0 shift when warm SAM3 actually confirmed the
+        # relocation (reacquired_via_sam3=True -> zero Base template-drift false positives!).
+        if (
+            approaching_anchor is not None
+            and applied_shift == [0.0, 0.0, 0.0]
+            and int(scene.steps) > int(approaching_anchor.registered_step) + 4
+        ):
             try:
-                controller.scene_monitor.reset_motion(scene.view("cam_head").get("color"))
+                v0 = session.views()["cam_head"]
+                rgb0 = v0.get("color")
+                depth0 = v0.get("depth")
+                intr0 = v0.get("intrinsic_matrix")
+                extr0 = v0.get("extrinsic_matrix")
+                if rgb0 is not None and depth0 is not None:
+                    active_motion["anchor"] = approaching_anchor
+                    active_motion["sam3_reacquires_left"] = int(
+                        getattr(config, "warm_sam3_max_per_move", 2)
+                    )
+                    reacq_cb0 = (
+                        _reacquire_libero
+                        if getattr(config, "enable_warm_sam3_reacquire", True)
+                        else None
+                    )
+                    upd0 = controller.check_visual_servo(
+                        approaching_anchor,
+                        rgb0,
+                        depth0,
+                        intr0,
+                        extr0,
+                        robot_mask_fn=lambda: scene.robot_pixels("cam_head"),
+                        reacquire_fn=reacq_cb0,
+                        reacquire_min_score=float(
+                            getattr(config, "warm_sam3_reacquire_min_score", 0.40)
+                        ),
+                        allow_single_frame_vanish=True,
+                        preempt_on_unresolved=False,
+                        max_reacquire_shift_m=0.45,
+                    )
+                    approaching_anchor = active_motion.get("anchor") or approaching_anchor
+                    if (
+                        upd0.status == "smooth_drift"
+                        and upd0.reacquired_via_sam3
+                        and upd0.shift_m >= config.visual_servo_smooth_min_m
+                    ):
+                        cur_xyz[0] = target_xyz[0] + upd0.delta_xyz[0]
+                        cur_xyz[1] = target_xyz[1] + upd0.delta_xyz[1]
+                        cur_xyz[2] = target_xyz[2] + upd0.delta_xyz[2]
+                        applied_shift = [upd0.delta_xyz[0], upd0.delta_xyz[1], upd0.delta_xyz[2]]
+            except Exception:
+                pass
+
+        # Enable mid-motion localized scene monitoring on active approach/horizontal transit;
+        # materialize single cam_head baseline ONCE at step 0 so early obstacles (steps 1..8)
+        # are ALWAYS caught cleanly against the true pre-motion RGB+depth frame!
+        active_motion["is_carrying"] = bool(carrying_for_servo)
+        active_motion["monitor_scene"] = bool(
+            approaching_anchor is not None or (not is_retreat_or_in_place and xy_travel >= 0.08)
+        )
+        if config.enable_scene_change_preempt and active_motion["monitor_scene"]:
+            try:
+                v0_sc = session.views()["cam_head"]
+                controller.scene_monitor.reset_motion(v0_sc.get("color"), depth_m=v0_sc.get("depth"))
             except Exception:
                 controller.scene_monitor.reset_motion(None)
 
-        # #5 Zero-Stutter Online OSC Target Injection whenever tracking an active target/receptacle!
+        # #5 Zero-Stutter OSC Servo ONLY when tracking an anchor (live 4-DoF target injection!);
+        # when approaching_anchor is None, delegate directly to orig_move_pose below for 100%
+        # bit-identical Release OSC precision (zero Base/obstacle regression!).
         if approaching_anchor is not None and getattr(config, "enable_zero_stutter_servo", True):
             return _zero_stutter_move_pose(
                 cur_xyz=cur_xyz,
@@ -1244,7 +1466,7 @@ def _hook_libero_toolkit(
             held_by_grip["holding"] = False
         elif cmd > 0.0:
             op = float(res.get("opening", scene.opening()))
-            is_hold = bool(res.get("holding", False) and 0.05 <= op <= 0.88)
+            is_hold = bool(res.get("holding", False) and 0.015 <= op <= 0.92)
             held_by_grip["holding"] = is_hold
             if is_hold:
                 # Object is now in the robot's hand -> remove its static table anchor so lifting
@@ -1266,16 +1488,53 @@ def _hook_libero_toolkit(
     tk._tools["grip"] = skydive_grip
     tk._tools["home"] = skydive_home
 
-    # Ensure TurnPreempted records the latest step before propagating out of execute_tool
+    # Lazy on-demand step recording for STATEFUL LIBERO tools (zero eager 2-camera CPU Mesa renders
+    # during move_pose/grip/home; cameras render strictly on demand when show/image/locate runs!)
     orig_exec = tk.execute_tool
+    use_lazy_exec = bool(config.enable_lazy_vision and config.enable_async_step_io)
+
+    def _record_state_only() -> int:
+        return tk.state.record(
+            {
+                "vision": {},
+                "state": ldt.raw_state(scene),
+                "instruction": scene.task_language,
+            },
+            tk._status(),
+        )
 
     def skydive_exec(name: str, input_dict: dict[str, Any]) -> dict[str, Any]:
+        if use_lazy_exec and name in ldt.STATEFUL:
+            kwargs = dict(input_dict or {})
+            handler = tk._tools.get(name)
+            if handler is None:
+                return {"error": f"this LIBERO host has no tool {name!r}"}
+            with tk._lock:
+                try:
+                    payload = handler(**kwargs)
+                except TurnPreempted:
+                    try:
+                        tk._log_actions()
+                        _record_state_only()
+                    except Exception:
+                        pass
+                    raise
+                except ldt.Cancelled:
+                    payload = {"interrupted": True, "code": "tool_cancelled"}
+                except TypeError as exc:
+                    return {"error": f"{name}: {exc}"}
+                tk._log_actions()
+                step = _record_state_only()
+                return tk._envelope(step, name, payload)
         try:
             return orig_exec(name, input_dict)
         except TurnPreempted:
             # Record latest physical state so the next turn sees the exact mid-air frame & pose!
             try:
-                tk.state.record(ldt.observation(session), ldt._status(session))
+                if use_lazy_exec:
+                    _record_state_only()
+                else:
+                    tk.state.record(ldt.observation(session), ldt._status(session))
             except Exception:
                 pass
             raise

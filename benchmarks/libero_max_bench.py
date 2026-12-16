@@ -466,8 +466,9 @@ def run_single_episode(
                 enable_scene_change_preempt=True,
                 enable_quality_gated_restore=True,
                 visual_servo_stride=4,
-                kv_vision_hi=14,
-                kv_vision_lo=4,
+                kv_vision_hi=64 if api_protocol == "openai_tools" else 14,
+                kv_vision_lo=16 if api_protocol == "openai_tools" else 4,
+                kv_max_prompt_tokens=200000 if api_protocol == "openai_tools" else 48000,
                 profile_name="pyrua_duplex_libero_max",
             )
             gate = ReleaseGate()
@@ -727,7 +728,12 @@ def _run_worker_subproc(
         cmd.extend(["--max-tokens", str(args.max_tokens)])
     if args.record_frames:
         cmd.append("--record-frames")
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.budget_s + 90)
+    env = dict(os.environ)
+    shards = int(getattr(args, "cache_shards", 0) or 0)
+    if shards > 1 and not env.get("PYRUALEAN_PROMPT_CACHE_KEY"):
+        shard_id = sum(ord(ch) for ch in case_id) % shards
+        env["PYRUALEAN_PROMPT_CACHE_KEY"] = f"pyrua-lm-s{shard_id}"
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.budget_s + 90, env=env)
     res_path = ep_dir / "lm_result.json"
     if proc.returncode == 0 and res_path.is_file():
         return json.loads(res_path.read_text(encoding="utf-8"))
@@ -795,6 +801,12 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument(
+        "--cache-shards",
+        type=int,
+        default=0,
+        help="Optional prompt_cache_key shard count (>1 spreads high-concurrency workers cleanly)",
+    )
     parser.add_argument("--record-frames", action="store_true")
     parser.add_argument("--out", default="")
     # Internal single-episode worker flags
@@ -851,7 +863,8 @@ def main() -> int:
         for line in rows_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
-                if not str(r.get("status", "")).startswith("worker_error"):
+                st = str(r.get("status", ""))
+                if not st.startswith(("worker_error", "error")) and not r.get("errors"):
                     rows.append(r)
                     done_keys.add((r["case_id"], r["arm"], r["mode"]))
 

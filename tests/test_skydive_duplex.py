@@ -687,13 +687,37 @@ def test_visual_tracker_textured_monocular_and_robot_occlusion():
     assert u1.status == "smooth_drift"
     assert abs(u1.delta_xyz[0] - 0.0546) < 0.004
 
-    # Robot arm occluding the anchor box MUST return "occluded" (never hallucinate drift!)
+    # Robot arm occluding the anchor box (without target moving elsewhere) MUST return "occluded"
     rgb2, _ = render(178, 120)
     rgb2[106:134, 164:192] = [40, 40, 40]  # arm covers current box
     rob_mask = np.zeros((h, w), dtype=bool)
     rob_mask[106:134, 164:192] = True
     u_occ = tracker.track(anchor, rgb2, None, K, E, robot_mask=rob_mask)
     assert u_occ.status == "occluded"
+
+    # If the arm STILL covers the OLD box (178, 120) while the target slid 24 px left to an
+    # UNOCCLUDED spot (154, 120) — e.g. pen holder moved aside under hovering carrying arm —
+    # tracker MUST detect smooth_drift instead of blindly returning "occluded"!
+    rgb3, _ = render(154, 120)
+    rgb3[106:134, 164:192] = [210, 210, 210]  # white robot arm over old spot
+    u_slide = tracker.track(anchor, rgb3, None, K, E, robot_mask=rob_mask)
+    assert u_slide.status == "smooth_drift"
+    assert abs(u_slide.delta_xyz[0] - (-6.0 / 320.0 * (1.765 - 0.795))) < 0.005
+
+    # And moving > 10 cm left (120, 120 -> -34 px = -0.103 m step from 154) while arm covers (154, 120)
+    rob_mask2 = np.zeros((h, w), dtype=bool)
+    rob_mask2[106:134, 140:168] = True
+    rgb4, _ = render(120, 120)
+    rgb4[106:134, 140:168] = [210, 210, 210]
+    u_slide2 = tracker.track(anchor, rgb4, None, K, E, robot_mask=rob_mask2)
+    assert u_slide2.status == "large_jump"
+    assert abs(u_slide2.delta_xyz[0] - (-40.0 / 320.0 * (1.765 - 0.795))) < 0.006
+
+    # Regression for 20261216-181902-061f: once anchor.last_xyz is updated to the +12cm relocated spot,
+    # a slight brightness/shadow ripple at that SAME spot MUST return "static" (never repeat "large_jump"!)
+    rgb4_ripple = np.clip(rgb4.astype(np.int16) - 20, 0, 255).astype(np.uint8)
+    u_still = tracker.track(anchor, rgb4_ripple, None, K, E)
+    assert u_still.status == "static"
 
 
 def test_slip_monitor_thin_rim_no_false_trigger_and_user_steer_clears_tracker():
@@ -1183,3 +1207,237 @@ def test_visual_servo_v21_zero_static_z_bias_and_remove_near() -> None:
     assert removed == 1
     assert len(tracker._anchors) == 1
     assert tracker._anchors[0].prompt == "basket"
+
+
+def test_duplex_v3_three_clock_guards_and_lazy_single_camera(tmp_path: Path) -> None:
+    from pyrualean.hosts.robodojo_native import Steps
+    from pyrualean.skydive.frame_diff import VisualTargetTracker, restore_degraded_rgb
+    from pyrualean.skydive.perception import install_async_step_store
+    from pyrualean.skydive.reflex import DuplexController
+
+    # 1. Distractor burst 3D depth vacancy guard: old anchor still occupied at origin_mask_z -> static!
+    intr = np.array([[500.0, 0.0, 160.0], [0.0, 500.0, 120.0], [0.0, 0.0, 1.0]])
+    extr = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.765], [0.0, 0.0, 0.0, 1.0]])
+    rgb0 = np.full((240, 320, 3), 110, dtype=np.uint8)
+    rgb0[100:132, 120:152] = [200, 40, 40]
+    dep0 = np.full((240, 320), 1.00, dtype=np.float32)
+    dep0[100:132, 120:152] = 0.88
+    mask0 = np.zeros((240, 320), dtype=bool)
+    mask0[100:132, 120:152] = True
+    tracker = VisualTargetTracker()
+    tracker.register(
+        prompt="red cup",
+        camera="cam_head",
+        center_xyz=(-0.05, 0.01, 0.825),
+        top_z=0.885,
+        centroid_rc=(116, 136),
+        box_px=[120, 100, 152, 132],
+        color_rgb=rgb0,
+        mask=mask0,
+        depth_m=dep0,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    anchor = tracker._anchors[0]
+    # Sudden heavy color change / distractor nearby while old 3D depth stays occupied -> static!
+    rgb_dist = rgb0.copy()
+    rgb_dist[100:132, 120:152] = [40, 210, 40]
+    u_static = tracker.track(anchor, rgb_dist, dep0, intr, extr)
+    assert u_static.status == "static"
+
+    # 2. Passive global_visual_shift: no TurnPreempted raised by default!
+    ctrl = DuplexController()
+    base = np.full((240, 320, 3), 110, dtype=np.uint8)
+    ctrl.scene_monitor.reset_motion(base)
+    rng = np.random.default_rng(11)
+    noisy = np.clip(base.astype(np.float32) + rng.normal(0.0, 34.0, size=base.shape), 0, 255).astype(np.uint8)
+    ev = ctrl.check_scene_change(noisy, step=8)
+    assert ev.triggered and ev.kind == "global_visual_shift"
+    assert not ctrl.steering.has_pending()
+
+    # Clean moderately textured frame (sigma ~ 12) must NOT trigger restore_degraded_rgb!
+    mild = np.clip(base.astype(np.float32) + rng.normal(0.0, 11.0, size=base.shape), 0, 255).astype(np.uint8)
+    _, info_mild = restore_degraded_rgb(mild)
+    assert info_mild["restored"] is False
+
+    # 3. Lazy single-camera materialization: cam_head.png renders ONLY cam_head, never cam_wrist!
+    steps = Steps(tmp_path / "steps")
+    rendered: list[str] = []
+
+    class _DummyTk:
+        state = steps
+
+    def _ensure_cam(cam: str) -> dict:
+        rendered.append(cam)
+        return {"color": np.full((32, 32, 3), 77, dtype=np.uint8)}
+
+    writer = install_async_step_store(_DummyTk(), ensure_camera_fn=_ensure_cam)
+    assert writer is not None
+    steps.record({"vision": {}, "state": {}, "instruction": "test"}, {"step": 1, "step_limit": 100})
+    assert rendered == []
+    raw_bytes = steps.load_bytes("cam_head.png", step=-1)
+    assert raw_bytes.startswith(b"\x89PNG")
+    assert rendered == ["cam_head"]
+    # Second read hits RAM cache without re-rendering!
+    steps.load_bytes("cam_head.png", step=-1)
+    assert rendered == ["cam_head"]
+    writer.close()
+
+
+def test_duplex_v31_accuracy_fixes() -> None:
+    """Verify v3.1 accuracy fixes: 3D depth-gated obstacle monitor, anchor-preserving scene audit,
+    wrist-to-head world projection, and Step-0 flat-plate warm SAM3 re-acquisition."""
+    from pyrualean.skydive.frame_diff import SceneChangeMonitor
+
+    intr = np.array([[280.0, 0.0, 160.0], [0.0, 280.0, 120.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    extr = np.eye(4, dtype=np.float64)
+    extr[:3, 3] = [0.0, 0.0, 1.565]  # looking straight down -Z onto table at z=0.765 (depth=0.80 m)
+
+    # 1. project_world_to_pixel exact inverse of _backproject_mask_geom
+    p_world = (0.12, -0.08, 0.815)
+    proj = VisualTargetTracker.project_world_to_pixel(p_world, intr, extr)
+    assert proj is not None
+    r_p, c_p, d_p = proj
+    assert abs(d_p - 0.75) < 1e-6
+    dep_test = np.full((240, 320), d_p, dtype=np.float32)
+    mask_test = np.ones((11, 11), dtype=bool)
+    back = VisualTargetTracker._backproject_mask_geom(
+        int(round(r_p)) - 5, int(round(c_p)) - 5, mask_test, dep_test, intr, extr, plane_z=0.815
+    )
+    assert back is not None
+    assert abs(back[0] - p_world[0]) < 0.005
+    assert abs(back[1] - p_world[1]) < 0.005
+    assert abs(back[2] - p_world[2]) < 0.002
+
+    # 2. SceneChangeMonitor 3D depth-gated obstacle detection (medium obstacle caught, pure shadow ignored!)
+    mon = SceneChangeMonitor()
+    base_rgb = np.full((240, 320, 3), 120, dtype=np.uint8)
+    base_dep = np.full((240, 320), 0.80, dtype=np.float32)
+    mon.reset_motion(base_rgb, depth_m=base_dep)
+
+    # Pure shadow of ~42 cells (~1.4% of frame, below 4.8% RGB-only gate) with ZERO depth change -> ignored!
+    shadow_rgb = base_rgb.copy()
+    shadow_rgb[40:75, 40:80] = 60
+    ev_shadow = mon.check(shadow_rgb, step=4, depth_m=base_dep, intrinsic=intr, extrinsic=extr)
+    assert not ev_shadow.triggered
+
+    # Medium physical obstacle of ~50 cells WITH 10 cm depth jump on empty-gripper move -> caught!
+    mon.reset_motion(base_rgb, depth_m=base_dep)
+    obs_rgb = base_rgb.copy()
+    obs_dep = base_dep.copy()
+    obs_rgb[40:80, 40:85] = [210, 50, 50]
+    obs_dep[40:80, 40:85] = 0.70  # z = 1.565 - 0.70 = 0.865 m
+    ev_obs = mon.check(obs_rgb, step=8, depth_m=obs_dep, intrinsic=intr, extrinsic=extr, is_carrying=False)
+    assert ev_obs.triggered and ev_obs.kind == "world_object_change"
+    assert ev_obs.obstacle_xyz is not None
+    assert abs(ev_obs.obstacle_xyz[2] - 0.865) < 0.015
+
+    # Carried tall object (wine bottle / moka pot) protruding next to robot gripper -> MUST NOT false-fire!
+    mon_carry = SceneChangeMonitor()
+    mon_carry.reset_motion(base_rgb, depth_m=base_dep)
+    rob_m = np.zeros((240, 320), dtype=bool)
+    rob_m[80:115, 120:155] = True  # gripper
+    carry_rgb = base_rgb.copy()
+    carry_dep = base_dep.copy()
+    carry_rgb[115:150, 125:165] = [30, 80, 30]  # bottle hanging below gripper outside robot_pixels
+    carry_dep[115:150, 125:165] = 0.62
+    ev_carry = mon_carry.check(
+        carry_rgb, step=12, robot_mask=rob_m, depth_m=carry_dep, intrinsic=intr, extrinsic=extr, is_carrying=True
+    )
+    assert not ev_carry.triggered
+
+    # 3. Anchor-preserving check_scene_change visual audit: detects relocated 'basket' AND keeps anchor!
+    ctrl = DuplexController(table_z=0.765)
+    rgb_init = np.full((240, 320, 3), 125, dtype=np.uint8)
+    dep_init = np.full((240, 320), 0.80, dtype=np.float32)
+    # Place brown basket at (100:145, 200:245) with height 8 cm (depth=0.72)
+    rgb_init[100:145, 200:245] = [140, 85, 45]
+    dep_init[100:145, 200:245] = 0.72
+    mask_b = np.zeros((240, 320), dtype=bool)
+    mask_b[100:145, 200:245] = True
+    ctrl.register_locate(
+        prompt="basket",
+        camera="cam_head",
+        result={"found": True, "center_xyz": (0.18, -0.01, 0.845), "top_z": 0.885, "centroid_rc": (122, 222)},
+        color_rgb=rgb_init,
+        mask=mask_b,
+        depth_m=dep_init,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    ctrl.scene_monitor.reset_motion(rgb_init, depth_m=dep_init)
+
+    # Basket teleports away!
+    rgb_moved = np.full((240, 320, 3), 125, dtype=np.uint8)
+    dep_moved = np.full((240, 320), 0.80, dtype=np.float32)
+    rgb_moved[40:85, 60:105] = [140, 85, 45]
+    dep_moved[40:85, 60:105] = 0.72
+
+    def _fake_reacq(prompt: str) -> dict:
+        assert prompt == "basket"
+        return {"found": True, "center_xyz": (-0.22, 0.14, 0.845), "score": 0.92}
+
+    with pytest.raises(TurnPreempted) as exc_info:
+        ctrl.check_scene_change(
+            rgb_moved,
+            step=12,
+            depth_m=dep_moved,
+            intrinsic=intr,
+            extrinsic=extr,
+            reacquire_fn=_fake_reacq,
+        )
+    # Preempt message explicitly names 'basket' and anchor is PRESERVED with old center_xyz & new last_xyz!
+    assert "basket" in exc_info.value.event.message
+    assert len(ctrl.tracker._anchors) == 1
+    b_anc = ctrl.tracker._anchors[0]
+    assert b_anc.center_xyz == (0.18, -0.01, 0.845)
+    assert b_anc.last_xyz == (-0.22, 0.14, 0.845)
+
+    # 4. Step-0 single-frame flat-plate vanish + warm SAM3 verification (white plate on gray table)
+    ctrl2 = DuplexController(table_z=0.765)
+    rgb_p = np.full((240, 320, 3), 115, dtype=np.uint8)
+    dep_p = np.full((240, 320), 0.80, dtype=np.float32)
+    rgb_p[100:140, 120:160] = 240  # white plate (flat: 1.5 cm thick)
+    dep_p[100:140, 120:160] = 0.785
+    mask_p = np.zeros((240, 320), dtype=bool)
+    mask_p[100:140, 120:160] = True
+    ctrl2.register_locate(
+        prompt="plate",
+        camera="cam_head",
+        result={"found": True, "center_xyz": (-0.05, 0.0, 0.778), "top_z": 0.784, "centroid_rc": (120, 140)},
+        color_rgb=rgb_p,
+        mask=mask_p,
+        depth_m=dep_p,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    rgb_p_gone = np.full((240, 320, 3), 115, dtype=np.uint8)
+    dep_p_gone = np.full((240, 320), 0.80, dtype=np.float32)
+    # Case 4a: SAM3 finds relocated plate at Step-0 -> returns smooth_drift immediately!
+    upd_found = ctrl2.check_visual_servo(
+        ctrl2.tracker._anchors[0],
+        rgb_p_gone,
+        dep_p_gone,
+        intr,
+        extr,
+        reacquire_fn=lambda p: {"found": True, "center_xyz": (0.16, 0.05, 0.778), "score": 0.95},
+        allow_single_frame_vanish=True,
+        preempt_on_unresolved=False,
+    )
+    assert upd_found.status == "smooth_drift"
+    assert abs(upd_found.delta_xyz[0] - 0.21) < 1e-4
+    # Case 4b: If SAM3 returns found=False with preempt_on_unresolved=False -> no false preempt!
+    upd_miss = ctrl2.check_visual_servo(
+        ctrl2.tracker._anchors[0],
+        rgb_p_gone,
+        dep_p_gone,
+        intr,
+        extr,
+        reacquire_fn=lambda p: {"found": False},
+        allow_single_frame_vanish=True,
+        preempt_on_unresolved=False,
+    )
+    assert upd_miss.status == "occluded"
