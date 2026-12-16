@@ -27,6 +27,7 @@ import json
 import queue
 import threading
 import urllib.parse
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +105,7 @@ class CachedSam3Client:
             max_workers=max(1, int(max_prefetch_workers)),
             thread_name_prefix="skydive-sam3-prefetch",
         )
+        self.closed = False
         # Persistent httpx client if wrapping sam3_service.Remote
         self._endpoint: str | None = getattr(inner, "endpoint", None)
         self._timeout_s: float = float(getattr(inner, "timeout_s", 120.0))
@@ -147,7 +149,12 @@ class CachedSam3Client:
         with self._lock:
             return self._cache.get(key)
 
+    @property
+    def inner(self) -> Any:
+        return self._inner
+
     def close(self) -> None:
+        self.closed = True
         self._executor.shutdown(wait=False, cancel_futures=True)
         if self._http_client is not None:
             try:
@@ -297,10 +304,19 @@ class AsyncStepImageWriter:
         self._ram_png: collections.OrderedDict[tuple[int, str], bytes] = collections.OrderedDict()
         self._queue: queue.Queue[tuple[Path, np.ndarray] | None] = queue.Queue()
         self._writes_done = 0
+        self._write_errors: list[str] = []
         self._thread = threading.Thread(
             target=self._worker, name="skydive-async-png-writer", daemon=True
         )
         self._thread.start()
+
+    def ensure_running(self) -> None:
+        """Restart the disk writer after :meth:`close` (the same steps store, a new attempt)."""
+        if not self._thread.is_alive():
+            self._thread = threading.Thread(
+                target=self._worker, name="skydive-async-png-writer", daemon=True
+            )
+            self._thread.start()
 
     def _worker(self) -> None:
         while True:
@@ -316,8 +332,9 @@ class AsyncStepImageWriter:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
                 self._writes_done += 1
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001
+                # the frame stays in RAM; the lost disk artifact is reported at close()
+                self._write_errors.append(f"{path}: {type(exc).__name__}: {exc}")
             finally:
                 self._queue.task_done()
 
@@ -330,6 +347,7 @@ class AsyncStepImageWriter:
             while len(self._ram_rgb) > self.ring_size * 3:
                 old_k, _ = self._ram_rgb.popitem(last=False)
                 self._ram_png.pop(old_k, None)
+        self.ensure_running()  # a record after close() (episode wrap-up) still reaches the disk
         self._queue.put((path, arr))
 
     def get_rgb(self, step: int, name: str) -> np.ndarray | None:
@@ -386,6 +404,13 @@ class AsyncStepImageWriter:
         self.flush(timeout_s=5.0)
         self._queue.put(None)
         self._thread.join(timeout=2.0)
+        if self._write_errors:
+            warnings.warn(
+                f"{len(self._write_errors)} step image(s) were not written to disk; first: "
+                f"{self._write_errors[0]}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
 
 def install_async_step_store(
@@ -405,6 +430,7 @@ def install_async_step_store(
     if steps is None or not hasattr(steps, "record") or not hasattr(steps, "load_bytes"):
         return None
     if getattr(steps, "_skydive_async_writer", None) is not None:
+        steps._skydive_async_writer.ensure_running()
         return steps._skydive_async_writer
 
     from ..hosts import robodojo_tools as tools

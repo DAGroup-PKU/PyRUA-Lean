@@ -223,8 +223,9 @@ class VisualTargetTracker:
         else:
             if box_px is not None and len(box_px) == 4:
                 # SAM3 boxes are [x0, y0, x1, y1] (col, row)
-                c0 = max(0, min(w - 1, int(round(box_px[0]))))
-                r0 = max(0, min(h - 1, int(round(box_px[1]))))
+                # keep room for the 2-px minimum crop inside the image
+                c0 = max(0, min(w - 2, int(round(box_px[0]))))
+                r0 = max(0, min(h - 2, int(round(box_px[1]))))
                 c1 = max(c0 + 2, min(w, int(round(box_px[2]))))
                 r1 = max(r0 + 2, min(h, int(round(box_px[3]))))
             elif centroid_rc is not None:

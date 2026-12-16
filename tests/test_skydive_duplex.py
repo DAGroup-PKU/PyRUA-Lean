@@ -162,6 +162,37 @@ def test_partial_closed_raw_text_truncates_unexecuted_lines():
     assert closed.endswith("</parameter>\n</function>\n</tool_call>")
 
 
+def test_truncated_cell_never_runs_its_unfinished_tail():
+    xml = format_tool_call("python", {"code": "a = 1\nfor i in range(3):\n    b = i\n    c = i"})
+    parser = StreamingToolCallParser(thinking=False)
+    events = parser.feed(xml[: xml.index("    c = i")]) + parser.finalize()
+    assert [e.code for e in events if isinstance(e, StatementChunk)] == ["a = 1\n"]
+    assert parser.truncated is True
+    closed = parser.committed_text(0, "a = 1\n")
+    assert "for i" not in closed and closed.endswith("a = 1\n</parameter>\n</function>\n</tool_call>")
+
+
+def test_a_think_block_after_the_reasoning_never_runs():
+    xml = (
+        "<think>\n" + format_tool_call("python", {"code": "z = 9"}) + "\n</think>\n"
+        + format_tool_call("python", {"code": "a = 1"})
+    )
+    parser = StreamingToolCallParser(thinking=False)
+    events = parser.feed(xml) + parser.finalize()
+    assert [e.code for e in events if isinstance(e, StatementChunk)] == ["a = 1\n"]
+
+
+def test_committed_text_closes_the_call_that_ran_not_the_one_being_decoded():
+    first = format_tool_call("python", {"code": "a = 1\nb = 2\nc = 3"})
+    xml = first + "\n" + format_tool_call("python", {"code": "d = 4\ne = 5"})
+    parser = StreamingToolCallParser(thinking=False)
+    parser.feed(xml[: xml.index("e = 5")])
+    closed = parser.committed_text(0, "a = 1\n")
+    assert closed.count("<tool_call>") == 1 and "b = 2" not in closed and "d = 4" not in closed
+    # no cell open: the reply is cut where the first call that did not run begins
+    assert parser.committed_text(None, "", done_calls=1) == first + "\n"
+
+
 # ---------------------------------------------------------------------------
 # 2. FrameDiffGate & VisualTargetTracker
 # ---------------------------------------------------------------------------

@@ -140,9 +140,9 @@ pyrualean play --robot libero --suite libero_goal --task 0 --seed 40 \
 
 # Enable PyRUA-Duplex in RoboDojo XPolicyLab deploy.py via environment variable
 export PYRUALEAN_DUPLEX=1
-export PYRUALEAN_DUPLEX_TRANSIT_CHUNK=3
-export PYRUALEAN_DUPLEX_KV_HI=14
-export PYRUALEAN_DUPLEX_KV_LO=4
+export PYRUALEAN_TRANSIT_CHUNK=3
+export PYRUALEAN_KV_VISION_HI=14
+export PYRUALEAN_KV_VISION_LO=4
 ```
 
 ### 2. Run the unit test suite (`445 passed`)
