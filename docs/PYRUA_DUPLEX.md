@@ -49,7 +49,9 @@ Comparisons pair the same model weights and task layouts. Time to first action (
 
 ### 3.1 LIBERO-MAX Lite-PRO
 
-The [complete run behind the README](benchmarks/libero_max_lite_pro_240_v3_summary.json) includes 240 layouts, two conditions (base and dynamic) and both harnesses. The 960 episodes used `--episode-end evaluator`. All assigned cases count, including cases in which the event never fired. This is the run with the highest observed Duplex dynamic success among the archived evaluations.
+The [complete run behind the README](benchmarks/libero_max_lite_pro_240_v3_summary.json) covers 40 tasks across four suites. The [Lite manifest](https://github.com/liberomax/LIBERO-MAX/blob/90536fe4d505f37877dc8d967c44e7f2b529ddb4/benchmark/lite/libero_max_lite.json) assigns 30 cases to each of eight event types and fixes `policy_seed=195`. Each task contributes 1–12 cases.
+
+Both harnesses run each of the 240 cases with and without the intervention. The 960 episodes used `--episode-end evaluator`. All assigned cases count, including cases in which the event never fired. This is the run with the highest observed Duplex dynamic success among the archived evaluations.
 
 | Condition | PyRUA Coder Harness | PyRUA-Duplex+Coder | Mean wall time | Mean TTFA |
 | --- | ---: | ---: | ---: | ---: |
@@ -76,7 +78,7 @@ Each row uses an independent paired evaluation of the same 240 layouts. Compare 
 
 All RoboDojo runs use the exact official protocol (`eval_seed=2`, `episode_end=finish`, `observation=rgbd`, `action_type=joint`, `env_cfg=arx_x5`), reporting both strict zero-leak `finish_success` and `solved_within_budget`.
 
-#### A. 10-Task × 10-Seed Core (`100` Pairs / `200` Episodes, BF16+MTP — `10/10` All Tasks Faster)
+#### A. Core evaluation · 10 tasks × 10 layouts (IDs 0–9, 100 pairs, 200 episodes)
 
 | Official RoboDojo Task (`n=10` layouts each) | Solved-in-Budget (Rel → **Duplex**) | Finish Success (Rel → **Duplex**) | Policy Wall Mean (Rel → **Duplex**) | Policy Speedup | Total Speedup |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -94,7 +96,7 @@ All RoboDojo runs use the exact official protocol (`eval_seed=2`, `episode_end=f
 
 *(Historical 3-layout warm-cache split is archived in [`docs/benchmarks/robodojo_10task_summary.json`](benchmarks/robodojo_10task_summary.json): Finish `76.7% → 83.3% (+6.7 pp)`, warm mean `1.43×` / warm median `1.65×`.)*
 
-#### B. 54-Task × 10-Seed Full Suite (`--episode-end finish`, In-Progress Snapshot: `25/54` Complete Paired Tasks = `500` Eps, `0` Errors)
+#### B. 54 tasks × 10 layouts (`--episode-end finish`, In-Progress Snapshot: `25/54` Complete Paired Tasks = `500` Eps, `0` Errors)
 
 The RoboDojo configuration applies three forensic regression fixes identified over long-horizon multi-turn tasks: disabling `early_stall_reflex` (`enable_stall_reflex=False`), disabling `t2_loop_guard` (`enable_t2_loop_guard=False`), and raising the vision KV window (`kv_vision_hi=48, kv_vision_lo=20, kv_max_prompt_tokens=110000`) with `transit_chunk=16, carry_chunk=12`.
 
@@ -108,14 +110,14 @@ The RoboDojo configuration applies three forensic regression fixes identified ov
 
 ---
 
-### 3.3 `LIBERO-Long` 10-Seed (`libero_10`, 10 Tasks × 10 Seeds = 200 Episodes per Run)
+### 3.3 LIBERO-Long · 10 tasks × 10 seeds (seeds 40–49, 100 pairs, 200 episodes per run)
 
 | Run (`docs/benchmarks/libero_long_10seed_summary.json`) | Success Rate (Rel → **Duplex**) | Mean Wall (Rel → **Duplex**) | Median Wall (Rel → **Duplex**) | TTFA (Rel → **Duplex**) | Decode/Action Overlap Saved |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **README evaluation** (`100` pairs / `200` eps, `0` errs) | `80.0% → 79.0%` | `47.34s → 43.22s` (**`1.10×`**) | `40.07s → 35.05s` (**`1.14×`**) | `1.73s → 1.08s` (**`1.60×`**) | `13.05s`/ep |
 | **Additional evaluation** (`100` pairs / `200` eps, `0` errs) | `79.0% → 75.0%` | `48.06s → 42.31s` (**`1.14×`**) | `40.13s → 36.67s` (**`1.09×`**) | `1.73s → 1.05s` (**`1.65×`**) | `12.72s`/ep |
 
-### 3.4 LIBERO Full 4-Suite Evaluation (20 Tasks × 2 Modes = 40 Episodes, BF16+MTP)
+### 3.4 LIBERO · 4 suites × 5 tasks × 1 seed (seed 40, 20 pairs, 40 episodes)
 
 | Suite (5 tasks each) | Success (Rel / **Duplex**) | Mean Wall (Rel → **Duplex**) | Speedup |
 | :--- | :---: | :---: | :---: |

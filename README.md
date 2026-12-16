@@ -131,14 +131,16 @@ PyRUA-Duplex implements the Skydive-style full-duplex and streaming RUA harness 
 
 ## Simulation Benchmark Results
 
-Each comparison below uses matched task layouts, the same PyRUA-Coder 1.0 weights and the same evaluation protocol within a row. All timings are means unless marked median. TTFA is the time to the first measured tool call, including `locate` or `segment`. It can precede physical motion.
+Each pair runs the same case once per harness with identical PyRUA-Coder 1.0 weights. Counts and mean times are per harness.
 
-| Benchmark | PyRUA Coder Harness | PyRUA-Duplex+Coder | Measured gain |
-| --- | --- | --- | --- |
-| RoboDojo core · 100 pairs | 79/100 in budget · 121.9 s policy | **81/100** in budget · **83.6 s** policy | **1.46×** policy, **1.36×** end to end |
-| LIBERO-MAX Lite-PRO · 240 dynamic pairs | 158/240 · 1.914 s TTFA | **172/240** · **1.364 s** TTFA | **+5.8 pp** success, **1.40×** TTFA |
-| LIBERO-Long · 100 pairs | 80/100 · 1.727 s TTFA | 79/100 · **1.080 s** TTFA | **1.60×** TTFA |
-| LIBERO four suites · 20 pairs | 19/20 · 0.799 s TTFA | 19/20 · **0.476 s** TTFA | **1.68×** TTFA |
+| Benchmark | Tasks and sampling | PyRUA Coder Harness | PyRUA-Duplex+Coder | Gain |
+| :--- | :--- | ---: | ---: | ---: |
+| **RoboDojo core** | 10 tasks × 10 layouts<br><sub>Layouts 0–9 · eval seed 2</sub> | 79/100 in budget<br>121.9 s policy | **81/100** in budget<br>**83.6 s** policy | **1.46×** policy<br>**1.36×** end to end |
+| **LIBERO-MAX**<br>Lite-PRO · dynamic | 8 events × 30 cases<br><sub>40 tasks · 1 seed (195)</sub> | 158/240<br>1.914 s TTFA | **172/240**<br>**1.364 s** TTFA | **+5.8 pp** success<br>**1.40×** TTFA |
+| **LIBERO-Long** | 10 tasks × 10 seeds<br><sub>Seeds 40–49</sub> | 80/100<br>1.727 s TTFA | 79/100<br>**1.080 s** TTFA | **1.60×** TTFA |
+| **LIBERO**<br>Four suites | 20 tasks × 1 seed<br><sub>5 tasks per suite · seed 40</sub> | 19/20<br>0.799 s TTFA | 19/20<br>**0.476 s** TTFA | **1.68×** TTFA |
+
+LIBERO-MAX uses policy seed 195 throughout. Each event type has 30 cases, with 1–12 cases per task. TTFA measures time to the first tool call, including `locate` or `segment`, which can precede motion.
 
 The RoboDojo finish check gives 78/100 and 79/100 on the core tasks. The wider snapshot covers 25 of 54 tasks. LIBERO-MAX and LIBERO-Long show complete runs selected for Duplex success, with the paired baseline and timings from each run. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
 
