@@ -18,7 +18,7 @@
 **PyRUA-Duplex** is a **Skydive-style full-duplex and streaming Robot-Use Agent (RUA) harness** for **PyRUA-Coder 1.0** (`Qwen3.8-27B`). Without modifying model weights, tool schemas, or simulator inputs, it turns the blocking turn-based loop into a live streaming runtime (`--duplex`):
 
 - **Streaming Execution & Speculative Prefetch**: incrementally parses and executes robot actions while tokens are still decoding, overlapping LLM inference and SAM3 perception directly with robot motion (**1.46×–1.68×** policy-side speedup, **10/10** RoboDojo core tasks faster).
-- **Full-Duplex Dynamic Recovery**: 5 Hz non-privileged RGB-D visual servo and scene-change monitoring lift dynamic success rate by **+5.8 pp** on `LIBERO-MAX Lite-PRO` (**+30 pp** on receptacle relocation).
+- **Full-Duplex Dynamic Recovery**: non-privileged RGB-D visual servo and scene-change monitoring lift dynamic success rate by **+5.8 pp** on `LIBERO-MAX Lite-PRO` (**+30 pp** on receptacle relocation).
 - **Sub-Millisecond Preemption & Safety**: `0.2 ms` mid-turn SSE stream abort for live goal redirects and instant `ReleaseGate` workspace halt.
 
 ---
@@ -86,7 +86,7 @@ All comparisons use identical `PyRUA-Coder-1.0` weights, synchronized clocks, an
 <tr>
 <td align="center" valign="top" width="50%">
   <img src="assets/duplex/demo_2b_moving_target.gif" width="100%" alt="5 Hz Visual Servo on Moving Target"><br>
-  <b>5 Hz RGB-D Visual Servo (5.7 cm Slide)</b><br>
+  <b>RGB-D Visual Servo (5.7 cm Slide)</b><br>
   <sub>Tracks moving target with 0 ms LLM latency · 8.38s vs 28.28s (<b>3.37×</b>)</sub>
 </td>
 <td align="center" valign="top" width="50%">
@@ -110,26 +110,16 @@ All comparisons use identical `PyRUA-Coder-1.0` weights, synchronized clocks, an
 
 PyRUA-Duplex implements the Skydive-style full-duplex and streaming RUA harness under [`src/pyrualean/skydive/`](src/pyrualean/skydive/):
 
-```mermaid
-flowchart LR
-    V["RGB-D Stream<br/>(FrameDiff + Async IO)"] --> KW["Hysteresis KV Window<br/>(90–93% Prefix Hit)"]
-    U["Live Steering / Safety<br/>(EventBus &lt;0.5 ms)"] --> SC["SteeringChannel +<br/>ReleaseGate (T1/T2)"]
-    KW --> LLM["Qwen3.8-27B<br/>(SSE Streaming)"]
-    LLM --> SP["Incremental AST<br/>Statement Parser"]
-    SP --> PF["Speculative SAM3<br/>Prefetcher (97.8% Hit)"]
-    SP --> EX["Streaming Cell Executor<br/>(Decode/Action Overlap)"]
-    PF --> EX
-    SC --> EX
-    EX --> R0["Tier-0 Reflexes (5–20 Hz)<br/>VisualServo · SceneChange · Slip · Micro-Chunk"]
-    R0 --> ENV["Simulators<br/>(LIBERO · LIBERO-MAX · RoboDojo · RoboTwin)"]
-```
+<p align="center">
+  <img src="assets/duplex/architecture_timeline.png" width="94%" alt="PyRUA-Duplex Full-Duplex Execution and Interruption Timeline">
+</p>
 
 | Layer | Module | Role |
 | :--- | :--- | :--- |
 | **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Incrementally parses live SSE tokens into executable statements and dispatches robot calls while later tokens are still decoding (`1.46×–1.68×` faster TTFA). |
 | **Speculative Perception** | `perception.py` | Extracts `robo.locate(...)` / `robo.segment(...)` prompts mid-stream and prefetches SAM3 asynchronously (`97.8%` LIBERO hit rate), with per-camera lazy vision and async PNG persistence. |
-| **Tier-0 Reflexes** | `reflex.py`, `hooks.py`, `frame_diff.py` | 5 Hz non-privileged RGB-D visual servo (`VisualTargetTracker`), carry-aware `SceneChangeMonitor`, 20 Hz `SlipMonitor`, and RoboDojo `step_chunk` micro-chunking. |
-| **Preemption & Safety** | `safety.py`, `reflex.py` | `< 0.5 ms` `SteeringChannel` interrupts (clean SSE stream + motion abort) and `ReleaseGate` + T1/T2 safety probes. |
+| **In-Flight Reflexes** | `reflex.py`, `hooks.py`, `frame_diff.py` | Non-privileged RGB-D visual servo (`VisualTargetTracker`), carry-aware `SceneChangeMonitor`, per-step `SlipMonitor`, and RoboDojo `step_chunk` micro-chunking. |
+| **Preemption & Safety** | `safety.py`, `reflex.py` | `< 0.5 ms` `SteeringChannel` interrupts (clean SSE stream + motion abort) and `ReleaseGate` workspace safety halt. |
 | **Pipelined Streaming & Voice (Opt-In)** | `streaming_prompts.py`, `voice.py` | 1-cell Move-First streaming, assistant prefill, motion-boundary coalescing, opt-in cross-turn lookahead with Arrival Consistency Gate (`--duplex-s3`), and two-phase EN/ZH voice steering + continuous sessions (`--duplex-bilingual`, `--duplex-continuous`). |
 | **Hysteresis KV Cache** | `kv_window.py` | Append-only prefix preservation with hysteresis vision windowing to prevent multi-turn KV cache thrashing. |
 
