@@ -20,13 +20,14 @@ from pyrualean.skydive.voice import VoiceDuplexStream
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_readme_cli(monkeypatch):
+@pytest.mark.parametrize(("page", "minimum"), [("README.md", 1), ("docs/GETTING_STARTED.md", 2)])
+def test_documented_cli(monkeypatch, page, minimum):
     for k in list(os.environ):
         if k.startswith("PYRUALEAN_"):
             monkeypatch.delenv(k)
-    text = (ROOT / "README.md").read_text().replace("\\\n", " ")
+    text = (ROOT / page).read_text().replace("\\\n", " ")
     commands = [shlex.split(line)[2:] for line in text.splitlines() if line.startswith("pyrualean play ")]
-    assert len(commands) >= 2
+    assert len(commands) >= minimum
     for cmd in commands:
         robot = cmd[cmd.index("--robot") + 1]
         assert robot == "libero_xpl"
@@ -143,12 +144,12 @@ def test_robodojo_relative_output(tmp_path, monkeypatch):
     assert rows[0]["finish_success"] and rows[0]["policy_wall_s"] == 1.2
 
 
-def test_readme_evaluation_sizes(monkeypatch, tmp_path):
+def test_guide_evaluation_sizes(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(ROOT / "benchmarks"))
     import libero_max_bench
     import robodojo_bench
 
-    text = (ROOT / "README.md").read_text().replace("\\\n", " ")
+    text = (ROOT / "docs/GETTING_STARTED.md").read_text().replace("\\\n", " ")
     per_event = int(re.search(r"--per-event (\d+)", text).group(1))
     events = libero_max_bench.ALL_EVENTS
     manifest = tmp_path / "manifest.json"
