@@ -31,6 +31,7 @@ from .._backend import EpisodeFinished
 from ..arms import ArmResult, ArmToolkit, _blocked_message, _to_png, _trim
 from ..sandbox import audit_source, blocked_names
 from .config import DuplexConfig
+from .frame_diff import restore_degraded_rgb
 from .perception import CachedSam3Client, encode_image_fast, install_async_step_store
 from .reflex import DuplexController, SlipMonitor, StallMonitor, TurnPreempted
 from .safety import SafetyStack
@@ -336,6 +337,14 @@ def get_live_camera_rgb(
     from views already rendered at the current step, else None.
     """
     backend = getattr(robo, "_backend", None)
+    live_fn = getattr(backend, "latest_camera_rgb", None)
+    if callable(live_fn):
+        try:
+            arr = live_fn(camera, render=render)
+            if arr is not None:
+                return np.asarray(arr)
+        except Exception:
+            pass
     tk = getattr(backend, "toolkit", None)
     if tk is None:
         return None
@@ -438,6 +447,9 @@ def attach_skydive_hooks(
     """
     hooks = InstalledHooks()
     backend = getattr(robo, "_backend", None)
+    custom_attach = getattr(backend, "attach_duplex_hooks", None)
+    if callable(custom_attach):
+        return custom_attach(robo, controller, config)
     tk = getattr(backend, "toolkit", None)
     if tk is None:
         return hooks
@@ -446,22 +458,17 @@ def attach_skydive_hooks(
     tools_before = dict(getattr(tk, "_tools", None) or {})
     if tools_before:
         hooks.undo.append(lambda: tk._tools.update(tools_before))
-    scene = getattr(getattr(tk, "session", None), "scene", None)
+    session_obj = getattr(tk, "session", None)
+    if session_obj is not None:
+        hooks.remember(session_obj, "views", "_skydive_views_hooked")
+    scene = getattr(session_obj, "scene", None)
     if scene is not None:
         hooks.remember(scene, "act", "_skydive_act_hooked")
 
-    # 1. Zero-stall async step recording (replaces sync zlib-6 PNG writes per motion)
-    if config.enable_async_step_io:
-        hooks.async_writer = install_async_step_store(
-            tk,
-            png_compress_level=config.png_compress_level,
-            image_transport_format=config.image_transport_format,
-            jpeg_quality=config.jpeg_quality,
-        )
-
-    # 2. Cached + persistent keep-alive + speculative-prefetch SAM3 client
-    if hasattr(tk, "session") and hasattr(tk, "scene"):
-        # --- LIBERO / LiberoToolkit ---
+    # 1. Cached + persistent keep-alive + speculative-prefetch SAM3 client (installed before async store for prewarm)
+    is_libero = hasattr(tk, "session") and hasattr(tk, "scene")
+    is_robodojo = hasattr(tk, "_primitives") and hasattr(tk, "_tools")
+    if is_libero:
         if config.enable_sam3_cache and getattr(tk.session, "sam3_client", None) is not None:
             if isinstance(tk.session.sam3_client, CachedSam3Client) and tk.session.sam3_client.closed:
                 # a retried attempt: the previous attempt closed its wrapper
@@ -475,9 +482,7 @@ def attach_skydive_hooks(
                 tk.session.sam3_client = hooks.sam3_wrapper
             else:
                 hooks.sam3_wrapper = tk.session.sam3_client
-        _hook_libero_toolkit(tk, robo, controller, config)
-    elif hasattr(tk, "_primitives") and hasattr(tk, "_tools"):
-        # --- RoboDojo / NativeToolkit ---
+    elif is_robodojo:
         if config.enable_sam3_cache and getattr(tk._primitives, "sam3_client", None) is not None:
             if isinstance(tk._primitives.sam3_client, CachedSam3Client) and tk._primitives.sam3_client.closed:
                 # a retried attempt: the previous attempt closed its wrapper
@@ -491,6 +496,33 @@ def attach_skydive_hooks(
                 tk._primitives.sam3_client = hooks.sam3_wrapper
             else:
                 hooks.sam3_wrapper = tk._primitives.sam3_client
+
+    # 2. Zero-stall async step recording + on-demand lazy RTX vision capture
+    ensure_vision_fn = None
+    if is_robodojo and config.enable_lazy_vision:
+        _env = getattr(tk._primitives, "env", None)
+        if callable(getattr(_env, "ensure_vision", None)):
+            def _ensure_vis() -> dict[str, Any]:
+                obs = _env.ensure_vision()
+                tk._primitives._last_obs = obs
+                return obs
+
+            ensure_vision_fn = _ensure_vis
+    prewarm_fn = hooks.sam3_wrapper.prewarm_image if hooks.sam3_wrapper is not None else None
+    if config.enable_async_step_io:
+        hooks.async_writer = install_async_step_store(
+            tk,
+            png_compress_level=config.png_compress_level,
+            image_transport_format=config.image_transport_format,
+            jpeg_quality=config.jpeg_quality,
+            ensure_vision_fn=ensure_vision_fn,
+            prewarm_fn=prewarm_fn,
+        )
+
+    # 3. Attach backend-specific Tier-0 reflexes and motion chunking
+    if is_libero:
+        _hook_libero_toolkit(tk, robo, controller, config)
+    elif is_robodojo:
         _hook_robodojo_toolkit(tk, robo, controller, config)
 
     # 3. Make robo.image() read zero-latency RAM numpy array when AsyncStepImageWriter is active
@@ -523,6 +555,45 @@ def _hook_libero_toolkit(
     orig_move_pose = tk._tools["move_pose"]
     orig_grip = tk._tools["grip"]
     orig_home = tk._tools["home"]
+
+    # Non-privileged quality-gated RGB restoration on session.views() (zero-cost pass-through
+    # on clean renders; denoises/normalizes only when heavy noise or extreme exposure hits)
+    if (
+        getattr(config, "enable_quality_gated_restore", True)
+        and not getattr(session, "_skydive_views_hooked", False)
+    ):
+        orig_session_views = session.views
+
+        def hooked_views(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            views = orig_session_views(*args, **kwargs)
+            if not isinstance(views, dict):
+                return views
+            for cam_name, cam_view in views.items():
+                if not isinstance(cam_view, dict) or cam_view.get("color") is None:
+                    continue
+                if cam_view.get("_pyrua_restored"):
+                    continue
+                clean, info = restore_degraded_rgb(cam_view["color"])
+                if info.get("restored"):
+                    cam_view["color"] = clean
+                    cam_view["_pyrua_restored"] = True
+                    controller.telemetry.record_reflex(
+                        "quality_gated_restore",
+                        camera=cam_name,
+                        actions=info.get("actions"),
+                        sigma=info.get("sigma"),
+                        mean_luma=info.get("mean_luma"),
+                    )
+            return views
+
+        session.views = hooked_views
+        session._skydive_views_hooked = True
+
+    def _invalidate_sam3_cache() -> None:
+        sam3 = getattr(session, "sam3_client", None)
+        cache = getattr(sam3, "_cache", None)
+        if isinstance(cache, dict):
+            cache.clear()
 
     # Intercept `locate` to register non-privileged visual tracking anchors (with exact SAM3 mask!)
     def skydive_locate(
@@ -562,22 +633,89 @@ def _hook_libero_toolkit(
         return res
 
     class _VisualServoReplan(Exception):
-        def __init__(self, new_x: float, new_y: float, delta: tuple[float, float, float]) -> None:
-            self.new_x = new_x
-            self.new_y = new_y
+        def __init__(
+            self,
+            new_xyz: tuple[float, float, float],
+            delta: tuple[float, float, float],
+            delta_yaw_deg: float = 0.0,
+        ) -> None:
+            self.new_xyz = new_xyz
             self.delta = delta
+            self.delta_yaw_deg = float(delta_yaw_deg)
 
     active_motion: dict[str, Any] = {
+        "in_move": False,
         "slip": None,
         "anchor": None,
         "target_xyz": None,
         "cur_xyz": None,
         "step_n": 0,
         "can_replan": False,
+        "inline_servo": False,
+        "live_update": None,
+        "sam3_reacquires_left": 0,
     }
 
-    # Intercept `scene.act` to run full 20 Hz preemption + SlipReflex + VisualServoReflex
-    # WITHOUT breaking `ldt.servo`'s continuous OSC state (`near`, `seen`, `STALL_ACTIONS`)!
+    held_by_grip: dict[str, bool] = {"holding": False}
+
+    def _reacquire_libero(prompt: str) -> dict[str, Any] | None:
+        if active_motion["sam3_reacquires_left"] <= 0:
+            return None
+        active_motion["sam3_reacquires_left"] -= 1
+        _invalidate_sam3_cache()
+        try:
+            res = orig_locate(text_prompt=prompt, camera="cam_head", min_score=0.2)
+        except Exception:
+            return None
+        if res.get("found"):
+            try:
+                view = session.views().get("cam_head") or {}
+                color = view.get("color")
+                if color is not None:
+                    mask = None
+                    sam3 = getattr(session, "sam3_client", None)
+                    peek = getattr(sam3, "peek_cached", None)
+                    if callable(peek):
+                        seg = peek(color, text_prompt=prompt, min_score=0.2)
+                        if seg is not None and getattr(seg, "found", False):
+                            if getattr(seg, "mask", None) is not None:
+                                mask = np.asarray(seg.mask, dtype=bool)
+                    # Refresh anchor appearance template while preserving original center_xyz
+                    # AND shifting origin_mask_xy/z so follow-up delta_xyz stays consistent!
+                    old_anchor = active_motion.get("anchor")
+                    orig_center = old_anchor.center_xyz if old_anchor is not None else None
+                    controller.register_locate(
+                        prompt=prompt,
+                        camera="cam_head",
+                        result=res,
+                        color_rgb=color,
+                        mask=mask,
+                        depth_m=view.get("depth"),
+                        intrinsic=view.get("intrinsic_matrix"),
+                        extrinsic=view.get("extrinsic_matrix"),
+                        step=session.scene.steps,
+                    )
+                    new_anchor = controller.tracker._anchors[-1] if controller.tracker._anchors else None
+                    if new_anchor is not None and orig_center is not None and new_anchor.prompt == prompt:
+                        nxyz = new_anchor.last_xyz
+                        dx_r = nxyz[0] - orig_center[0]
+                        dy_r = nxyz[1] - orig_center[1]
+                        dz_r = nxyz[2] - orig_center[2]
+                        new_anchor.center_xyz = orig_center
+                        if new_anchor.origin_mask_xy is not None:
+                            new_anchor.origin_mask_xy = (
+                                new_anchor.origin_mask_xy[0] - dx_r,
+                                new_anchor.origin_mask_xy[1] - dy_r,
+                            )
+                        if new_anchor.origin_mask_z is not None:
+                            new_anchor.origin_mask_z = new_anchor.origin_mask_z - dz_r
+                        active_motion["anchor"] = new_anchor
+            except Exception:
+                pass
+        return res
+
+    # Intercept `scene.act` to run full 20 Hz preemption + SlipReflex + VisualServoReflex v2 +
+    # Tier-0 SceneChangeMonitor WITHOUT breaking `ldt.servo`'s continuous OSC state!
     scene = session.scene
     if not getattr(scene, "_skydive_act_hooked", False):
         orig_scene_act = scene.act
@@ -601,11 +739,19 @@ def _hook_libero_toolkit(
             # Tier-0 20 Hz SlipReflex on every single native physics step!
             slip_mon = active_motion["slip"]
             if slip_mon is not None:
-                slip_mon.update(opening, tcp_pos)
+                try:
+                    slip_mon.update(opening, tcp_pos)
+                except TurnPreempted:
+                    held_by_grip["holding"] = False
+                    raise
 
-            # Tier-0 VisualServoReflex at configured stride during open-gripper approach
+            # Tier-0 VisualServoReflex v2 + SceneChangeMonitor at configured stride during motion
             anchor = active_motion["anchor"]
-            if anchor is not None and active_motion["can_replan"] and not scene.over():
+            want_servo = anchor is not None and active_motion["can_replan"]
+            want_scene = bool(
+                active_motion["in_move"] and config.enable_scene_change_preempt
+            )
+            if (want_servo or want_scene) and not scene.over():
                 active_motion["step_n"] += 1
                 stride = max(1, int(config.visual_servo_stride))
                 if active_motion["step_n"] % stride == 0:
@@ -615,23 +761,80 @@ def _hook_libero_toolkit(
                         depth = view.get("depth")
                         intr = view.get("intrinsic_matrix")
                         extr = view.get("extrinsic_matrix")
-                        if rgb is not None and depth is not None:
+                        rob_mask_cache: dict[str, Any] = {}
+
+                        def _lazy_robot_mask() -> Any:
+                            if "m" not in rob_mask_cache:
+                                rob_mask_cache["m"] = scene.robot_pixels("cam_head")
+                            return rob_mask_cache["m"]
+
+                        if want_scene and rgb is not None:
+                            controller.check_scene_change(
+                                rgb,
+                                int(scene.steps),
+                                robot_mask_fn=_lazy_robot_mask,
+                            )
+
+                        if want_servo and rgb is not None and depth is not None:
+                            reacq_cb = (
+                                _reacquire_libero
+                                if (
+                                    getattr(config, "enable_warm_sam3_reacquire", True)
+                                    and active_motion["sam3_reacquires_left"] > 0
+                                )
+                                else None
+                            )
                             upd = controller.check_visual_servo(
                                 anchor,
                                 rgb,
                                 depth,
                                 intr,
                                 extr,
-                                robot_mask_fn=lambda: scene.robot_pixels("cam_head"),
+                                robot_mask_fn=_lazy_robot_mask,
+                                reacquire_fn=reacq_cb,
+                                reacquire_min_score=float(
+                                    getattr(config, "warm_sam3_reacquire_min_score", 0.40)
+                                ),
                             )
                             if upd.status == "smooth_drift":
                                 t_xyz = active_motion["target_xyz"]
                                 c_xyz = active_motion["cur_xyz"]
-                                new_tx = t_xyz[0] + upd.delta_xyz[0]
-                                new_ty = t_xyz[1] + upd.delta_xyz[1]
-                                if math.hypot(new_tx - c_xyz[0], new_ty - c_xyz[1]) >= 0.012:
-                                    raise _VisualServoReplan(new_tx, new_ty, upd.delta_xyz)
-                    except (TurnPreempted, _VisualServoReplan):
+                                # Apply velocity lead (#3) on confirmed continuous motion + 4-DoF z/yaw (#4)
+                                lead_dx = (
+                                    (upd.lead_xyz[0] - upd.new_xyz[0])
+                                    if (upd.lead_xyz is not None and upd.new_xyz is not None)
+                                    else 0.0
+                                )
+                                lead_dy = (
+                                    (upd.lead_xyz[1] - upd.new_xyz[1])
+                                    if (upd.lead_xyz is not None and upd.new_xyz is not None)
+                                    else 0.0
+                                )
+                                new_tx = t_xyz[0] + upd.delta_xyz[0] + lead_dx
+                                new_ty = t_xyz[1] + upd.delta_xyz[1] + lead_dy
+                                new_tz = t_xyz[2] + upd.delta_xyz[2]
+                                if (
+                                    math.hypot(new_tx - c_xyz[0], new_ty - c_xyz[1]) >= 0.014
+                                    or abs(new_tz - c_xyz[2]) >= 0.022
+                                    or abs(upd.delta_yaw_deg) >= 12.0
+                                ):
+                                    if active_motion["inline_servo"]:
+                                        # #5 Zero-Stutter: queue live target injection directly into active OSC loop!
+                                        active_motion["live_update"] = (
+                                            (new_tx, new_ty, new_tz),
+                                            upd.delta_xyz,
+                                            upd.delta_yaw_deg,
+                                        )
+                                    else:
+                                        raise _VisualServoReplan(
+                                            (new_tx, new_ty, new_tz),
+                                            upd.delta_xyz,
+                                            upd.delta_yaw_deg,
+                                        )
+                    except TurnPreempted:
+                        _invalidate_sam3_cache()
+                        raise
+                    except _VisualServoReplan:
                         raise
                     except Exception:
                         pass
@@ -639,6 +842,244 @@ def _hook_libero_toolkit(
 
         scene.act = hooked_act
         scene._skydive_act_hooked = True
+
+    def _zero_stutter_move_pose(
+        cur_xyz: list[float],
+        arm: str,
+        gripper: float,
+        pitch: float | None,
+        yaw: float | None,
+        roll: float | None,
+        path: str,
+        slip_mon: SlipMonitor,
+        approaching_anchor: Any,
+        target_xyz: tuple[float, float, float],
+        applied_shift: list[float],
+    ) -> dict[str, Any]:
+        """#5 Zero-stutter 20 Hz OSC servo with live in-place 4-DoF target injection (no controller reset!)."""
+        from ..hosts.libero_scene import rotvec, site_rotation
+
+        err = ldt._arm_error(arm)
+        if err or path not in ("auto", "line", "joint"):
+            return orig_move_pose(
+                xyz=cur_xyz, arm=arm, gripper=gripper, pitch=pitch, yaw=yaw, roll=roll, path=path
+            )
+        grip = ldt._grip_value(session, gripper)
+        q = scene.joints()
+        start = scene.tcp_pose()
+        cur_ang = rk.angles(start[:3, :3])
+        want = tuple(
+            float(v) if v is not None else c for v, c in zip((pitch, yaw, roll), cur_ang, strict=True)
+        )
+        target = ldt._pose(cur_xyz, want)
+        flipped = ldt._pose(cur_xyz, (want[0], want[1], want[2] + 180.0))
+        empty = (
+            scene.opening() >= ldt.OPEN_FOR_HALF_TURN
+            and grip <= 0.0
+            and not (grip == 0.0 and session.grip_command > 0)
+        )
+        options = []
+        first_why: str | None = None
+        for t in (target, flipped) if empty else (target,):
+            ways, joints, taken, why, note, q_goal, goal_p_mat = ldt._plan(session, q, start, t, path)
+            if why is None:
+                travel = float(np.sum(np.abs(np.asarray(q_goal) - q)))
+                options.append((note is not None, travel, ways, joints, taken, t, goal_p_mat, note))
+            elif first_why is None or first_why.startswith("out of reach"):
+                first_why = why
+        if not options:
+            return orig_move_pose(
+                xyz=cur_xyz, arm=arm, gripper=gripper, pitch=pitch, yaw=yaw, roll=roll, path=path
+            )
+        _near, _travel, ways, postures, taken, chosen, goal_mat, note = min(
+            options, key=lambda o: (o[0], o[1])
+        )
+        base_angles = rk.angles(chosen[:3, :3])
+        if chosen is flipped:
+            half = (
+                "took the pose turned half a turn about the pointing direction (the empty "
+                "fingers are interchangeable): yaw / roll read 180 off"
+            )
+            note = f"{note}; {half}" if note else half
+
+        fr = scene.frame
+        osc_path = [
+            (fr.point_libero(c[:3, 3]), fr.rotation_libero(site_rotation(c[:3, :3]))) for c in ways
+        ]
+        goal_p, goal_r = osc_path[-1]
+        near = 0
+        least_p = least_r = math.inf
+        idle = 0
+        seen: list[tuple[float, float, bool]] = []
+        steps = 0
+        outcome = "limit"
+        inline_replans = 0
+        max_inline_replans = 8
+
+        active_motion["in_move"] = True
+        active_motion["inline_servo"] = True
+        active_motion["live_update"] = None
+        active_motion["slip"] = slip_mon if slip_mon.carrying else None
+        active_motion["anchor"] = approaching_anchor
+        active_motion["target_xyz"] = target_xyz
+        active_motion["cur_xyz"] = cur_xyz
+        active_motion["step_n"] = 0
+        active_motion["can_replan"] = True
+        active_motion["sam3_reacquires_left"] = int(getattr(config, "warm_sam3_max_per_move", 2))
+
+        try:
+            while True:
+                if scene.over():
+                    outcome = "over"
+                    break
+                p, r = scene.site_pose_libero()
+                v, w = scene.tcp_velocity()
+                e_goal_p = float(np.linalg.norm(goal_p - p))
+                e_goal_r = float(np.linalg.norm(rotvec(goal_r @ r.T)))
+                at_rest = (
+                    float(np.linalg.norm(v)) < ldt.REST_MPS
+                    and float(np.linalg.norm(w)) < ldt.REST_RADPS
+                )
+                if e_goal_p < ldt.SETTLE_M and e_goal_r < ldt.SETTLE_RAD and at_rest:
+                    outcome = "reached"
+                    break
+                idle = (
+                    0
+                    if (e_goal_p < least_p - ldt.PROGRESS_M or e_goal_r < least_r - ldt.PROGRESS_RAD)
+                    else idle + 1
+                )
+                slow = (
+                    float(np.linalg.norm(v)) < ldt.SLOW_MPS
+                    and float(np.linalg.norm(w)) < ldt.SLOW_RADPS
+                )
+                seen.append((e_goal_p, e_goal_r, slow))
+                if len(seen) > ldt.STALL_ACTIONS:
+                    then_p, then_r, _ = seen[-1 - ldt.STALL_ACTIONS]
+                    held = all(was_slow for _, _, was_slow in seen[-ldt.STALL_ACTIONS :])
+                    if held and e_goal_p > then_p - ldt.PROGRESS_M and e_goal_r > then_r - ldt.PROGRESS_RAD:
+                        outcome = "stopped"
+                        break
+                if idle >= ldt.HELD_ACTIONS:
+                    outcome = "stopped"
+                    break
+                least_p, least_r = min(least_p, e_goal_p), min(least_r, e_goal_r)
+                if steps >= ldt.MAX_MOTION_ACTIONS:
+                    outcome = "limit"
+                    break
+                best, best_d = near, math.inf
+                for j in range(near, len(osc_path)):
+                    d = float(np.linalg.norm(osc_path[j][0] - p)) + 0.1 * float(
+                        np.linalg.norm(rotvec(osc_path[j][1] @ r.T))
+                    )
+                    if d < best_d:
+                        best, best_d = j, d
+                near = best
+                ahead = min(near + ldt.LOOKAHEAD, len(osc_path) - 1)
+                cp, cr = osc_path[ahead]
+                e_p = cp - p
+                e_r = rotvec(cr @ r.T)
+                offsets = np.concatenate(
+                    [
+                        np.clip((e_p - ldt.LEAD_S * v) / ldt.SPAN_M, -1.0, 1.0),
+                        np.clip((e_r - ldt.LEAD_S * w) / ldt.SPAN_RAD, -ldt.ROT_CAP, ldt.ROT_CAP),
+                    ]
+                )
+                posture = None if postures is None else postures[ahead]
+                if not ldt._act(session, offsets, grip, posture):
+                    outcome = "over"
+                    break
+                steps += 1
+
+                # Apply any queued 4-DoF visual-servo update IN-PLACE without breaking OSC momentum!
+                live = active_motion.get("live_update")
+                if live is not None:
+                    active_motion["live_update"] = None
+                    if inline_replans < max_inline_replans:
+                        new_xyz_t, d_xyz, d_yaw = live
+                        new_angles = (base_angles[0], base_angles[1] + float(d_yaw), base_angles[2])
+                        new_t = ldt._pose(new_xyz_t, new_angles)
+                        nw, nj, _, nwhy, _, _, ngoal = ldt._plan(
+                            session, scene.joints(), scene.tcp_pose(), new_t, path
+                        )
+                        if nwhy is None and nw:
+                            osc_path = [
+                                (fr.point_libero(c[:3, 3]), fr.rotation_libero(site_rotation(c[:3, :3])))
+                                for c in nw
+                            ]
+                            goal_p, goal_r = osc_path[-1]
+                            postures = nj
+                            goal_mat = ngoal
+                            chosen = new_t
+                            cur_xyz[0], cur_xyz[1], cur_xyz[2] = new_xyz_t
+                            applied_shift[0], applied_shift[1], applied_shift[2] = d_xyz
+                            near = 0
+                            least_p = least_r = math.inf
+                            idle = 0
+                            seen.clear()
+                            inline_replans += 1
+                            if inline_replans >= max_inline_replans:
+                                active_motion["can_replan"] = False
+                        else:
+                            # Relocated target is unreachable from current posture -> escalate to VLM!
+                            ev = controller.steering.push_reflex(
+                                "target_moved",
+                                f"target relocated to {[round(v, 3) for v in new_xyz_t]} which is unreachable ({nwhy})",
+                                new_xyz=[round(v, 4) for v in new_xyz_t],
+                            )
+                            raise TurnPreempted(ev)
+        finally:
+            active_motion["in_move"] = False
+            active_motion["inline_servo"] = False
+            active_motion["live_update"] = None
+            active_motion["slip"] = None
+            active_motion["anchor"] = None
+            active_motion["can_replan"] = False
+
+        now_pose = scene.tcp_pose()
+        now = ldt._summary(now_pose)
+        dist = float(np.linalg.norm(now_pose[:3, 3] - np.asarray(cur_xyz)))
+        turn = rk.rotation_error(now_pose[:3, :3], chosen[:3, :3])
+        result: dict[str, Any] = {
+            "arm": ldt.ARM,
+            "target_xyz": [round(v, 4) for v in cur_xyz],
+            "target_angles": {
+                "pitch": round(want[0], 1),
+                "yaw": round(want[1], 1),
+                "roll": round(want[2], 1),
+            },
+            "start_xyz": [round(float(v), 4) for v in start[:3, 3]],
+            "steps_used": steps,
+            "path": taken,
+            "final_xyz": now["xyz"],
+            "final_angles": {k: now[k] for k in ("pitch", "yaw", "roll")},
+            "dist_to_target_m": round(dist, 4),
+            "orientation_error_deg": round(turn, 1),
+            "reached": bool(dist <= ldt.ARRIVE_M and turn <= ldt.ARRIVE_DEG),
+            "ik_error": None,
+        }
+        if any(abs(v) > 1e-4 for v in applied_shift):
+            servo_note = (
+                f"visual servo adjusted target by "
+                f"[{applied_shift[0]:+.3f}, {applied_shift[1]:+.3f}, {applied_shift[2]:+.3f}] m to follow moving target"
+            )
+            note = f"{note}; {servo_note}" if note else servo_note
+        if note:
+            result["note"] = note
+        goal_gap = float(np.linalg.norm(now_pose[:3, 3] - goal_mat[:3, 3]))
+        if outcome in ("stopped", "limit") and (
+            goal_gap > ldt.ARRIVE_M or rk.rotation_error(now_pose[:3, :3], goal_mat[:3, :3]) > ldt.ARRIVE_DEG
+        ):
+            result["blocked"] = (
+                f"the motion ran out of its native actions ({ldt.MAX_MOTION_ACTIONS} at most for one move) "
+                f"{goal_gap:.3f} m short of where it was going"
+                if outcome == "limit"
+                else "the arm stopped short of the planned pose: something is in the way"
+            )
+        return result
+
+    # Track explicit held state per arm from set_gripper(CLOSE) so closing an empty wide-open
+    # gripper during move_to never false-triggers SlipMonitor!
+    rd_held_by_grip: dict[str, bool] = {"left": False, "right": False}
 
     def skydive_move_pose(
         xyz: Any,
@@ -652,12 +1093,16 @@ def _hook_libero_toolkit(
         controller.mark_action_started()
         controller.check_preempt()
 
-        # Check if we are carrying an object (for 20 Hz SlipReflex) or approaching a tracked target
+        # Check if we are genuinely carrying an object grasped via set_gripper(CLOSE)
+        # (never treat closing an empty wide-open gripper >=0.90 or brushing a drawer <=0.05 as carry!)
         start_opening = float(scene.opening())
         grip_cmd = ldt._grip_value(session, gripper)
+        if grip_cmd < 0.0:
+            held_by_grip["holding"] = False
         carrying = bool(
-            (grip_cmd > 0.0 or (grip_cmd == 0.0 and session.grip_command > 0.0))
-            and start_opening >= controller.config.slip_carry_min_opening
+            held_by_grip["holding"]
+            and grip_cmd >= 0.0
+            and 0.05 <= start_opening <= 0.88
         )
         slip_mon = SlipMonitor(controller, arm, start_opening, carrying)
 
@@ -668,8 +1113,22 @@ def _hook_libero_toolkit(
                 xyz=xyz, arm=arm, gripper=gripper, pitch=pitch, yaw=yaw, roll=roll, path=path
             )
 
+        cur_tcp = scene.tcp_pose()[:3, 3]
+        xy_travel = math.hypot(target_xyz[0] - float(cur_tcp[0]), target_xyz[1] - float(cur_tcp[1]))
+        is_retreat_or_in_place = xy_travel < 0.035 and target_xyz[2] >= float(cur_tcp[2]) - 0.02
         approaching_anchor = None
-        if not carrying and config.enable_visual_servo_reflex and start_opening > 0.5:
+        if (
+            config.enable_visual_servo_reflex
+            and not is_retreat_or_in_place
+            and (
+                (not carrying and start_opening > 0.5)
+                or (
+                    carrying
+                    and xy_travel >= 0.06
+                    and getattr(config, "enable_receptacle_visual_servo", True)
+                )
+            )
+        ):
             approaching_anchor = controller.tracker.match_target(
                 target_xyz, current_step=scene.steps
             )
@@ -694,11 +1153,35 @@ def _hook_libero_toolkit(
                     cur_xyz[1] = target_xyz[1] + ady
                     applied_shift = [adx, ady, 0.0]
 
+        if config.enable_scene_change_preempt:
+            try:
+                controller.scene_monitor.reset_motion(scene.view("cam_head").get("color"))
+            except Exception:
+                controller.scene_monitor.reset_motion(None)
+
+        # #5 Zero-Stutter Online OSC Target Injection whenever tracking an active target/receptacle!
+        if approaching_anchor is not None and getattr(config, "enable_zero_stutter_servo", True):
+            return _zero_stutter_move_pose(
+                cur_xyz=cur_xyz,
+                arm=arm,
+                gripper=gripper,
+                pitch=pitch,
+                yaw=yaw,
+                roll=roll,
+                path=path,
+                slip_mon=slip_mon,
+                approaching_anchor=approaching_anchor,
+                target_xyz=target_xyz,
+                applied_shift=applied_shift,
+            )
+
         max_replan_rounds = 4
         total_steps = 0
         start_xyz = [round(float(v), 4) for v in scene.tcp_pose()[:3, 3]]
         try:
             for round_idx in range(max_replan_rounds):
+                active_motion["in_move"] = True
+                active_motion["inline_servo"] = False
                 active_motion["slip"] = slip_mon if slip_mon.carrying else None
                 active_motion["anchor"] = approaching_anchor
                 active_motion["target_xyz"] = target_xyz
@@ -706,6 +1189,9 @@ def _hook_libero_toolkit(
                 active_motion["step_n"] = 0
                 active_motion["can_replan"] = (
                     approaching_anchor is not None and round_idx < max_replan_rounds - 1
+                )
+                active_motion["sam3_reacquires_left"] = int(
+                    getattr(config, "warm_sam3_max_per_move", 2)
                 )
                 steps_before_round = int(scene.steps)
                 try:
@@ -720,8 +1206,7 @@ def _hook_libero_toolkit(
                     )
                 except _VisualServoReplan as rep:
                     total_steps += int(scene.steps) - steps_before_round
-                    cur_xyz[0] = rep.new_x
-                    cur_xyz[1] = rep.new_y
+                    cur_xyz[0], cur_xyz[1], cur_xyz[2] = rep.new_xyz
                     applied_shift = list(rep.delta)
                     continue
 
@@ -738,6 +1223,7 @@ def _hook_libero_toolkit(
                         res["note"] = f"{res['note']}; {servo_note}" if res.get("note") else servo_note
                 return res
         finally:
+            active_motion["in_move"] = False
             active_motion["slip"] = None
             active_motion["anchor"] = None
             active_motion["can_replan"] = False
@@ -749,7 +1235,26 @@ def _hook_libero_toolkit(
     def skydive_grip(*args: Any, **kwargs: Any) -> dict[str, Any]:
         controller.mark_action_started()
         controller.check_preempt()
-        return orig_grip(*args, **kwargs)
+        res = orig_grip(*args, **kwargs)
+        try:
+            cmd = float(kwargs.get("gripper", args[1] if len(args) > 1 else 1.0))
+        except Exception:
+            cmd = 0.0
+        if cmd < 0.0:
+            held_by_grip["holding"] = False
+        elif cmd > 0.0:
+            op = float(res.get("opening", scene.opening()))
+            is_hold = bool(res.get("holding", False) and 0.05 <= op <= 0.88)
+            held_by_grip["holding"] = is_hold
+            if is_hold:
+                # Object is now in the robot's hand -> remove its static table anchor so lifting
+                # it never fires a false "target vanished" preempt while keeping receptacle anchors!
+                try:
+                    tcp = scene.tcp_pose()[:3, 3]
+                    controller.tracker.remove_near((float(tcp[0]), float(tcp[1])), radius_m=0.12)
+                except Exception:
+                    pass
+        return res
 
     def skydive_home(*args: Any, **kwargs: Any) -> dict[str, Any]:
         controller.mark_action_started()
@@ -791,6 +1296,24 @@ def _hook_robodojo_toolkit(
     orig_move_pose = tk._tools["move_pose"]
     orig_grip = tk._tools["grip"]
     orig_home = tk._tools["home"]
+    orig_segment = tk._tools.get("segment")
+    orig_back_project = tk._tools.get("back_project")
+    use_lazy_vision = bool(
+        getattr(config, "enable_lazy_vision", True)
+        and callable(getattr(prims.env, "ensure_vision", None))
+    )
+
+    def _ensure_vision() -> dict[str, Any]:
+        if use_lazy_vision:
+            obs = prims.env.ensure_vision()
+            prims._last_obs = obs
+            steps = getattr(tk, "state", None)
+            pend = getattr(steps, "_pending_vision", None)
+            pop_fn = getattr(steps, "_populate_step_vision", None)
+            if isinstance(pend, set) and steps.records and (len(steps.records) - 1) in pend and callable(pop_fn):
+                pop_fn(len(steps.records) - 1, obs)
+            return obs
+        return tools._obs(prims)
 
     # Retrieve start_joints bound in partial(tools.move_pose, prims, start)
     start_joints = getattr(orig_move_pose, "args", (None, None))[1]
@@ -816,14 +1339,20 @@ def _hook_robodojo_toolkit(
     def _step_actions(
         state: dict[str, Any],
         way_chunk: list[tuple[dict[str, Any], dict[str, float | None]]],
+        *,
+        state_only: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any], int]:
-        """Execute 1 or more native actions using ``env.step_chunk`` when available!"""
+        """Execute 1 or more native actions using ``env.step_chunk`` with optional lazy vision!"""
         controller.check_preempt()
         prims._check_cancelled()
         step_chunk_fn = getattr(prims.env, "step_chunk", None)
-        if len(way_chunk) > 1 and callable(step_chunk_fn):
+        want_so = bool(state_only and use_lazy_vision)
+        if callable(step_chunk_fn) and (len(way_chunk) > 1 or want_so):
             actions = [_build_action(state, j, g) for j, g in way_chunk]
-            _obs_step, _r, _d, info = step_chunk_fn(actions)
+            try:
+                _obs_step, _r, _d, info = step_chunk_fn(actions, state_only=want_so)
+            except TypeError:
+                _obs_step, _r, _d, info = step_chunk_fn(actions)
             obs = tools._obs(prims)
             status = (info.get("status") or {}) if isinstance(info, dict) else {}
             controller.telemetry.record_chunk(len(actions))
@@ -841,6 +1370,7 @@ def _hook_robodojo_toolkit(
         text_prompt: str, camera: str = "cam_head", min_score: float = 0.2
     ) -> dict[str, Any]:
         controller.mark_action_started()
+        _ensure_vision()
         res = orig_locate(text_prompt=text_prompt, camera=camera, min_score=min_score)
         if res.get("found") and camera == "cam_head":
             try:
@@ -881,6 +1411,10 @@ def _hook_robodojo_toolkit(
                 pass
         return res
 
+    # Track explicit held state per arm from set_gripper(CLOSE) so closing an empty wide-open
+    # gripper during move_to never false-triggers SlipMonitor!
+    rd_held_by_grip: dict[str, bool] = {"left": False, "right": False}
+
     def skydive_move_pose(
         xyz: Any,
         arm: str = "right",
@@ -918,9 +1452,12 @@ def _hook_robodojo_toolkit(
             and grip != 0.0
             and not (grip is None and tools._closed_last(prims, arm))
         )
+        if grip is not None and grip > 0.0:
+            rd_held_by_grip[arm] = False
         carrying = bool(
-            (grip == 0.0 or (grip is None and tools._closed_last(prims, arm)))
-            and start_opening >= controller.config.slip_carry_min_opening
+            rd_held_by_grip.get(arm, False)
+            and (grip == 0.0 or (grip is None and tools._closed_last(prims, arm)))
+            and 0.05 <= start_opening <= 0.88
         )
         slip_mon = SlipMonitor(controller, arm, start_opening, carrying)
         stall_mon = StallMonitor(controller, arm)
@@ -928,7 +1465,9 @@ def _hook_robodojo_toolkit(
         approaching_anchor = None
         base_xyz = list(xyz_list)
         applied_shift = [0.0, 0.0, 0.0]
-        if empty and config.enable_visual_servo_reflex:
+        xy_travel = math.hypot(xyz_list[0] - float(start[0]), xyz_list[1] - float(start[1]))
+        is_retreat_or_in_place = xy_travel < 0.035 and xyz_list[2] >= float(start[2]) - 0.02
+        if empty and not is_retreat_or_in_place and config.enable_visual_servo_reflex:
             approaching_anchor = controller.tracker.match_target(
                 (xyz_list[0], xyz_list[1], xyz_list[2]),
                 current_step=controller._step_counter,
@@ -1017,21 +1556,106 @@ def _hook_robodojo_toolkit(
         early_stalled = False
         replan_count = 0
         max_replans = 5
+        sam3_reacquires_left = int(getattr(config, "warm_sam3_max_per_move", 2))
         idx = 0
+
+        def _reacquire_robodojo(prompt: str) -> dict[str, Any] | None:
+            nonlocal sam3_reacquires_left, approaching_anchor
+            if sam3_reacquires_left <= 0:
+                return None
+            sam3_reacquires_left -= 1
+            try:
+                _ensure_vision()
+                res = orig_locate(text_prompt=prompt, camera="cam_head", min_score=0.2)
+            except Exception:
+                return None
+            if res.get("found"):
+                try:
+                    obs_r = prims._last_obs or tools._obs(prims)
+                    cam_r = (obs_r.get("vision") or {}).get("cam_head") or {}
+                    if cam_r.get("color") is not None:
+                        orig_c = approaching_anchor.center_xyz if approaching_anchor is not None else None
+                        intr_r = cam_r.get("intrinsic_matrix")
+                        extr_r = tools.extrinsic_of(cam_r)
+                        if intr_r is None or extr_r is None:
+                            from ..hosts import robodojo_sight as _sight
+
+                            _hv = _sight.head_view()
+                            intr_r = [[_hv.fx, 0.0, _hv.cx], [0.0, _hv.fy, _hv.cy], [0.0, 0.0, 1.0]]
+                            extr_r = _hv.pose
+                        controller.register_locate(
+                            prompt=prompt,
+                            camera="cam_head",
+                            result=res,
+                            color_rgb=cam_r["color"],
+                            depth_m=tools.depth_image(cam_r),
+                            intrinsic=intr_r,
+                            extrinsic=extr_r,
+                            step=controller._step_counter,
+                        )
+                        if controller.tracker._anchors and orig_c is not None:
+                            na = controller.tracker._anchors[-1]
+                            if na.prompt == prompt:
+                                nxyz_r = na.last_xyz
+                                dx_r = nxyz_r[0] - orig_c[0]
+                                dy_r = nxyz_r[1] - orig_c[1]
+                                dz_r = nxyz_r[2] - orig_c[2]
+                                na.center_xyz = orig_c
+                                if na.origin_mask_xy is not None:
+                                    na.origin_mask_xy = (
+                                        na.origin_mask_xy[0] - dx_r,
+                                        na.origin_mask_xy[1] - dy_r,
+                                    )
+                                if na.origin_mask_z is not None:
+                                    na.origin_mask_z = na.origin_mask_z - dz_r
+                                approaching_anchor = na
+                except Exception:
+                    pass
+            return res
+
+        def _shift_ways_jacobian(rem_ways: list[list[float]], dxyz: np.ndarray) -> list[list[float]] | None:
+            """#5 Fast (<0.5 ms) local damped Jacobian shift for small smooth drifts (<3.2 cm)."""
+            if not rem_ways:
+                return None
+            q_end = np.asarray(rem_ways[-1], dtype=float)
+            p0 = kin.tcp(kin.fk(arm, q_end))
+            jac = np.zeros((3, len(q_end)), dtype=float)
+            eps = 1e-3
+            for j in range(len(q_end)):
+                qp = q_end.copy()
+                qp[j] += eps
+                jac[:, j] = (kin.tcp(kin.fk(arm, qp)) - p0) / eps
+            jjt = jac @ jac.T + (0.025**2) * np.eye(3)
+            dq = jac.T @ np.linalg.solve(jjt, dxyz)
+            if float(np.max(np.abs(dq))) > 0.25:
+                return None
+            q_check = q_end + dq
+            if float(np.linalg.norm(kin.tcp(kin.fk(arm, q_check)) - (p0 + dxyz))) > 0.005:
+                return None
+            shifted: list[list[float]] = []
+            n_rem = len(rem_ways)
+            for k, w in enumerate(rem_ways):
+                frac = (k + 1) / n_rem
+                qw = np.asarray(w, dtype=float) + dq * frac
+                if kin.clearance_violations(arm, qw):
+                    return None
+                shifted.append(qw.tolist())
+            return shifted
 
         while idx < len(ways):
             rem = len(ways) - idx
-            chunk_n = min(
-                rem,
-                max(
-                    1,
-                    controller.effective_chunk_size(
-                        rem, approaching_target=approaching_anchor is not None
-                    ),
-                ),
-            )
+            if approaching_anchor is not None and rem > 6:
+                chunk_n = min(rem, max(1, min(8, config.transit_chunk_size)))
+                # Only capture full RGB-D if we will actually run visual-servo after this chunk!
+                chunk_so = chunk_n >= rem
+            elif carrying:
+                chunk_n = min(rem, max(1, getattr(config, "carry_chunk_size", 8)))
+                chunk_so = True
+            else:
+                chunk_n = min(rem, max(1, config.transit_chunk_size))
+                chunk_so = True
             batch = [({arm: ways[idx + k]}, {arm: grip}) for k in range(chunk_n)]
-            state, status, used = _step_actions(state, batch)
+            state, status, used = _step_actions(state, batch, state_only=chunk_so)
             steps += used
             idx += chunk_n
             if tools._spent(status):
@@ -1042,13 +1666,18 @@ def _hook_robodojo_toolkit(
             cmd_tcp = tuple(float(v) for v in kin.tcp(kin.fk(arm, ways[idx - 1])))
 
             # Tier-0 SlipReflex
-            slip_mon.update(tools._opening(state, arm), tcp_cur)
+            try:
+                slip_mon.update(tools._opening(state, arm), tcp_cur)
+            except TurnPreempted:
+                rd_held_by_grip[arm] = False
+                raise
 
             # Tier-0 Early StallReflex (stops pushing into obstacles/table!)
             if stall_mon.check(tcp_cur, cmd_tcp):
-                # Freeze at actual joints so arm stops pushing (and sync 1-frame-lagged camera if chunked)
                 if used > 1 and not tools._spent(status):
-                    state, status, used_hold = _step_actions(state, [({arm: q_cur}, {arm: grip})])
+                    state, status, used_hold = _step_actions(
+                        state, [({arm: q_cur}, {arm: grip})], state_only=True
+                    )
                     steps += used_hold
                 early_stalled = True
                 break
@@ -1084,50 +1713,114 @@ def _hook_robodojo_toolkit(
                             intr,
                             extr,
                             robot_mask_fn=lambda: sight.robot_pixels(_view_now, _shown_now),
+                            reacquire_fn=(
+                                _reacquire_robodojo
+                                if (
+                                    getattr(config, "enable_warm_sam3_reacquire", True)
+                                    and sam3_reacquires_left > 0
+                                )
+                                else None
+                            ),
+                            reacquire_min_score=float(
+                                getattr(config, "warm_sam3_reacquire_min_score", 0.40)
+                            ),
                         )
                         if upd.status == "smooth_drift":
+                            lead_dx = (
+                                (upd.lead_xyz[0] - upd.new_xyz[0])
+                                if (upd.lead_xyz is not None and upd.new_xyz is not None)
+                                else 0.0
+                            )
+                            lead_dy = (
+                                (upd.lead_xyz[1] - upd.new_xyz[1])
+                                if (upd.lead_xyz is not None and upd.new_xyz is not None)
+                                else 0.0
+                            )
                             new_xyz = [
-                                base_xyz[0] + upd.delta_xyz[0],
-                                base_xyz[1] + upd.delta_xyz[1],
-                                base_xyz[2],
+                                base_xyz[0] + upd.delta_xyz[0] + lead_dx,
+                                base_xyz[1] + upd.delta_xyz[1] + lead_dy,
+                                base_xyz[2] + upd.delta_xyz[2],
                             ]
-                            if math.hypot(new_xyz[0] - xyz_list[0], new_xyz[1] - xyz_list[1]) >= 0.012:
-                                new_t, _ = tools._target(arm, q_cur, new_xyz, *goal_angles)
-                                new_ways, _, new_why, _ = tools._plan(
-                                    arm, q_cur, new_t, path, start_joints
+                            step_dxyz = np.array(
+                                [
+                                    new_xyz[0] - xyz_list[0],
+                                    new_xyz[1] - xyz_list[1],
+                                    new_xyz[2] - xyz_list[2],
+                                ],
+                                dtype=float,
+                            )
+                            step_norm = float(np.linalg.norm(step_dxyz))
+                            if step_norm >= 0.012 or abs(upd.delta_yaw_deg) >= 8.0:
+                                # #5 Try fast local damped Jacobian shift for small smooth drifts first!
+                                jac_ways = (
+                                    _shift_ways_jacobian(ways[idx:], step_dxyz)
+                                    if (
+                                        getattr(config, "enable_zero_stutter_servo", True)
+                                        and step_norm < 0.032
+                                        and abs(upd.delta_yaw_deg) < 8.0
+                                    )
+                                    else None
                                 )
-                                if new_why is None and new_ways:
-                                    ways = new_ways
+                                if jac_ways is not None:
+                                    ways = jac_ways
                                     idx = 0
-                                    goal = new_t
                                     xyz_list = new_xyz
+                                    goal, _ = tools._target(arm, q_cur, new_xyz, *goal_angles)
                                     applied_shift = list(upd.delta_xyz)
                                     replan_count += 1
+                                else:
+                                    ang_upd = (
+                                        goal_angles[0],
+                                        goal_angles[1] + float(upd.delta_yaw_deg),
+                                        goal_angles[2],
+                                    )
+                                    new_t, _ = tools._target(arm, q_cur, new_xyz, *ang_upd)
+                                    new_ways, _, new_why, _ = tools._plan(
+                                        arm, q_cur, new_t, path, start_joints
+                                    )
+                                    if new_why is None and new_ways:
+                                        ways = new_ways
+                                        idx = 0
+                                        goal = new_t
+                                        xyz_list = new_xyz
+                                        applied_shift = list(upd.delta_xyz)
+                                        replan_count += 1
                 except TurnPreempted:
                     raise
                 except Exception:
                     pass
 
         final_q = ways[-1]
+        is_air_transit = bool(empty and xyz_list[2] >= kin.TABLE_Z + 0.08)
+        settle_pos_tol = 0.008 if is_air_transit else 0.005
+        settle_rot_tol = 3.5 if is_air_transit else 2.0
         if not early_stalled:
-            for _ in range(tools.SETTLE_ACTIONS):
+            settle_rem = tools.SETTLE_ACTIONS
+            while settle_rem > 0:
                 if tools._spent(status):
                     break
                 q_cur = tools._joints(state, arm)
                 err_q = max(abs(a - b) for a, b in zip(q_cur, final_q, strict=True))
-                if err_q < 0.01:
+                if err_q < (0.018 if is_air_transit else 0.01):
                     break
-                # Also break early if TCP already arrived within tighter 5 mm & 2 deg
                 cur_fk = kin.fk(arm, q_cur)
                 if (
-                    float(np.linalg.norm(kin.tcp(cur_fk) - np.asarray(xyz_list))) < 0.005
-                    and kin.rotation_error(cur_fk[:3, :3], goal[:3, :3]) < 2.0
+                    float(np.linalg.norm(kin.tcp(cur_fk) - np.asarray(xyz_list))) < settle_pos_tol
+                    and kin.rotation_error(cur_fk[:3, :3], goal[:3, :3]) < settle_rot_tol
                 ):
                     break
-                state, status, used = _step_actions(state, [({arm: final_q}, {arm: grip})])
+                sn = min(settle_rem, 3 if err_q > 0.04 else (2 if err_q > 0.02 else 1))
+                state, status, used = _step_actions(
+                    state, [({arm: final_q}, {arm: grip}) for _ in range(sn)], state_only=True
+                )
                 steps += used
+                settle_rem -= used
                 tcp_cur = tuple(float(v) for v in kin.tcp(kin.fk(arm, tools._joints(state, arm))))
-                slip_mon.update(tools._opening(state, arm), tcp_cur)
+                try:
+                    slip_mon.update(tools._opening(state, arm), tcp_cur)
+                except TurnPreempted:
+                    rd_held_by_grip[arm] = False
+                    raise
                 if stall_mon.check(tcp_cur, tuple(float(v) for v in kin.tcp(kin.fk(arm, final_q)))):
                     early_stalled = True
                     break
@@ -1199,9 +1892,9 @@ def _hook_robodojo_toolkit(
                     fways = tools._followable(q, ways)
                     idx = 0
                     while idx < len(fways) and not tools._spent(status):
-                        cn = min(config.transit_chunk_size, len(fways) - idx)
+                        cn = min(max(config.transit_chunk_size, 12), len(fways) - idx)
                         state, status, used = _step_actions(
-                            state, [({name: fways[idx + k]}, {}) for k in range(cn)]
+                            state, [({name: fways[idx + k]}, {}) for k in range(cn)], state_only=True
                         )
                         steps_used += used
                         idx += cn
@@ -1213,11 +1906,12 @@ def _hook_robodojo_toolkit(
         error = error_of(state)
         swing = 0
         while error > tol and swing < max_steps and not tools._spent(status):
-            # Estimate steps needed from max joint gap (~0.2 rad/step); chunk conservatively
-            est = max(1, int(error / 0.22))
-            cn = min(config.transit_chunk_size, max_steps - swing, est)
+            est = max(1, int(error / 0.20))
+            cn = min(max(config.transit_chunk_size, 12), max_steps - swing, est)
             target_j = {name: start_joints[name] for name in arms}
-            state, status, used = _step_actions(state, [(target_j, {}) for _ in range(cn)])
+            state, status, used = _step_actions(
+                state, [(target_j, {}) for _ in range(cn)], state_only=True
+            )
             steps_used += used
             swing += used
             error = error_of(state)
@@ -1231,15 +1925,89 @@ def _hook_robodojo_toolkit(
             out["lifted_m"] = lifted
         return out
 
-    def skydive_grip(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    def skydive_grip(
+        arm: str = "right",
+        gripper: Any = 1,
+        opening: float | None = None,
+    ) -> dict[str, Any]:
         controller.mark_action_started()
         controller.check_preempt()
-        return orig_grip(*args, **kwargs)
+        if config.transit_chunk_size <= 1 and not use_lazy_vision:
+            return orig_grip(arm=arm, gripper=gripper, opening=opening)
+        if arm not in tools.ARMS:
+            return {"error": "arm must be 'left' or 'right'"}
+        command = tools._command(gripper)
+        if command is None:
+            return {"error": "gripper must be 1 (close) or -1 (open)"}
+        if opening is not None:
+            try:
+                opening = float(opening)
+            except (TypeError, ValueError):
+                return {"error": "opening must be a number between 0 and 1"}
+            if command < 0.5 or not 0.0 < opening <= 1.0:
+                return {"error": "opening is for an open command, between 0 (excluded) and 1"}
+            command = opening
+        state = tools._obs(prims)["state"]
+        hold = {a: tools._joints(state, a) for a in tools.ARMS}
+        before = tools._opening(state, arm)
+        steps = 0
+        status: dict[str, Any] = {}
+        last = before
+        # Fast chunked gripper stroke with state_only (~20x less render overhead, identical opening)
+        bursts = (5, 2, 2, 1) if command == 0.0 else (4, 2, 2, 2)
+        for burst in bursts:
+            if steps >= tools.GRIP_MAX_ACTIONS or tools._spent(status):
+                break
+            bn = min(burst, tools.GRIP_MAX_ACTIONS - steps)
+            state, status, used = _step_actions(
+                state, [(hold, {arm: command}) for _ in range(bn)], state_only=True
+            )
+            steps += used
+            now = tools._opening(state, arm)
+            if abs(now - last) < tools.GRIP_STILL:
+                break
+            last = now
+        measured = tools._opening(state, arm)
+        closing = command == 0.0
+        holding = bool(closing and measured > tools.HOLD_MIN_OPENING)
+        if not closing:
+            rd_held_by_grip[arm] = False
+        else:
+            is_hold = bool(holding and 0.05 <= measured <= 0.88)
+            rd_held_by_grip[arm] = is_hold
+            if is_hold:
+                try:
+                    tcp_g = kin.tcp(kin.fk(arm, tools._joints(state, arm)))
+                    controller.tracker.remove_near((float(tcp_g[0]), float(tcp_g[1])), radius_m=0.12)
+                except Exception:
+                    pass
+        width = tools.GRIP_ZERO_M + tools.GRIP_SPAN_M * measured if holding else 0.0
+        return {
+            "arm": arm,
+            "gripper": "closed" if closing else "open",
+            "opening": round(measured, 3),
+            "opening_before": round(before, 3),
+            "holding": holding,
+            "width_m": round(width, 4) if closing else None,
+            "steps_used": steps,
+            "status": {k: status[k] for k in ("step", "step_limit") if k in status},
+        }
 
     tk._tools["locate"] = skydive_locate
     tk._tools["move_pose"] = skydive_move_pose
     tk._tools["grip"] = skydive_grip
     tk._tools["home"] = skydive_home
+    if callable(orig_segment):
+        def skydive_segment(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            controller.mark_action_started()
+            _ensure_vision()
+            return orig_segment(*args, **kwargs)
+        tk._tools["segment"] = skydive_segment
+    if callable(orig_back_project):
+        def skydive_back_project(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            _ensure_vision()
+            return orig_back_project(*args, **kwargs)
+        tk._tools["back_project"] = skydive_back_project
 
     orig_exec = tk.execute_tool
 
@@ -1248,7 +2016,7 @@ def _hook_robodojo_toolkit(
             return orig_exec(name, input_dict)
         except TurnPreempted:
             try:
-                obs = tools._obs(prims)
+                obs = _ensure_vision()
                 tk.state.record(obs, tk._status())
             except Exception:
                 pass

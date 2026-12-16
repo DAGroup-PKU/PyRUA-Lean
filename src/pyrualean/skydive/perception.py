@@ -218,6 +218,25 @@ class CachedSam3Client:
             while len(self._cache) > self._max_cache:
                 self._cache.popitem(last=False)
 
+    def prewarm_image(self, image: Any) -> None:
+        """Asynchronously pre-compute SAM3's ViT image encoder backbone during LLM TTFT."""
+        prewarm = getattr(self._inner, "prewarm", None)
+        if not self._enable_cache or not callable(prewarm) or image is None:
+            return
+        arr = np.array(image, copy=True)
+
+        def _run() -> None:
+            try:
+                with self._local_gpu_lock:
+                    prewarm(arr)
+            except Exception:
+                pass
+
+        try:
+            self._executor.submit(_run)
+        except Exception:
+            pass
+
     def prefetch(self, image: Any, *, text_prompt: str, min_score: float = 0.2) -> bool:
         """Fire a non-blocking speculative SAM3 segmentation on ``image`` + ``text_prompt``."""
         if not self._enable_cache or self._inner is None:
@@ -419,12 +438,14 @@ def install_async_step_store(
     png_compress_level: int = 1,
     image_transport_format: str = "png",
     jpeg_quality: int = 92,
+    ensure_vision_fn: Any = None,
+    prewarm_fn: Any = None,
 ) -> AsyncStepImageWriter | None:
     """Attach zero-stall in-memory + async disk recording to a ``NativeToolkit`` or ``LiberoToolkit``.
 
     Preserves 100% compatibility with ``Steps.record()``, ``Steps.load_bytes()``, and
     ``Steps.artifact_path()`` while removing synchronous zlib-6 PNG compression from the
-    motion critical path.
+    motion critical path and supporting on-demand lazy RTX vision capture.
     """
     steps = getattr(toolkit, "state", None)
     if steps is None or not hasattr(steps, "record") or not hasattr(steps, "load_bytes"):
@@ -438,32 +459,79 @@ def install_async_step_store(
 
     writer = AsyncStepImageWriter(png_compress_level=png_compress_level)
     steps._skydive_async_writer = writer
+    pending_vision: set[int] = set()
+    last_cameras: dict[str, Any] = {}
+    if steps.records:
+        last_cameras = dict(steps.records[-1].get("cameras") or {})
 
-    def fast_record(obs: dict[str, Any], status: dict[str, Any]) -> int:
-        step = len(steps.records)
-        folder = steps.root / f"{step:04d}"
-        folder.mkdir(exist_ok=True)
-        for name, cam in (obs.get("vision") or {}).items():
-            color = (cam or {}).get("color")
-            if color is not None:
-                fname = f"{name}.png"
-                writer.put(step, fname, folder / fname, color)
-        try:
-            spent = int(status.get("step", 0)) >= int(status.get("step_limit", 1 << 30))
-        except (TypeError, ValueError):
-            spent = False
-        cameras = {}
+    def _extract_cameras(obs: dict[str, Any]) -> dict[str, Any]:
+        cams: dict[str, Any] = {}
         for name, cam in (obs.get("vision") or {}).items():
             cam = cam or {}
             pose = tools.extrinsic_of(cam)
             if cam.get("intrinsic_matrix") is None and pose is None:
                 continue
-            cameras[name] = {
+            cams[name] = {
                 "shape": _plain(cam.get("shape")),
                 "has_depth": tools.depth_image(cam) is not None,
                 "intrinsic_matrix": _plain(cam.get("intrinsic_matrix")),
                 "extrinsic_matrix": _plain(pose),
             }
+        return cams
+
+    def _populate_step_vision(idx: int, obs: dict[str, Any]) -> None:
+        nonlocal last_cameras
+        folder = steps.root / f"{idx:04d}"
+        folder.mkdir(exist_ok=True)
+        head_rgb = None
+        for name, cam in (obs.get("vision") or {}).items():
+            color = (cam or {}).get("color")
+            if color is not None:
+                fname = f"{name}.png"
+                writer.put(idx, fname, folder / fname, color)
+                if name == "cam_head":
+                    head_rgb = color
+        cams = _extract_cameras(obs)
+        if cams:
+            last_cameras = cams
+            if 0 <= idx < len(steps.records):
+                steps.records[idx]["cameras"] = cams
+        pending_vision.discard(idx)
+        if head_rgb is not None and callable(prewarm_fn):
+            try:
+                prewarm_fn(head_rgb)
+            except Exception:
+                pass
+
+    def _materialize_if_pending(idx: int) -> None:
+        if idx not in pending_vision or not callable(ensure_vision_fn):
+            return
+        obs = ensure_vision_fn()
+        if isinstance(obs, dict) and (obs.get("vision") or {}):
+            _populate_step_vision(idx, obs)
+
+    def fast_record(obs: dict[str, Any], status: dict[str, Any]) -> int:
+        nonlocal last_cameras
+        step = len(steps.records)
+        folder = steps.root / f"{step:04d}"
+        folder.mkdir(exist_ok=True)
+        vision = obs.get("vision") or {}
+        if vision:
+            for name, cam in vision.items():
+                color = (cam or {}).get("color")
+                if color is not None:
+                    fname = f"{name}.png"
+                    writer.put(step, fname, folder / fname, color)
+            cameras = _extract_cameras(obs)
+            if cameras:
+                last_cameras = cameras
+        else:
+            pending_vision.add(step)
+            cameras = dict(last_cameras)
+        try:
+            spent = int(status.get("step", 0)) >= int(status.get("step_limit", 1 << 30))
+        except (TypeError, ValueError):
+            spent = False
         steps.records.append(
             {
                 "state": _plain(obs.get("state") or {}),
@@ -476,6 +544,7 @@ def install_async_step_store(
 
     def fast_load_bytes(name: str, step: int = -1) -> bytes:
         idx = steps.index(step)
+        _materialize_if_pending(idx)
         path = steps.root / f"{idx:04d}" / name
         return writer.get_bytes(
             idx, name, path, fmt=image_transport_format, jpeg_quality=jpeg_quality
@@ -483,9 +552,12 @@ def install_async_step_store(
 
     def fast_load_rgb(name: str, step: int = -1) -> np.ndarray | None:
         idx = steps.index(step)
+        _materialize_if_pending(idx)
         return writer.get_rgb(idx, name)
 
     steps.record = fast_record
     steps.load_bytes = fast_load_bytes
     steps.load_rgb = fast_load_rgb
+    steps._populate_step_vision = _populate_step_vision
+    steps._pending_vision = pending_vision
     return writer

@@ -35,14 +35,34 @@ class DuplexConfig:
     enable_slip_reflex: bool = True
     enable_stall_reflex: bool = True
     enable_visual_servo_reflex: bool = True
-    # RoboDojo XPolicyLab 5 Hz transit micro-chunking (1 = disabled / release single-step)
-    transit_chunk_size: int = 3
+    # RoboDojo XPolicyLab transit micro-chunking (1 = disabled / release single-step)
+    transit_chunk_size: int = 16
+    # Chunk size when carrying a held object (preserves SlipMonitor responsiveness)
+    carry_chunk_size: int = 8
+    # Lazy on-demand RTX vision capture on RoboDojo (state-only during blind motion, full RGB-D on demand)
+    enable_lazy_vision: bool = True
     # Minimum waypoints remaining before switching back to single-step precision
     precision_tail_steps: int = 2
     # Visual servo cadence (check every N native steps during approaching move_to; 4 -> 5 Hz at 20 Hz)
     visual_servo_stride: int = 4
     visual_servo_smooth_min_m: float = 0.018
     visual_servo_jump_m: float = 0.095
+    # Track both target (empty grasp) and goal receptacle (while carrying) via 5 Hz visual servo
+    enable_receptacle_visual_servo: bool = True
+    # VisualServo v2 (#1-#5): Warm SAM3 ~100ms zero-LLM re-acquisition, depth+gradient multiscale,
+    # velocity lead interception, 4-DoF (x,y,z,yaw) tracking, and zero-stutter online OSC injection
+    enable_warm_sam3_reacquire: bool = True
+    warm_sam3_reacquire_min_score: float = 0.40
+    warm_sam3_max_per_move: int = 2
+    enable_depth_multiscale_track: bool = True
+    enable_velocity_lead: bool = True
+    velocity_lead_max_s: float = 0.28
+    enable_4dof_track: bool = True
+    enable_zero_stutter_servo: bool = True
+    # Tier-0 non-robot mid-motion sudden scene-change preemption (catches relocations, obstacles, camera/light shifts)
+    enable_scene_change_preempt: bool = True
+    # Non-privileged quality-gated visual restoration (denoising / exposure normalization only when severely degraded)
+    enable_quality_gated_restore: bool = True
 
     # --- Frame-diff gating & compact state projection ---
     enable_frame_diff_gate: bool = True

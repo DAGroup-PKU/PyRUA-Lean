@@ -85,6 +85,8 @@ class Bridge:
         self._over: dict[str, Any] | None = None
         self._status: dict[str, Any] = {}
         self._pictured: Any = None
+        self._vision_stale: bool = False
+        self._lazy_vision_supported: bool = False
         self.resets = 0
 
     # -- the evaluation client's side (the policy server calls these) -------------------------
@@ -96,15 +98,21 @@ class Bridge:
 
     def update_obs(self, obs: dict[str, Any]) -> None:
         with self._cv:
-            info = (obs.get("additional_info") or {}).get(STATUS_KEY)
+            add_info = obs.get("additional_info") or {}
+            info = add_info.get(STATUS_KEY)
             if isinstance(info, dict):
                 self._status = dict(info)
-            # An older RoboDojo client hands out the frame rendered before the current
-            # physics state: its pictures are of the robot as the previous observation's
-            # state has it (a wrist camera's picture fits that end-effector pose to a
-            # millimetre, and the current one only while the arm stands still).  deploy.py
-            # says which client this is; a current one's pictures show the state they come with.
+            if add_info.get("pyrualean_lazy_vision"):
+                self._lazy_vision_supported = True
+            vision_skipped = bool(add_info.get("pyrualean_vision_skipped"))
+            self._vision_stale = vision_skipped
             state = obs.get("state")
+            if vision_skipped:
+                obs["image_state"] = state
+                self._obs = obs
+                self._serial += 1
+                self._cv.notify_all()
+                return
             poses = {
                 name: cam.get(key)
                 for name, cam in (obs.get("vision") or {}).items()
@@ -190,20 +198,31 @@ class Bridge:
         """Have the client take one native action; returns the observation that follows."""
         return self.step_chunk([action], timeout_s=timeout_s)
 
-    def step_chunk(self, actions: list[dict[str, Any]], timeout_s: float = 600.0) -> dict[str, Any]:
+    def step_chunk(
+        self,
+        actions: list[dict[str, Any]],
+        timeout_s: float = 600.0,
+        *,
+        state_only: bool = False,
+    ) -> dict[str, Any]:
         """Have the client execute a small chunk of native actions in one WebSocket round-trip.
 
         Uses ``deploy.py``'s native ``for action in actions: TASK_ENV.take_action(action)``
-        loop, which checks ``is_episode_end()`` after every individual action.
+        loop, which checks ``is_episode_end()`` after every individual action. When ``state_only``
+        is requested on a lazy-vision client, skips RTX camera capture & 10 MB transfer until
+        :meth:`ensure_vision` is called.
         """
         if not actions:
             return self.get_obs()
+        payload = list(actions)
+        if state_only and self._lazy_vision_supported:
+            payload.append({"pyrualean": "state_only"})
         deadline = time.monotonic() + timeout_s
         with self._cv:
             if self._over is not None or self._finished or self._status.get("over"):
                 raise EpisodeOver("the episode is over")
             before = self._serial
-            self._action = list(actions)
+            self._action = payload
             self._cv.notify_all()
             while self._serial == before and self._over is None:
                 left = deadline - time.monotonic()
@@ -213,6 +232,28 @@ class Bridge:
                 self._cv.wait(min(left, 2.0))
             if self._serial == before:
                 raise EpisodeOver("the episode ended on this action")
+            assert self._obs is not None
+            return self._obs
+
+    def ensure_vision(self, timeout_s: float = 600.0) -> dict[str, Any]:
+        """Ensure ``self._obs`` holds fresh RTX RGB-D vision frames at the current physics state."""
+        with self._cv:
+            if self._obs is not None and not self._vision_stale:
+                return self._obs
+            if self._over is not None or self._finished or self._status.get("over"):
+                if self._obs is not None:
+                    return self._obs
+                raise EpisodeOver("the episode is over")
+            before = self._serial
+            self._action = [{"pyrualean": "capture_obs"}]
+            self._cv.notify_all()
+            deadline = time.monotonic() + timeout_s
+            while self._serial == before and self._over is None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    self._action = None
+                    raise TimeoutError(f"capture_obs timed out after {timeout_s:.0f} s")
+                self._cv.wait(min(left, 2.0))
             assert self._obs is not None
             return self._obs
 
@@ -273,14 +314,17 @@ class BridgeEnv:
         return obs, 0.0, done, {"status": self.bridge.status()}
 
     def step_chunk(
-        self, actions: list[dict[str, Any]]
+        self, actions: list[dict[str, Any]], *, state_only: bool = False
     ) -> tuple[dict[str, Any], float, bool, dict[str, Any]]:
         try:
-            obs = self.bridge.step_chunk(actions)
+            obs = self.bridge.step_chunk(actions, state_only=state_only)
             done = False
         except EpisodeOver:
             obs, done = self.bridge.get_obs(), True
         return obs, 0.0, done, {"status": self.bridge.status()}
+
+    def ensure_vision(self) -> dict[str, Any]:
+        return self.bridge.ensure_vision()
 
     def episode_over(self) -> bool:
         """The client has ended the episode: it reported its verdict, or (the ``finish`` protocol)

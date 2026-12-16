@@ -34,6 +34,7 @@ record goes into ``result.json`` by :mod:`pyrualean.play`.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import random
@@ -71,6 +72,113 @@ FATAL_RATE_LIMIT_CODES = frozenset({"insufficient_quota"})
 DEFAULT_TIMEOUT_S = float(os.environ.get("PYRUALEAN_OPENAI_TIMEOUT_S", "900"))
 #: Reminders sent when the model replies without a tool call before the episode is over.
 DEFAULT_NUDGES = 2
+
+#: Supported chat-completions wire protocols: ``qwen`` (default, raw XML in text) or
+#: ``openai_tools`` (standard OpenAI structured ``tool_calls`` + ``role="tool"`` results).
+API_PROTOCOLS: tuple[str, ...] = ("qwen", "openai_tools")
+#: Qwen / SGLang-only request keys stripped when talking to OpenAI-compatible APIs.
+_QWEN_ONLY_BODY_KEYS = frozenset({"top_k", "separate_reasoning", "chat_template_kwargs"})
+
+#: Approximate per-1M-token USD pricing table for cost-audit telemetry (input, cached_input, output).
+_MODEL_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
+    "gpt-6.3-astra": (8.0, 0.40, 40.0),
+    "gpt-6.2-astra": (8.0, 0.40, 40.0),
+    "gpt-6-astra": (8.0, 0.40, 40.0),
+    "gpt-6.2-sol": (2.0, 0.20, 12.0),
+    "gpt-6-sol": (2.0, 0.20, 12.0),
+    "gpt-6.1-terra": (5.0, 0.50, 25.0),
+    "gpt-6-luna": (0.5, 0.05, 3.0),
+}
+
+
+def normalize_api_protocol(protocol: str | None = None) -> str:
+    """Resolve and validate ``api_protocol`` (defaults to ``PYRUALEAN_API_PROTOCOL`` or ``qwen``)."""
+    raw = protocol if protocol is not None else os.environ.get("PYRUALEAN_API_PROTOCOL", "qwen")
+    value = str(raw or "qwen").strip().lower()
+    if value not in API_PROTOCOLS:
+        raise ValueError(f"unknown api_protocol {value!r}; expected one of {API_PROTOCOLS}")
+    return value
+
+
+def normalize_reasoning_effort(effort: str | None = None) -> str | None:
+    """Resolve optional ``reasoning_effort`` (e.g. ``low``, ``medium``, ``high``, ``xhigh``)."""
+    raw = effort if effort is not None else os.environ.get("PYRUALEAN_REASONING_EFFORT")
+    if raw is None:
+        return None
+    value = str(raw).strip().lower()
+    if not value or value == "none":
+        return None
+    return value
+
+
+def estimate_api_cost_usd(
+    model: str,
+    *,
+    input_tokens: int = 0,
+    cached_input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> float | None:
+    """Estimate USD cost for known hosted API models (``None`` for local/unknown models)."""
+    key = str(model or "").strip().lower()
+    pricing = _MODEL_PRICING_PER_M.get(key)
+    if pricing is None:
+        for prefix, rates in _MODEL_PRICING_PER_M.items():
+            if key.startswith(prefix):
+                pricing = rates
+                break
+    if pricing is None:
+        return None
+    in_rate, cache_rate, out_rate = pricing
+    cached = max(0, min(int(cached_input_tokens), int(input_tokens)))
+    uncached = max(0, int(input_tokens) - cached)
+    out = max(0, int(output_tokens))
+    return round((uncached * in_rate + cached * cache_rate + out * out_rate) / 1_000_000.0, 6)
+
+
+def default_prompt_cache_key(prompt_text: str, *, model: str = "") -> str:
+    """Derive a stable prefix cache key from Turn-0 static contract + API reference (~6.2K tok).
+
+    OpenAI / HexaFuture route requests sharing ``prompt_cache_key`` to the same KV prefix shard,
+    unlocking 85-97% ``cached_tokens`` both across turns within an episode AND on Turn 1 across
+    consecutive episodes (20x input discount).
+    """
+    env_override = os.environ.get("PYRUALEAN_PROMPT_CACHE_KEY")
+    if env_override is not None:
+        return env_override.strip()
+    digest = hashlib.sha256(f"{model}\n{prompt_text[:4000]}".encode("utf-8")).hexdigest()[:16]
+    return f"pyrua-{digest}"
+
+
+def build_openai_tools_body(
+    *,
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    temperature: float | None,
+    max_tokens: int | None,
+    extra_body: dict[str, Any] | None,
+    reasoning_effort: str | None,
+    prompt_cache_key: str | None = None,
+) -> dict[str, Any]:
+    """Build a clean OpenAI Chat Completions request body for ``api_protocol="openai_tools"``."""
+    body: dict[str, Any] = {"model": model, "messages": messages, "tools": tools}
+    if extra_body:
+        for key, value in extra_body.items():
+            if key in _QWEN_ONLY_BODY_KEYS:
+                continue
+            if reasoning_effort and key in ("temperature", "top_p"):
+                continue
+            body[key] = value
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
+    elif temperature is not None:
+        body["temperature"] = temperature
+    if max_tokens:
+        body["max_completion_tokens"] = max_tokens
+    if prompt_cache_key and "prompt_cache_key" not in body:
+        body["prompt_cache_key"] = prompt_cache_key
+    return body
+
 
 #: ``post(url, json_body, timeout_s) -> (status_code, parsed_json_or_text)``.
 Transport = Callable[[str, dict[str, Any], float], tuple[int, Any]]
@@ -193,6 +301,29 @@ class _Transcript:
         )
         self.messages.append({"role": "user", "content": sent})
         self.recorded.append({"role": "user", "content": recorded})
+
+    def add_openai_tool_results(
+        self, results: list[tuple[str, str, list[tuple[str, bytes]]]]
+    ) -> None:
+        """Append OpenAI ``role="tool"`` results (1:1 per ``tool_call_id``) plus optional images.
+
+        OpenAI Chat Completions ``tool`` messages accept string ``content`` only, so any camera /
+        ``display`` images returned by the step are attached in one immediately following ``user``
+        message (leaving ``tool_call_id`` pairing 100% intact).
+        """
+        attached_images: list[tuple[str, bytes]] = []
+        for call_id, text, images in results:
+            msg = {"role": "tool", "tool_call_id": call_id, "content": text}
+            self.messages.append(msg)
+            self.recorded.append(dict(msg))
+            if images:
+                attached_images.extend(images)
+        if attached_images:
+            labels = ", ".join(name for name, _ in attached_images)
+            self.add(
+                {"role": "user", "content": f"Attached images from the tool call(s) above: {labels}"},
+                attached_images,
+            )
 
 
 def _usage_fields(usage: dict[str, Any] | None) -> dict[str, int]:
@@ -327,6 +458,9 @@ def run_openai_agent(
     thinking: bool = True,
     stop_on_success: bool | None = None,
     episode_end: str = "finish",
+    api_protocol: str | None = None,
+    reasoning_effort: str | None = None,
+    prompt_cache_key: str | None = None,
 ) -> dict[str, Any]:
     """Run one episode's agent loop; returns the ``generation`` record.
 
@@ -353,6 +487,19 @@ def run_openai_agent(
     budget, and the loop ends; the episode is judged on the scene as it was left.
     """
 
+    protocol = normalize_api_protocol(api_protocol)
+    effort = normalize_reasoning_effort(reasoning_effort)
+    is_openai_tools = protocol == "openai_tools"
+    eff_cache_key = (
+        (
+            prompt_cache_key
+            if prompt_cache_key is not None
+            else default_prompt_cache_key(prompt_text, model=model)
+        )
+        if is_openai_tools
+        else None
+    )
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     events_path = out_dir / "openai_events.jsonl"
@@ -365,7 +512,8 @@ def run_openai_agent(
     mode = os.environ.get("PYRUA_REUSE_RESPONSES", "auto")
     hosted = url == "https://pyrua-coder-api.pku-dagroup.com/v1/chat/completions"
     reuse = (
-        (mode == "1" or (mode == "auto" and hosted))
+        not is_openai_tools
+        and (mode == "1" or (mode == "auto" and hosted))
         and not thinking
         and not (extra_body or {}).get("stream")
         and (extra_body or {}).get("n", 1) == 1
@@ -486,26 +634,38 @@ def run_openai_agent(
         """One chat request with retries; ``None`` when the provider is down for good."""
 
         nonlocal requests, previous_id
-        body: dict[str, Any] = {"model": model, "messages": transcript.messages, "tools": tools}
-        if temperature is not None:
-            body["temperature"] = temperature
-        if max_tokens:  # 0 / None: do not send the field at all (o-series reject max_tokens)
-            body["max_tokens"] = max_tokens
-        if extra_body:
-            body.update(extra_body)
-        # The raw reply, so the runtime cuts it with the training rule (qwen_layout.split_reply) instead
-        # of the server's: SGLang's --reasoning-parser qwen3 closes an open think block at a <tool_call>
-        # and the call runs, where training treats the reply as still thinking.  SGLang honours this
-        # per request; servers that do not are detected from the reply.
-        body.setdefault("separate_reasoning", False)
-        if not thinking:
-            # the template's switch (SGLang and vLLM forward chat_template_kwargs to the template):
-            # the generation prompt ends with an empty think block the model never writes itself
-            kwargs = dict(body.get("chat_template_kwargs") or {})
-            kwargs["enable_thinking"] = False
-            body["chat_template_kwargs"] = kwargs
-        if reuse:
-            body["store"] = True
+        if is_openai_tools:
+            body = build_openai_tools_body(
+                model=model,
+                messages=transcript.messages,
+                tools=tools,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_body=extra_body,
+                reasoning_effort=effort,
+                prompt_cache_key=eff_cache_key,
+            )
+        else:
+            body = {"model": model, "messages": transcript.messages, "tools": tools}
+            if temperature is not None:
+                body["temperature"] = temperature
+            if max_tokens:  # 0 / None: do not send the field at all (o-series reject max_tokens)
+                body["max_tokens"] = max_tokens
+            if extra_body:
+                body.update(extra_body)
+            # The raw reply, so the runtime cuts it with the training rule (qwen_layout.split_reply) instead
+            # of the server's: SGLang's --reasoning-parser qwen3 closes an open think block at a <tool_call>
+            # and the call runs, where training treats the reply as still thinking.  SGLang honours this
+            # per request; servers that do not are detected from the reply.
+            body.setdefault("separate_reasoning", False)
+            if not thinking:
+                # the template's switch (SGLang and vLLM forward chat_template_kwargs to the template):
+                # the generation prompt ends with an empty think block the model never writes itself
+                kwargs = dict(body.get("chat_template_kwargs") or {})
+                kwargs["enable_thinking"] = False
+                body["chat_template_kwargs"] = kwargs
+            if reuse:
+                body["store"] = True
         full_body = body
         if previous_id:
             body = dict(full_body, previous_response_id=previous_id, messages=transcript.messages[-1:])
@@ -612,62 +772,96 @@ def run_openai_agent(
             message = choice.get("message") or {}
             reasoning = message.get("reasoning_content") or message.get("reasoning")
             content = message.get("content")
-            if not server_split and (reasoning or message.get("tool_calls")):
-                server_split = True
-                warnings.append(
-                    "the server split the reply itself (reasoning_content / tool_calls in the response) although "
-                    "the request asked for the raw text: replies are cut the server's way, not the training "
-                    "rule's (serve with SGLang, no --tool-call-parser, for the client-side rule)"
-                )
             unclosed_think = False
-            if not server_split:
-                # The raw reply, cut with the one rule training uses (qwen_layout.split_reply): with
-                # thinking on, a reply that never wrote </think> is still thinking and none of it runs.
-                # The history entry is chosen so the template re-renders the generated tokens.
+            if is_openai_tools:
                 text = content if isinstance(content, str) else ""
-                parts = split_reply(text, thinking=thinking)
-                unclosed_think = thinking and not parts.closed
-                visible = strip_thinking(text, thinking=thinking)
-                calls = parse_text_tool_calls(visible)
-                assistant = history_fields(text, thinking=thinking)
-                recorded = dict(assistant)
-                if calls:
-                    recorded["tool_calls"] = calls  # for the readers of messages.json; not sent
-                reasoning = parts.reasoning.strip() if thinking else ""
-                if reasoning:
-                    recorded["reasoning_content"] = reasoning
-                if unclosed_think:
-                    recorded["think_closed"] = False
-                replied_text = visible
-            else:
-                # The reply text is the history entry; the calls are parsed out of it here.
-                text = content if isinstance(content, str) else ""
-                if not reasoning:
-                    reasoning, text = split_reasoning(text)  # no reasoning parser on the server
                 served = message.get("tool_calls") or []
-                if served and "<tool_call>" not in text:
-                    # A server-side tool-call parser took the blocks out of the text: put them back
-                    # in the template's own form, so the history still reads as the model wrote it.
-                    blocks = []
-                    for call in served:
-                        function = call.get("function") or {}
-                        arguments, _ = _parse_arguments(function.get("arguments"))
-                        blocks.append(format_tool_call(function.get("name") or "", arguments or {}))
-                    text = (text.rstrip() + "\n\n" if text.strip() else "") + "\n".join(blocks)
-                    if not parser_warned:
-                        parser_warned = True
-                        warnings.append(
-                            "the server returned structured tool_calls: the qwen layout expects the "
-                            "raw text (start SGLang without --tool-call-parser)"
-                        )
-                calls = parse_text_tool_calls(text)
-                assistant: dict[str, Any] = assistant_message_fields(reasoning, text)
-                recorded = dict(assistant)
+                calls = []
+                for idx_tc, call in enumerate(served):
+                    fn = call.get("function") or {}
+                    raw_args = fn.get("arguments")
+                    if isinstance(raw_args, dict):
+                        arg_str = json.dumps(raw_args, ensure_ascii=False)
+                    elif raw_args is None:
+                        arg_str = "{}"
+                    else:
+                        arg_str = str(raw_args)
+                    calls.append(
+                        {
+                            "id": call.get("id") or f"call_{requests}_{idx_tc}",
+                            "type": "function",
+                            "function": {
+                                "name": fn.get("name") or "",
+                                "arguments": arg_str,
+                            },
+                        }
+                    )
+                assistant: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": text if text else (None if calls else ""),
+                }
                 if calls:
-                    recorded["tool_calls"] = calls  # for the readers of messages.json; not sent
+                    assistant["tool_calls"] = calls
+                recorded = dict(assistant)
                 if reasoning:
                     recorded["reasoning_content"] = reasoning
                 replied_text = text
+            else:
+                if not server_split and (reasoning or message.get("tool_calls")):
+                    server_split = True
+                    warnings.append(
+                        "the server split the reply itself (reasoning_content / tool_calls in the response) although "
+                        "the request asked for the raw text: replies are cut the server's way, not the training "
+                        "rule's (serve with SGLang, no --tool-call-parser, for the client-side rule)"
+                    )
+                if not server_split:
+                    # The raw reply, cut with the one rule training uses (qwen_layout.split_reply): with
+                    # thinking on, a reply that never wrote </think> is still thinking and none of it runs.
+                    # The history entry is chosen so the template re-renders the generated tokens.
+                    text = content if isinstance(content, str) else ""
+                    parts = split_reply(text, thinking=thinking)
+                    unclosed_think = thinking and not parts.closed
+                    visible = strip_thinking(text, thinking=thinking)
+                    calls = parse_text_tool_calls(visible)
+                    assistant = history_fields(text, thinking=thinking)
+                    recorded = dict(assistant)
+                    if calls:
+                        recorded["tool_calls"] = calls  # for the readers of messages.json; not sent
+                    reasoning = parts.reasoning.strip() if thinking else ""
+                    if reasoning:
+                        recorded["reasoning_content"] = reasoning
+                    if unclosed_think:
+                        recorded["think_closed"] = False
+                    replied_text = visible
+                else:
+                    # The reply text is the history entry; the calls are parsed out of it here.
+                    text = content if isinstance(content, str) else ""
+                    if not reasoning:
+                        reasoning, text = split_reasoning(text)  # no reasoning parser on the server
+                    served = message.get("tool_calls") or []
+                    if served and "<tool_call>" not in text:
+                        # A server-side tool-call parser took the blocks out of the text: put them back
+                        # in the template's own form, so the history still reads as the model wrote it.
+                        blocks = []
+                        for call in served:
+                            function = call.get("function") or {}
+                            arguments, _ = _parse_arguments(function.get("arguments"))
+                            blocks.append(format_tool_call(function.get("name") or "", arguments or {}))
+                        text = (text.rstrip() + "\n\n" if text.strip() else "") + "\n".join(blocks)
+                        if not parser_warned:
+                            parser_warned = True
+                            warnings.append(
+                                "the server returned structured tool_calls: the qwen layout expects the "
+                                "raw text (start SGLang without --tool-call-parser)"
+                            )
+                    calls = parse_text_tool_calls(text)
+                    assistant = assistant_message_fields(reasoning, text)
+                    recorded = dict(assistant)
+                    if calls:
+                        recorded["tool_calls"] = calls  # for the readers of messages.json; not sent
+                    if reasoning:
+                        recorded["reasoning_content"] = reasoning
+                    replied_text = text
             # Only reuse a raw reply that the server can replay verbatim.
             response_id = response.get("id")
             previous_id = None
@@ -703,11 +897,22 @@ def run_openai_agent(
                 if done or nudges_left == 0:
                     break
                 nudges_left -= 1
-                transcript.add({"role": "user", "content": wrap(CODER_NUDGE_TEXT)})
+                if is_openai_tools:
+                    nudge_msg = (
+                        "Your previous response hit the token limit before calling a tool. "
+                        "Please issue a concise `python` or `finish` tool call."
+                        if choice.get("finish_reason") == "length"
+                        else CODER_NUDGE_TEXT
+                    )
+                    transcript.add({"role": "user", "content": nudge_msg})
+                else:
+                    transcript.add({"role": "user", "content": wrap(CODER_NUDGE_TEXT)})
                 event("nudge", left=nudges_left)
                 continue
-            # every result and its images go into one wrapped `user` message
+            # every result and its images go into one wrapped `user` message (qwen)
+            # or 1:1 `role="tool"` messages + optional `user` image message (openai_tools)
             results: list[tuple[str, list[tuple[str, bytes]]]] = []
+            openai_results: list[tuple[str, str, list[tuple[str, bytes]]]] = []
             malformed = 0
             for index, call in enumerate(calls):
                 function = call.get("function") or {}
@@ -735,7 +940,9 @@ def run_openai_agent(
                     call_images.append(
                         (f"{label}.png" if not label.endswith(".png") else label, data)
                     )
-                results.append((_tool_result_text(result), call_images))
+                result_text = _tool_result_text(result)
+                results.append((result_text, call_images))
+                openai_results.append((call_id, result_text, call_images))
                 event(
                     "tool",
                     tool=name,
@@ -745,7 +952,10 @@ def run_openai_agent(
                     images=len(call_images),
                     terminated=arm_toolkit.robo._reported_success(),
                 )
-            transcript.add_observation(results)
+            if is_openai_tools:
+                transcript.add_openai_tool_results(openai_results)
+            else:
+                transcript.add_observation(results)
             # `finish` only ends the episode when the toolkit actually recorded it: a call whose
             # arguments did not parse never reached the tool, and the agent must see the error.
             if arm_toolkit.finish is not None:
@@ -806,7 +1016,9 @@ def run_openai_agent(
             "retries": retries,
             "request_timeout_s": request_timeout_s,
             "images": len(image_paths),
-            "layout": "qwen",
+            "layout": protocol,
+            "api_protocol": protocol,
+            "reasoning_effort": effort,
             "max_replies": max_replies,
             "thinking": thinking,
             "episode_end": episode_end,
@@ -815,14 +1027,20 @@ def run_openai_agent(
 
 
 __all__ = [
+    "API_PROTOCOLS",
     "FATAL_RATE_LIMIT_CODES",
     "SERVER_BUSY_WAIT_S",
     "DEFAULT_NUDGES",
     "DEFAULT_RETRIES",
     "DEFAULT_TIMEOUT_S",
     "OpenAIRuntimeError",
+    "build_openai_tools_body",
+    "default_prompt_cache_key",
+    "estimate_api_cost_usd",
     "httpx_transport",
     "image_part",
+    "normalize_api_protocol",
+    "normalize_reasoning_effort",
     "openai_tools",
     "run_openai_agent",
 ]

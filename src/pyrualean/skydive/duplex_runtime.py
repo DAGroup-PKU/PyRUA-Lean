@@ -60,6 +60,10 @@ from ..openai_runtime import (
     _timing_totals,
     _tool_result_text,
     _usage_fields,
+    build_openai_tools_body,
+    default_prompt_cache_key,
+    normalize_api_protocol,
+    normalize_reasoning_effort,
     openai_tools,
 )
 from ..qwen_layout import (
@@ -83,6 +87,7 @@ from .perception import encode_image_fast
 from .reflex import DuplexController, ReflexConfig, SteeringChannel
 from .safety import ReleaseGate, SafetyStack
 from .stream_parser import (
+    OpenAIToolCallStreamParser,
     PrefetchHint,
     StatementChunk,
     StreamingToolCallParser,
@@ -162,6 +167,24 @@ class _DuplexTranscript:
         self.messages.append({"role": "user", "content": sent})
         self.recorded.append({"role": "user", "content": recorded})
 
+    def add_openai_tool_results(
+        self, results: list[tuple[str, str, list[tuple[str, bytes]]]]
+    ) -> None:
+        """Append 1:1 OpenAI ``role="tool"`` messages + one optional ``role="user"`` image turn."""
+        attached_images: list[tuple[str, bytes]] = []
+        for call_id, text, images in results:
+            msg = {"role": "tool", "tool_call_id": call_id, "content": text}
+            self.messages.append(msg)
+            self.recorded.append(dict(msg))
+            if images:
+                attached_images.extend(images)
+        if attached_images:
+            labels = ", ".join(name for name, _ in attached_images)
+            self.add(
+                {"role": "user", "content": f"Attached images from the tool call(s) above: {labels}"},
+                attached_images,
+            )
+
     def maybe_compact(self, last_prompt_tokens: int) -> bool:
         self.messages, compacted = self._kv_window.maybe_compact(
             self.messages, last_prompt_tokens=last_prompt_tokens
@@ -228,18 +251,25 @@ def httpx_stream_transport(api_key: str | None, pool_connections: int = 4) -> St
                     except ValueError:
                         continue
                     delta_text = ""
+                    ct = ""
+                    rc = ""
+                    tc_deltas = None
                     finish_reason = None
                     choices = chunk.get("choices") or []
                     if choices:
                         c0 = choices[0]
                         delta = c0.get("delta") or {}
-                        # Handle both raw content and servers that emit reasoning_content
+                        # Handle both raw content and servers that emit reasoning_content / tool_calls
                         rc = delta.get("reasoning_content") or delta.get("reasoning") or ""
                         ct = delta.get("content") or ""
                         delta_text = f"{rc}{ct}" if (rc or ct) else ""
+                        tc_deltas = delta.get("tool_calls")
                         finish_reason = c0.get("finish_reason")
                     yield {
                         "delta": delta_text,
+                        "content": ct,
+                        "reasoning": rc,
+                        "tool_calls": tc_deltas,
                         "finish_reason": finish_reason,
                         "usage": chunk.get("usage"),
                         "pyrua_timing": chunk.get("pyrua_timing"),
@@ -282,12 +312,30 @@ def run_skydive_duplex_agent(
     steering_channel: SteeringChannel | None = None,
     release_gate: ReleaseGate | None = None,
     controller: DuplexController | None = None,
+    api_protocol: str | None = None,
+    reasoning_effort: str | None = None,
+    prompt_cache_key: str | None = None,
+    safety_stack: SafetyStack | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Run one episode with the Skydive-style full-duplex harness.
 
     Returns the exact same ``generation`` schema as :func:`pyrualean.openai_runtime.run_openai_agent`,
     enriched with ``generation["skydive"]`` six-clock & reflex telemetry.
     """
+    protocol = normalize_api_protocol(api_protocol)
+    effort = normalize_reasoning_effort(reasoning_effort)
+    is_openai_tools = protocol == "openai_tools"
+    eff_cache_key = (
+        (
+            prompt_cache_key
+            if prompt_cache_key is not None
+            else default_prompt_cache_key(prompt_text, model=model)
+        )
+        if is_openai_tools
+        else None
+    )
+
     cfg = duplex_config or DuplexConfig()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -310,12 +358,17 @@ def run_skydive_duplex_agent(
     tracker = VisualTargetTracker(
         smooth_min_m=cfg.visual_servo_smooth_min_m,
         jump_threshold_m=cfg.visual_servo_jump_m,
+        enable_multiscale=cfg.enable_depth_multiscale_track,
+        enable_velocity_lead=cfg.enable_velocity_lead,
+        velocity_lead_max_s=cfg.velocity_lead_max_s,
+        enable_4dof=cfg.enable_4dof_track,
     )
     reflex_cfg = ReflexConfig(
         enable_steering=cfg.enable_steering_preemption,
         enable_slip=cfg.enable_slip_reflex,
         enable_stall=cfg.enable_stall_reflex,
         enable_visual_servo=cfg.enable_visual_servo_reflex,
+        enable_scene_change=cfg.enable_scene_change_preempt,
         visual_servo_stride=cfg.visual_servo_stride,
         transit_chunk_size=cfg.transit_chunk_size,
         precision_tail_steps=cfg.precision_tail_steps,
@@ -333,7 +386,7 @@ def run_skydive_duplex_agent(
         controller.config = reflex_cfg
         controller.steering = steering
 
-    safety = SafetyStack(
+    safety = safety_stack or SafetyStack(
         gate=gate,
         enable_t1=cfg.enable_t1_safety,
         enable_t2=cfg.enable_t2_loop_guard,
@@ -373,15 +426,21 @@ def run_skydive_duplex_agent(
     started = time.perf_counter()
 
     def event(kind: str, **fields: Any) -> None:
+        payload = {"t": round(time.perf_counter() - started, 3), "type": kind, **fields}
         with open(events_path, "a", encoding="utf-8") as handle:
             handle.write(
                 json.dumps(
-                    {"t": round(time.perf_counter() - started, 3), "type": kind, **fields},
+                    payload,
                     ensure_ascii=False,
                     default=str,
                 )
                 + "\n"
             )
+        if on_event is not None:
+            try:
+                on_event(payload)
+            except Exception:
+                pass
 
     # 1. Turn 0: Exact trained prompt + step-0 card images (pinned for ~100% KV prefix cache!)
     card_images: list[tuple[str, bytes]] = []
@@ -473,12 +532,23 @@ def run_skydive_duplex_agent(
             sleep(min(1.0, left))
 
     def _build_request_body(temp_override: float | None = None) -> dict[str, Any]:
+        eff_temp = temp_override if temp_override is not None else temperature
+        if is_openai_tools:
+            return build_openai_tools_body(
+                model=model,
+                messages=transcript.messages,
+                tools=tools,
+                temperature=eff_temp,
+                max_tokens=max_tokens,
+                extra_body=extra_body,
+                reasoning_effort=effort,
+                prompt_cache_key=eff_cache_key,
+            )
         body: dict[str, Any] = {
             "model": model,
             "messages": transcript.messages,
             "tools": tools,
         }
-        eff_temp = temp_override if temp_override is not None else temperature
         if eff_temp is not None:
             body["temperature"] = eff_temp
         if max_tokens:
@@ -622,7 +692,9 @@ def run_skydive_duplex_agent(
                     },
                     ensure_ascii=False,
                 )
-                if transcript.messages and transcript.messages[-1].get("role") == "user":
+                if is_openai_tools:
+                    transcript.add({"role": "user", "content": notice}, extra_imgs)
+                elif transcript.messages and transcript.messages[-1].get("role") == "user":
                     last_content = transcript.messages[-1]["content"]
                     if isinstance(last_content, list):
                         last_content.append({"type": "text", "text": "\n" + notice})
@@ -651,7 +723,14 @@ def run_skydive_duplex_agent(
                 break
 
             # Producer-Consumer streaming execution!
-            parser = StreamingToolCallParser(thinking=thinking)
+            parser = StreamingToolCallParser(thinking=thinking) if not is_openai_tools else None
+            openai_parser = (
+                OpenAIToolCallStreamParser(
+                    request_id=requests, enable_streaming=cfg.enable_streaming_exec
+                )
+                if is_openai_tools
+                else None
+            )
             ev_q: queue.Queue[Any] = queue.Queue()
             stream_meta: dict[str, Any] = {
                 "usage": None,
@@ -674,15 +753,19 @@ def run_skydive_duplex_agent(
                     for chunk in stream_iter:
                         if abort_stream.is_set():
                             break
-                        delta = chunk.get("delta") or ""
-                        if delta:
-                            if stream_meta["ttft_t"] is None:
+                        if openai_parser is not None:
+                            has_payload = bool(
+                                chunk.get("content")
+                                or chunk.get("reasoning")
+                                or chunk.get("tool_calls")
+                                or chunk.get("delta")
+                            )
+                            if has_payload and stream_meta["ttft_t"] is None:
                                 stream_meta["ttft_t"] = time.perf_counter()
+                            parsed_events = openai_parser.feed_chunk(chunk)
                             if cfg.enable_streaming_exec:
-                                parsed_events = parser.feed(delta)
                                 for pev in parsed_events:
                                     if isinstance(pev, PrefetchHint):
-                                        # Speculative: a failed prefetch is logged, never ends the stream
                                         try:
                                             _dispatch_prefetch(pev)
                                         except Exception as exc:  # noqa: BLE001
@@ -691,17 +774,42 @@ def run_skydive_duplex_agent(
                                             )
                                     else:
                                         ev_q.put(pev)
-                            else:
-                                parser.raw_chunks.append(delta)
+                        else:
+                            assert parser is not None
+                            delta = chunk.get("delta") or ""
+                            if delta:
+                                if stream_meta["ttft_t"] is None:
+                                    stream_meta["ttft_t"] = time.perf_counter()
+                                if cfg.enable_streaming_exec:
+                                    parsed_events = parser.feed(delta)
+                                    for pev in parsed_events:
+                                        if isinstance(pev, PrefetchHint):
+                                            # Speculative: a failed prefetch is logged, never ends the stream
+                                            try:
+                                                _dispatch_prefetch(pev)
+                                            except Exception as exc:  # noqa: BLE001
+                                                stream_meta["prefetch_errors"].append(
+                                                    f"{type(exc).__name__}: {exc}"
+                                                )
+                                        else:
+                                            ev_q.put(pev)
+                                else:
+                                    parser.raw_chunks.append(delta)
                         if chunk.get("finish_reason") is not None:
                             stream_meta["finish_reason"] = chunk["finish_reason"]
                         if chunk.get("usage") is not None:
                             stream_meta["usage"] = chunk["usage"]
                         if chunk.get("pyrua_timing") is not None:
                             stream_meta["pyrua_timing"] = chunk["pyrua_timing"]
-                    if cfg.enable_streaming_exec and not abort_stream.is_set():
-                        for pev in parser.finalize():
-                            ev_q.put(pev)
+                    if not abort_stream.is_set():
+                        if openai_parser is not None:
+                            for pev in openai_parser.finalize(
+                                finish_reason=stream_meta["finish_reason"]
+                            ):
+                                ev_q.put(pev)
+                        elif cfg.enable_streaming_exec and parser is not None:
+                            for pev in parser.finalize():
+                                ev_q.put(pev)
                 except Exception as exc:  # noqa: BLE001
                     if not abort_stream.is_set():
                         stream_meta["error"] = f"{type(exc).__name__}: {exc}"
@@ -718,6 +826,7 @@ def run_skydive_duplex_agent(
             active_session: Any = None
             active_call_index: int | None = None
             streamed_results: list[tuple[str, list[tuple[str, bytes]]]] = []
+            streamed_call_meta: list[tuple[int, str, str | None]] = []
             non_streamed_calls: list[ToolCallEvent] = []
             executed_any_python = False
             executed_code_for_t2 = ""
@@ -732,6 +841,13 @@ def run_skydive_duplex_agent(
             refused_calls: set[int] = set()
             exec_started_t: float | None = None
             first_stmt_t: float | None = None
+
+            def _cid_for(ci: int, explicit: str | None = None) -> str:
+                if explicit:
+                    return explicit
+                if openai_parser is not None:
+                    return openai_parser.call_id_for(ci)
+                return f"call_{requests}_{ci}"
 
             # Deadline watchdog timer for the whole turn
             turn_timer: threading.Timer | None = None
@@ -772,9 +888,12 @@ def run_skydive_duplex_agent(
                         if active_session is None or active_call_index != item.call_index:
                             # Finalize previous streamed python call if there were multiple in one reply
                             if active_session is not None:
+                                prev_ci = active_call_index if active_call_index is not None else 0
+                                prev_code = "".join(active_session.executed_chunks)
                                 with sim_lock:
-                                    res_prev = active_session.finalize("".join(active_session.executed_chunks))
+                                    res_prev = active_session.finalize(prev_code)
                                 streamed_results.append(_pack_result(res_prev))
+                                streamed_call_meta.append((prev_ci, _cid_for(prev_ci), prev_code))
                                 active_session = None
                             active_call_index = item.call_index
                             tool_calls["python"] = tool_calls.get("python", 0) + 1
@@ -783,6 +902,9 @@ def run_skydive_duplex_agent(
                             )
                             if refused is not None:
                                 streamed_results.append(_pack_result(refused))
+                                streamed_call_meta.append(
+                                    (item.call_index, _cid_for(item.call_index), item.code)
+                                )
                                 refused_calls.add(item.call_index)
                                 # the transcript keeps the refused call (closed after this statement)
                                 aborted_call, aborted_executed_code = item.call_index, item.code
@@ -822,6 +944,9 @@ def run_skydive_duplex_agent(
                             had_blocked = had_blocked or active_session.had_blocked
                             had_exception = had_exception or (active_session.exception_text is not None)
                             streamed_results.append(_pack_result(res))
+                            streamed_call_meta.append(
+                                (item.call_index, _cid_for(item.call_index, item.call_id), None)
+                            )
                             tool_requests.append(
                                 {
                                     "request": requests,
@@ -832,6 +957,7 @@ def run_skydive_duplex_agent(
                             event(
                                 "tool",
                                 tool="python",
+                                call_id=_cid_for(item.call_index, item.call_id),
                                 elapsed_s=round(time.perf_counter() - active_session.started, 3),
                                 ok="error" not in res.result,
                                 images=len(res.images),
@@ -841,6 +967,9 @@ def run_skydive_duplex_agent(
                             active_session = None
                             active_call_index = None
                             done_calls = item.call_index + 1
+                        elif item.streamed and active_session is None and item.call_index not in refused_calls:
+                            # Empty or comment-only streamed python cell (0 StatementChunks emitted)
+                            non_streamed_calls.append(item)
                         elif not item.streamed:
                             non_streamed_calls.append(item)
 
@@ -848,13 +977,16 @@ def run_skydive_duplex_agent(
                 prod_thread.join(timeout=2.0)
 
                 # Finalize any still-open streamed python session (e.g. aborted mid-stream!)
+                parser_truncated = bool(
+                    openai_parser.truncated if openai_parser is not None else (parser.truncated if parser is not None else False)
+                )
                 if active_session is not None:
                     exec_code = "".join(active_session.executed_chunks)
                     aborted_call = active_call_index
                     aborted_executed_code = exec_code + active_session.failed_chunk
                     executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + exec_code
                     res = active_session.finalize(exec_code)
-                    if parser.truncated:
+                    if parser_truncated:
                         res.result["truncated"] = (
                             "the reply ended inside this cell (max_tokens): only the statements "
                             "above ran; the unfinished rest did not"
@@ -862,6 +994,10 @@ def run_skydive_duplex_agent(
                     had_blocked = had_blocked or active_session.had_blocked
                     had_exception = had_exception or (active_session.exception_text is not None)
                     streamed_results.append(_pack_result(res))
+                    open_ci = aborted_call if aborted_call is not None else 0
+                    streamed_call_meta.append(
+                        (open_ci, _cid_for(open_ci), aborted_executed_code)
+                    )
                     tool_requests.append(
                         {
                             "request": requests,
@@ -872,6 +1008,7 @@ def run_skydive_duplex_agent(
                     event(
                         "tool",
                         tool="python",
+                        call_id=_cid_for(open_ci),
                         elapsed_s=round(time.perf_counter() - active_session.started, 3),
                         ok="error" not in res.result,
                         images=len(res.images),
@@ -935,182 +1072,330 @@ def run_skydive_duplex_agent(
                 **({"timing": timing} if timing else {}),
             )
 
-            # Reconstruct exact assistant transcript entry (transactional!)
-            raw_text = parser.raw_text
-            if (
-                stream_aborted
-                or parser.truncated
-                or stream_meta["error"] is not None
-                or aborted_call is not None
-            ):
-                # Only what ran goes into the history: the open cell closed after its executed
-                # statements, calls that never started cut off
-                committed_text = parser.committed_text(aborted_call, aborted_executed_code, done_calls)
-            else:
-                committed_text = raw_text
-
-            parts = split_reply(committed_text, thinking=thinking)
-            unclosed_think = thinking and not parts.closed
-            visible = strip_thinking(committed_text, thinking=thinking)
-            parsed_calls = parse_text_tool_calls(visible)
-            assistant = history_fields(committed_text, thinking=thinking)
-            recorded = dict(assistant)
-            if parsed_calls:
-                recorded["tool_calls"] = parsed_calls
-            if thinking and parts.reasoning.strip():
-                recorded["reasoning_content"] = parts.reasoning.strip()
-            if unclosed_think:
-                recorded["think_closed"] = False
-            if stream_aborted:
-                recorded["stream_aborted"] = True
-
-            transcript.messages.append(assistant)
-            transcript.recorded.append(recorded)
-            if visible:
-                last_text = visible
-
-            event(
-                "assistant",
-                tool_calls=[c.get("function", {}).get("name") for c in parsed_calls],
-                text_chars=len(visible),
-                reasoning_chars=len(parts.reasoning.strip()) if thinking else 0,
-                finish_reason=stream_meta["finish_reason"],
-                stream_aborted=stream_aborted,
-                usage=usage,
-            )
-
-            # Non-streaming fallback path (when enable_streaming_exec=False) or non-streamed tools (finish, etc.)
             all_results: list[tuple[str, list[tuple[str, bytes]]]] = list(streamed_results)
+            all_call_meta: list[tuple[int, str, str | None]] = list(streamed_call_meta)
             malformed = 0
-            if not cfg.enable_streaming_exec:
-                for index, call in enumerate(parsed_calls):
-                    function = call.get("function") or {}
-                    name = function.get("name") or ""
-                    tool_calls[name] = tool_calls.get(name, 0) + 1
-                    arguments, problem = _parse_arguments(function.get("arguments"))
-                    t0 = time.perf_counter()
-                    if problem:
-                        malformed += 1
-                        res = ArmResult({"error": problem})
-                    else:
-                        if turn_clock.first_action_s is None:
-                            turn_clock.first_action_s = t0 - req_t0
-                            telemetry.mark_first_action()
-                        if name == "python" and isinstance((arguments or {}).get("code"), str):
-                            code_str = (arguments or {})["code"]
-                            sess, refused = begin_streaming_cell(arm_toolkit, safety, controller, cfg)
-                            if refused is not None:
-                                res = refused
-                            else:
-                                assert sess is not None
-                                sess.execute_statement(code_str)
-                                if sess.preempted_event is not None:
-                                    turn_clock.preempted_reason = sess.preempted_event.kind
-                                res = sess.finalize(code_str)
-                                had_blocked = had_blocked or sess.had_blocked
-                                had_exception = had_exception or (sess.exception_text is not None)
-                                executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + code_str
-                        else:
-                            res = _execute_with_deadline(
-                                arm_toolkit, name, arguments or {}, remaining(), stop_once
-                            )
-                    tool_requests.append(
-                        {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
-                    )
-                    all_results.append(_pack_result(res))
-            else:
-                # Execute any non-streamed calls (e.g., `finish`, or fallback Hermes JSON calls)
-                if not executed_any_python and not non_streamed_calls and parsed_calls:
-                    # Model emitted JSON-format tool call instead of XML: execute cleanly!
-                    for call in parsed_calls:
-                        fn = call.get("function") or {}
-                        name = fn.get("name") or ""
-                        arguments, problem = _parse_arguments(fn.get("arguments"))
-                        tool_calls[name] = tool_calls.get(name, 0) + 1
-                        t0 = time.perf_counter()
-                        if problem:
-                            malformed += 1
-                            res = ArmResult({"error": problem})
-                        else:
-                            res = _execute_with_deadline(
-                                arm_toolkit, name, arguments or {}, remaining(), stop_once
-                            )
-                        tool_requests.append(
-                            {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
-                        )
-                        all_results.append(_pack_result(res))
-                elif not stream_aborted:
+            preempt_user_notice: tuple[str, list[tuple[str, bytes]]] | None = None
+
+            if is_openai_tools:
+                assert openai_parser is not None
+                # Execute non-streamed calls (e.g. `finish`, empty python cells, or all calls when
+                # enable_streaming_exec=False ablation is active)
+                if not stream_aborted:
                     for ev_call in non_streamed_calls:
                         name = ev_call.name
-                        args = dict(ev_call.arguments)
-                        if name == "finish" and "status" not in args:
-                            continue  # match qwen_layout REQUIRED_ARGUMENTS rule
+                        cid = _cid_for(ev_call.call_index, ev_call.call_id)
                         tool_calls[name] = tool_calls.get(name, 0) + 1
                         t0 = time.perf_counter()
-                        res = _execute_with_deadline(
-                            arm_toolkit, name, args, remaining(), stop_once
-                        )
+                        if ev_call.parse_error:
+                            malformed += 1
+                            res = ArmResult({"error": ev_call.parse_error})
+                        else:
+                            if turn_clock.first_action_s is None:
+                                turn_clock.first_action_s = t0 - req_t0
+                                telemetry.mark_first_action()
+                            if name == "python" and isinstance(ev_call.arguments.get("code"), str):
+                                code_str = ev_call.arguments["code"]
+                                sess, refused = begin_streaming_cell(
+                                    arm_toolkit, safety, controller, cfg
+                                )
+                                if refused is not None:
+                                    res = refused
+                                else:
+                                    assert sess is not None
+                                    if code_str.strip():
+                                        sess.execute_statement(code_str)
+                                    if sess.preempted_event is not None:
+                                        turn_clock.preempted_reason = sess.preempted_event.kind
+                                    res = sess.finalize(code_str)
+                                    had_blocked = had_blocked or sess.had_blocked
+                                    had_exception = had_exception or (sess.exception_text is not None)
+                                    executed_code_for_t2 += (
+                                        ("\n" if executed_code_for_t2 else "") + code_str
+                                    )
+                            else:
+                                res = _execute_with_deadline(
+                                    arm_toolkit, name, dict(ev_call.arguments), remaining(), stop_once
+                                )
                         tool_requests.append(
-                            {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
+                            {
+                                "request": requests,
+                                "tool": name,
+                                "elapsed_s": round(time.perf_counter() - t0, 3),
+                            }
                         )
                         all_results.append(_pack_result(res))
+                        all_call_meta.append((ev_call.call_index, cid, None))
                         event(
                             "tool",
                             tool=name,
+                            call_id=cid,
                             elapsed_s=round(time.perf_counter() - t0, 3),
                             ok="error" not in res.result,
                             images=len(res.images),
                             terminated=arm_toolkit.robo._reported_success(),
                         )
 
-            # Drain any live steering events that fired during this turn (if not already embedded)
-            drained_events = steering.drain()
-            if drained_events and all_results:
-                # Inject live steering/preemption info cleanly into the last tool response JSON
-                last_txt, last_imgs = all_results[-1]
-                try:
-                    parsed_json = json.loads(last_txt)
-                    if isinstance(parsed_json, dict):
-                        steer_msgs = [
-                            f"[{ev.kind}] {ev.message}"
-                            for ev in drained_events
-                            if ev.kind == "user_steer"
-                        ]
-                        if steer_msgs:
-                            parsed_json["steering_update"] = steer_msgs
-                        if "preempted" not in parsed_json:
-                            parsed_json["preempted"] = {
-                                "kind": drained_events[0].kind,
-                                "message": drained_events[0].message,
-                            }
-                        all_results[-1] = (
-                            json.dumps(parsed_json, indent=2, ensure_ascii=False, default=str),
-                            last_imgs,
-                        )
-                except ValueError:
-                    pass
-            elif drained_events and not all_results:
-                # Preempted during LLM decode BEFORE any tool ran!
-                preempt_imgs: list[tuple[str, bytes]] = []
-                if robo is not None and cfg.auto_attach_head_on_preempt:
+                # Drain live steering events (before committing assistant message so mid-thinking
+                # preemption never emits an empty assistant message or orphan tool message!)
+                drained_events = steering.drain()
+                if drained_events and all_results:
+                    last_txt, last_imgs = all_results[-1]
                     try:
-                        preempt_imgs.append(("cam_head.png", robo.artifact("cam_head.png")))
-                    except Exception:
+                        parsed_json = json.loads(last_txt)
+                        if isinstance(parsed_json, dict):
+                            steer_msgs = [
+                                f"[{ev.kind}] {ev.message}"
+                                for ev in drained_events
+                                if ev.kind == "user_steer"
+                            ]
+                            if steer_msgs:
+                                parsed_json["steering_update"] = steer_msgs
+                            if "preempted" not in parsed_json:
+                                parsed_json["preempted"] = {
+                                    "kind": drained_events[0].kind,
+                                    "message": drained_events[0].message,
+                                }
+                            all_results[-1] = (
+                                json.dumps(parsed_json, indent=2, ensure_ascii=False, default=str),
+                                last_imgs,
+                            )
+                    except ValueError:
                         pass
-                payload_preempt = {
-                    "preempted": {
-                        "kind": drained_events[0].kind,
-                        "message": drained_events[0].message,
-                    },
-                    "steering_update": [f"[{e.kind}] {e.message}" for e in drained_events],
+                elif drained_events and not all_results:
+                    preempt_imgs: list[tuple[str, bytes]] = []
+                    if robo is not None and cfg.auto_attach_head_on_preempt:
+                        try:
+                            preempt_imgs.append(("cam_head.png", robo.artifact("cam_head.png")))
+                        except Exception:
+                            pass
+                    payload_preempt: dict[str, Any] = {
+                        "preempted": {
+                            "kind": drained_events[0].kind,
+                            "message": drained_events[0].message,
+                        },
+                        "steering_update": [f"[{e.kind}] {e.message}" for e in drained_events],
+                    }
+                    if robo is not None:
+                        sp = get_compact_state_projection(robo, time.perf_counter() - started)
+                        if sp:
+                            payload_preempt["state"] = sp
+                    preempt_user_notice = (
+                        json.dumps(payload_preempt, indent=2, ensure_ascii=False),
+                        preempt_imgs,
+                    )
+
+                # Commit exact 1:1 OpenAI assistant message
+                committed_tcs = openai_parser.build_committed_tool_calls(all_call_meta)
+                visible = openai_parser.content_text
+                reasoning_txt = openai_parser.reasoning_text.strip()
+                assistant: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": visible if visible else (
+                        None if committed_tcs else (
+                            "[Interrupted by live event before tool call]"
+                            if preempt_user_notice is not None
+                            else ""
+                        )
+                    ),
                 }
-                if robo is not None:
-                    sp = get_compact_state_projection(robo, time.perf_counter() - started)
-                    if sp:
-                        payload_preempt["state"] = sp
-                all_results.append(
-                    (json.dumps(payload_preempt, indent=2, ensure_ascii=False), preempt_imgs)
+                if committed_tcs:
+                    assistant["tool_calls"] = committed_tcs
+                recorded = dict(assistant)
+                if reasoning_txt:
+                    recorded["reasoning_content"] = reasoning_txt
+                if stream_aborted:
+                    recorded["stream_aborted"] = True
+                transcript.messages.append(assistant)
+                transcript.recorded.append(recorded)
+                if visible:
+                    last_text = visible
+                parsed_calls = committed_tcs
+                event(
+                    "assistant",
+                    tool_calls=[c.get("function", {}).get("name") for c in committed_tcs],
+                    text_chars=len(visible),
+                    reasoning_chars=len(reasoning_txt),
+                    finish_reason=stream_meta["finish_reason"],
+                    stream_aborted=stream_aborted,
+                    usage=usage,
                 )
+            else:
+                assert parser is not None
+                # Reconstruct exact assistant transcript entry (transactional!)
+                raw_text = parser.raw_text
+                if (
+                    stream_aborted
+                    or parser.truncated
+                    or stream_meta["error"] is not None
+                    or aborted_call is not None
+                ):
+                    # Only what ran goes into the history: the open cell closed after its executed
+                    # statements, calls that never started cut off
+                    committed_text = parser.committed_text(aborted_call, aborted_executed_code, done_calls)
+                else:
+                    committed_text = raw_text
+
+                parts = split_reply(committed_text, thinking=thinking)
+                unclosed_think = thinking and not parts.closed
+                visible = strip_thinking(committed_text, thinking=thinking)
+                parsed_calls = parse_text_tool_calls(visible)
+                assistant = history_fields(committed_text, thinking=thinking)
+                recorded = dict(assistant)
+                if parsed_calls:
+                    recorded["tool_calls"] = parsed_calls
+                if thinking and parts.reasoning.strip():
+                    recorded["reasoning_content"] = parts.reasoning.strip()
+                if unclosed_think:
+                    recorded["think_closed"] = False
+                if stream_aborted:
+                    recorded["stream_aborted"] = True
+
+                transcript.messages.append(assistant)
+                transcript.recorded.append(recorded)
+                if visible:
+                    last_text = visible
+
+                event(
+                    "assistant",
+                    tool_calls=[c.get("function", {}).get("name") for c in parsed_calls],
+                    text_chars=len(visible),
+                    reasoning_chars=len(parts.reasoning.strip()) if thinking else 0,
+                    finish_reason=stream_meta["finish_reason"],
+                    stream_aborted=stream_aborted,
+                    usage=usage,
+                )
+
+                # Non-streaming fallback path (when enable_streaming_exec=False) or non-streamed tools (finish, etc.)
+                if not cfg.enable_streaming_exec:
+                    for index, call in enumerate(parsed_calls):
+                        function = call.get("function") or {}
+                        name = function.get("name") or ""
+                        tool_calls[name] = tool_calls.get(name, 0) + 1
+                        arguments, problem = _parse_arguments(function.get("arguments"))
+                        t0 = time.perf_counter()
+                        if problem:
+                            malformed += 1
+                            res = ArmResult({"error": problem})
+                        else:
+                            if turn_clock.first_action_s is None:
+                                turn_clock.first_action_s = t0 - req_t0
+                                telemetry.mark_first_action()
+                            if name == "python" and isinstance((arguments or {}).get("code"), str):
+                                code_str = (arguments or {})["code"]
+                                sess, refused = begin_streaming_cell(arm_toolkit, safety, controller, cfg)
+                                if refused is not None:
+                                    res = refused
+                                else:
+                                    assert sess is not None
+                                    sess.execute_statement(code_str)
+                                    if sess.preempted_event is not None:
+                                        turn_clock.preempted_reason = sess.preempted_event.kind
+                                    res = sess.finalize(code_str)
+                                    had_blocked = had_blocked or sess.had_blocked
+                                    had_exception = had_exception or (sess.exception_text is not None)
+                                    executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + code_str
+                            else:
+                                res = _execute_with_deadline(
+                                    arm_toolkit, name, arguments or {}, remaining(), stop_once
+                                )
+                        tool_requests.append(
+                            {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
+                        )
+                        all_results.append(_pack_result(res))
+                else:
+                    # Execute any non-streamed calls (e.g., `finish`, or fallback Hermes JSON calls)
+                    if not executed_any_python and not non_streamed_calls and parsed_calls:
+                        # Model emitted JSON-format tool call instead of XML: execute cleanly!
+                        for call in parsed_calls:
+                            fn = call.get("function") or {}
+                            name = fn.get("name") or ""
+                            arguments, problem = _parse_arguments(fn.get("arguments"))
+                            tool_calls[name] = tool_calls.get(name, 0) + 1
+                            t0 = time.perf_counter()
+                            if problem:
+                                malformed += 1
+                                res = ArmResult({"error": problem})
+                            else:
+                                res = _execute_with_deadline(
+                                    arm_toolkit, name, arguments or {}, remaining(), stop_once
+                                )
+                            tool_requests.append(
+                                {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
+                            )
+                            all_results.append(_pack_result(res))
+                    elif not stream_aborted:
+                        for ev_call in non_streamed_calls:
+                            name = ev_call.name
+                            args = dict(ev_call.arguments)
+                            if name == "finish" and "status" not in args:
+                                continue  # match qwen_layout REQUIRED_ARGUMENTS rule
+                            tool_calls[name] = tool_calls.get(name, 0) + 1
+                            t0 = time.perf_counter()
+                            res = _execute_with_deadline(
+                                arm_toolkit, name, args, remaining(), stop_once
+                            )
+                            tool_requests.append(
+                                {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
+                            )
+                            all_results.append(_pack_result(res))
+                            event(
+                                "tool",
+                                tool=name,
+                                elapsed_s=round(time.perf_counter() - t0, 3),
+                                ok="error" not in res.result,
+                                images=len(res.images),
+                                terminated=arm_toolkit.robo._reported_success(),
+                            )
+
+                # Drain any live steering events that fired during this turn (if not already embedded)
+                drained_events = steering.drain()
+                if drained_events and all_results:
+                    # Inject live steering/preemption info cleanly into the last tool response JSON
+                    last_txt, last_imgs = all_results[-1]
+                    try:
+                        parsed_json = json.loads(last_txt)
+                        if isinstance(parsed_json, dict):
+                            steer_msgs = [
+                                f"[{ev.kind}] {ev.message}"
+                                for ev in drained_events
+                                if ev.kind == "user_steer"
+                            ]
+                            if steer_msgs:
+                                parsed_json["steering_update"] = steer_msgs
+                            if "preempted" not in parsed_json:
+                                parsed_json["preempted"] = {
+                                    "kind": drained_events[0].kind,
+                                    "message": drained_events[0].message,
+                                }
+                            all_results[-1] = (
+                                json.dumps(parsed_json, indent=2, ensure_ascii=False, default=str),
+                                last_imgs,
+                            )
+                    except ValueError:
+                        pass
+                elif drained_events and not all_results:
+                    # Preempted during LLM decode BEFORE any tool ran!
+                    preempt_imgs = []
+                    if robo is not None and cfg.auto_attach_head_on_preempt:
+                        try:
+                            preempt_imgs.append(("cam_head.png", robo.artifact("cam_head.png")))
+                        except Exception:
+                            pass
+                    payload_preempt = {
+                        "preempted": {
+                            "kind": drained_events[0].kind,
+                            "message": drained_events[0].message,
+                        },
+                        "steering_update": [f"[{e.kind}] {e.message}" for e in drained_events],
+                    }
+                    if robo is not None:
+                        sp = get_compact_state_projection(robo, time.perf_counter() - started)
+                        if sp:
+                            payload_preempt["state"] = sp
+                    all_results.append(
+                        (json.dumps(payload_preempt, indent=2, ensure_ascii=False), preempt_imgs)
+                    )
 
             # Frame-diff update & T2 stagnation watchdog
             had_motion = (
@@ -1192,8 +1477,44 @@ def run_skydive_duplex_agent(
                     0.0, min(stream_done_t, exec_done_t) - exec_started_t
                 )
             telemetry.record_turn(turn_clock)
+            if on_event is not None:
+                try:
+                    on_event(
+                        {
+                            "t": round(time.perf_counter() - started, 3),
+                            "type": "turn_metrics",
+                            "turn": turn_clock.turn,
+                            "ttft_s": round(turn_clock.ttft_s, 4) if turn_clock.ttft_s is not None else None,
+                            "first_stmt_ready_s": round(turn_clock.first_stmt_ready_s, 4) if turn_clock.first_stmt_ready_s is not None else None,
+                            "first_action_s": round(turn_clock.first_action_s, 4) if turn_clock.first_action_s is not None else None,
+                            "stream_done_s": round(turn_clock.stream_done_s, 4) if turn_clock.stream_done_s is not None else None,
+                            "exec_done_s": round(turn_clock.exec_done_s, 4) if turn_clock.exec_done_s is not None else None,
+                            "total_turn_s": round(turn_clock.total_turn_s, 4) if turn_clock.total_turn_s is not None else None,
+                            "overlap_saved_s": round(turn_clock.overlap_saved_s, 4),
+                            "statements_streamed": turn_clock.statements_streamed,
+                            "statements_executed": turn_clock.statements_executed,
+                            "prefetch_issued": turn_clock.prefetch_issued,
+                            "prefetch_hits": turn_clock.prefetch_hits,
+                            "sam3_cache_hits": turn_clock.sam3_cache_hits,
+                            "preempted_reason": turn_clock.preempted_reason,
+                            "stream_aborted": turn_clock.stream_aborted,
+                            "prompt_tokens": turn_clock.prompt_tokens,
+                            "cached_tokens": turn_clock.cached_tokens,
+                            "completion_tokens": turn_clock.completion_tokens,
+                            "code": executed_code_for_t2[:12000],
+                            "telemetry": telemetry.summary(),
+                        }
+                    )
+                except Exception:
+                    pass
 
             if not all_results:
+                if is_openai_tools and preempt_user_notice is not None:
+                    transcript.add(
+                        {"role": "user", "content": preempt_user_notice[0]},
+                        preempt_user_notice[1],
+                    )
+                    continue
                 done = (
                     arm_toolkit.finish is not None
                     or (robot_over is None and arm_toolkit.robo._reported_success())
@@ -1203,11 +1524,28 @@ def run_skydive_duplex_agent(
                 if done or nudges_left == 0:
                     break
                 nudges_left -= 1
-                transcript.add({"role": "user", "content": wrap(CODER_NUDGE_TEXT)})
+                if is_openai_tools:
+                    nudge_msg = (
+                        "Your previous response hit the token limit before calling a tool. "
+                        "Please issue a concise `python` or `finish` tool call."
+                        if (stream_meta["finish_reason"] == "length" or parser_truncated)
+                        else CODER_NUDGE_TEXT
+                    )
+                    transcript.add({"role": "user", "content": nudge_msg})
+                else:
+                    transcript.add({"role": "user", "content": wrap(CODER_NUDGE_TEXT)})
                 event("nudge", left=nudges_left)
                 continue
 
-            transcript.add_observation(all_results)
+            if is_openai_tools:
+                transcript.add_openai_tool_results(
+                    [
+                        (all_call_meta[i][1], all_results[i][0], all_results[i][1])
+                        for i in range(len(all_results))
+                    ]
+                )
+            else:
+                transcript.add_observation(all_results)
 
             if arm_toolkit.finish is not None:
                 break
@@ -1266,7 +1604,9 @@ def run_skydive_duplex_agent(
         "skydive": telemetry.summary(),
         "options": {
             "model": model,
-            "layout": "qwen",
+            "layout": protocol,
+            "api_protocol": protocol,
+            "reasoning_effort": effort,
             "thinking": thinking,
             "temperature": temperature,
             "max_tokens": max_tokens,

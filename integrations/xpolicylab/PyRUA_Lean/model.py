@@ -148,7 +148,7 @@ class Model(ModelTemplate):
         return str(self.cfg.get("robot") or ROBOT)
 
     def _play(self, bridge: Bridge, info: dict[str, Any], robot: str) -> None:
-        from pyrualean.play import play_episode
+        from pyrualean.play import EVAL_OPENAI_OPTIONS, play_episode
 
         task = str(info.get("task_name") or self.cfg.get("task_name"))
         layout = int(info.get("layout", 0))
@@ -166,12 +166,26 @@ class Model(ModelTemplate):
             from pyrualean.skydive.config import DuplexConfig
 
             dcfg = DuplexConfig(
-                transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "3")),
+                transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "16")),
+                carry_chunk_size=int(os.environ.get("PYRUALEAN_CARRY_CHUNK", "8")),
+                enable_lazy_vision=os.environ.get("PYRUALEAN_LAZY_VISION", "1") != "0",
                 kv_vision_hi=int(os.environ.get("PYRUALEAN_KV_VISION_HI", "14")),
                 kv_vision_lo=int(os.environ.get("PYRUALEAN_KV_VISION_LO", "4")),
                 image_transport_format=os.environ.get("PYRUALEAN_IMAGE_FORMAT", "png"),
                 inject_state_projection=os.environ.get("PYRUALEAN_INJECT_STATE", "0") == "1",
             )
+        oai_opts = dict(EVAL_OPENAI_OPTIONS)
+        if self.cfg.get("openai_options"):
+            oai_opts.update(dict(self.cfg["openai_options"]))
+        api_protocol = os.environ.get("PYRUALEAN_API_PROTOCOL")
+        if api_protocol:
+            oai_opts["api_protocol"] = api_protocol
+        reasoning_effort = os.environ.get("PYRUALEAN_REASONING_EFFORT")
+        if reasoning_effort:
+            oai_opts["reasoning_effort"] = reasoning_effort
+        max_tokens_env = os.environ.get("PYRUALEAN_MAX_TOKENS")
+        if max_tokens_env and int(max_tokens_env) > 0:
+            oai_opts["max_tokens"] = int(max_tokens_env)
         try:
             result = play_episode(
                 cell,
@@ -183,7 +197,7 @@ class Model(ModelTemplate):
                 base_url=os.environ.get("PYRUALEAN_BASE_URL"),
                 api_key_env=os.environ.get("PYRUALEAN_API_KEY_ENV"),
                 boot_options={"bridge": bridge},
-                openai_options=dict(self.cfg.get("openai_options") or {}) or None,
+                openai_options=oai_opts,
                 # who ends the episode (pyrualean.episode_end): PYRUALEAN_EPISODE_END or deploy.yml;
                 # the client reads the same two (deploy.py), and the host refuses a client that differs
                 episode_end=str(

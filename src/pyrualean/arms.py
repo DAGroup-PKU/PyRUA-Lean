@@ -81,7 +81,7 @@ def _to_png(item: Any) -> bytes:
             array = np.clip(array, 0, 255).astype(np.uint8)
         image = Image.fromarray(array)
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
+    image.save(buffer, format="PNG", compress_level=1)
     return buffer.getvalue()
 
 

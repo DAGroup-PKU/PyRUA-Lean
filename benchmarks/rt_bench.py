@@ -200,14 +200,27 @@ def build_scenarios(suites: list[str], seeds: list[int]) -> list[ScenarioSpec]:
                         seed=seed,
                     )
                 )
+
+    if "libero_long" in suites or "libero_10" in suites:
+        for task in range(10):
+            for seed in seeds:
+                specs.append(
+                    ScenarioSpec(
+                        scenario="libero_long",
+                        case_id=f"long_t{task}_s{seed}",
+                        suite="libero_10",
+                        task=task,
+                        seed=seed,
+                    )
+                )
     return specs
 
 
 def make_duplex_config(mode: str):
     from pyrualean.skydive.config import DuplexConfig
 
-    if mode == "skydive_duplex":
-        return DuplexConfig(profile_name="skydive_duplex")
+    if mode in ("skydive_duplex", "pyrua_duplex"):
+        return DuplexConfig(profile_name="pyrua_duplex")
     if mode == "ablation_no_stream":
         return DuplexConfig(
             profile_name="ablation_no_stream",
@@ -698,7 +711,10 @@ def main() -> int:
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--max-turns", type=int, default=25)
     parser.add_argument("--budget-s", type=float, default=180.0)
+    parser.add_argument("--workers", type=int, default=1, help="Parallel worker subprocesses (1=sequential)")
     parser.add_argument("--out", required=True, help="Output directory")
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--single-json", default=None, help="Internal: run one spec+mode JSON")
     args = parser.parse_args()
 
@@ -730,6 +746,8 @@ def main() -> int:
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
     specs = build_scenarios(suites, seeds)
+    if args.num_shards > 1:
+        specs = [s for idx, s in enumerate(specs) if idx % args.num_shards == args.shard_index]
 
     rows_path = out_root / "rows.jsonl"
     existing_keys: set[tuple[str, str]] = set()
@@ -747,79 +765,95 @@ def main() -> int:
         flush=True,
     )
 
-    # Interleaved paired execution (strictly sequential for zero GPU queueing noise!)
-    for idx, spec in enumerate(specs, 1):
-        for mode in modes:
-            if (spec.case_id, mode) in existing_keys:
-                continue
-            print(
-                f"[{idx}/{len(specs)}] {spec.scenario} | {spec.case_id} | mode={mode} ...",
-                flush=True,
-            )
-            payload = json.dumps({"spec": asdict(spec), "mode": mode})
-            cmd = [
-                sys.executable,
-                str(Path(__file__).resolve()),
-                "--single-json",
-                payload,
-                "--base-url",
-                args.base_url,
-                "--model",
-                args.model,
-                "--sam3-endpoint",
-                args.sam3_endpoint,
-                "--render",
-                args.render,
-                "--temperature",
-                str(args.temperature),
-                "--max-turns",
-                str(args.max_turns),
-                "--budget-s",
-                str(args.budget_s),
-                "--out",
-                str(out_root),
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True)
-            row = None
-            for line in proc.stdout.splitlines():
-                if line.startswith("RT_ROW_JSON:"):
-                    row = json.loads(line[len("RT_ROW_JSON:") :])
-            if row is None:
-                print(f"  ERROR rc={proc.returncode}:\n{proc.stderr[-1500:]}", file=sys.stderr, flush=True)
-                row = {
-                    "scenario": spec.scenario,
-                    "case_id": spec.case_id,
-                    "mode": mode,
-                    "suite": spec.suite,
-                    "task": spec.task,
-                    "seed": spec.seed,
-                    "solved": False,
-                    "status": f"error_rc_{proc.returncode}",
-                    "wall_s": 0.0,
-                    "episode_ttfa_s": None,
-                    "turns": 0,
-                    "env_steps": 0,
-                    "trigger_fired": False,
-                    "wasted_steps_after_trigger": 0,
-                    "reaction_latency_s": None,
-                    "slip_triggered": False,
-                    "wasted_steps_after_slip": 0,
-                    "hazard_triggered": False,
-                    "hazard_violation_steps": 0,
-                    "moving_total_shift_m": 0.0,
-                    "error": proc.stderr[-800:],
-                }
-            rows.append(row)
-            existing_keys.add((spec.case_id, mode))
-            with rows_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(row) + "\n")
-            print(
-                f"  -> solved={row['solved']} wall={row['wall_s']:.2f}s "
-                f"ttfa={row['episode_ttfa_s']} turns={row['turns']} steps={row['env_steps']} "
-                f"react={row['reaction_latency_s']} wasted={row['wasted_steps_after_trigger']} "
-                f"haz_viol={row['hazard_violation_steps']}",
-                flush=True,
-            )
+    jobs: list[tuple[int, ScenarioSpec, str]] = [
+        (idx, spec, mode)
+        for idx, spec in enumerate(specs, 1)
+        for mode in modes
+        if (spec.case_id, mode) not in existing_keys
+    ]
+
+    def _run_job(item: tuple[int, ScenarioSpec, str]) -> dict[str, Any]:
+        _idx, spec, mode = item
+        payload = json.dumps({"spec": asdict(spec), "mode": mode})
+        cmd = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--single-json",
+            payload,
+            "--base-url",
+            args.base_url,
+            "--model",
+            args.model,
+            "--sam3-endpoint",
+            args.sam3_endpoint,
+            "--render",
+            args.render,
+            "--temperature",
+            str(args.temperature),
+            "--max-turns",
+            str(args.max_turns),
+            "--budget-s",
+            str(args.budget_s),
+            "--out",
+            str(out_root),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        row = None
+        for line in proc.stdout.splitlines():
+            if line.startswith("RT_ROW_JSON:"):
+                row = json.loads(line[len("RT_ROW_JSON:") :])
+        if row is None:
+            print(f"  ERROR rc={proc.returncode}:\n{proc.stderr[-1500:]}", file=sys.stderr, flush=True)
+            row = {
+                "scenario": spec.scenario,
+                "case_id": spec.case_id,
+                "mode": mode,
+                "suite": spec.suite,
+                "task": spec.task,
+                "seed": spec.seed,
+                "solved": False,
+                "status": f"error_rc_{proc.returncode}",
+                "wall_s": 0.0,
+                "episode_ttfa_s": None,
+                "turns": 0,
+                "env_steps": 0,
+                "trigger_fired": False,
+                "wasted_steps_after_trigger": 0,
+                "reaction_latency_s": None,
+                "slip_triggered": False,
+                "wasted_steps_after_slip": 0,
+                "hazard_triggered": False,
+                "hazard_violation_steps": 0,
+                "moving_total_shift_m": 0.0,
+                "error": proc.stderr[-800:],
+            }
+        return row
+
+    def _record(row: dict[str, Any], done_i: int) -> None:
+        rows.append(row)
+        existing_keys.add((row["case_id"], row["mode"]))
+        with rows_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+        (out_root / "summary.json").write_text(
+            json.dumps(summarize(rows), indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"[{done_i}/{len(jobs)}] {row['scenario']} | {row['case_id']} | {row['mode']} -> "
+            f"solved={row['solved']} wall={row['wall_s']:.2f}s ttfa={row['episode_ttfa_s']} "
+            f"turns={row['turns']} steps={row['env_steps']}",
+            flush=True,
+        )
+
+    if int(args.workers) <= 1:
+        for i, item in enumerate(jobs, 1):
+            _record(_run_job(item), i)
+    else:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        with ThreadPoolExecutor(max_workers=int(args.workers)) as pool:
+            futs = [pool.submit(_run_job, item) for item in jobs]
+            for i, fut in enumerate(as_completed(futs), 1):
+                _record(fut.result(), i)
 
     summary = summarize(rows)
     (out_root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

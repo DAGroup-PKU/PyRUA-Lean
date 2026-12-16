@@ -242,17 +242,121 @@ def _wrap_up(task_env: Any, model_client: Any, note: dict[str, Any] | None) -> N
             return  # the program has finished
 
 
+def _capture_requested(actions: Any) -> bool:
+    return (
+        isinstance(actions, (list, tuple))
+        and len(actions) == 1
+        and isinstance(actions[0], dict)
+        and actions[0].get("pyrualean") == "capture_obs"
+    )
+
+
+def _split_state_only(actions: Any) -> tuple[list[dict[str, Any]], bool]:
+    """Strip an optional trailing ``{"pyrualean": "state_only"}`` marker from an action chunk."""
+    if (
+        isinstance(actions, (list, tuple))
+        and actions
+        and isinstance(actions[-1], dict)
+        and actions[-1].get("pyrualean") == "state_only"
+    ):
+        return list(actions[:-1]), True
+    return list(actions or []), False
+
+
+def _fast_state_obs(task_env: Any, note: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Read only joint/gripper state without triggering RTX camera render_for_capture (~0.2 ms).
+
+    Mirrors ``ObservationManager.get_obs`` robot_manager state collection exactly. Returns ``None``
+    if the environment does not expose RoboDojo's ``obs_manager.robot_manager`` (e.g. debug env),
+    in which case the caller falls back cleanly to ``task_env.get_obs()``.
+    """
+    om = getattr(task_env, "obs_manager", None)
+    rm = getattr(om, "robot_manager", None)
+    if om is None or rm is None:
+        return None
+    try:
+        from copy import deepcopy
+
+        env_idx = 0
+        state: dict[str, Any] = {}
+        robot_cfg = getattr(om, "robot_cfg", None) or {}
+        if robot_cfg.get("joint_states", True):
+            for robot in rm.robot_list:
+                if getattr(robot, "type", None) != "target":
+                    continue
+                if getattr(robot, "robot_type", None) == "arm":
+                    joints = rm.get_joint(robot=robot, env_idx_list=[env_idx])
+                    state[f"{robot.arm_name}_joint_state"] = deepcopy(joints[env_idx])
+        if robot_cfg.get("world_ee_state", False):
+            for robot in rm.robot_list:
+                if getattr(robot, "type", None) != "target":
+                    continue
+                endpose = rm.get_real_endpose(robot=robot, env_idx_list=[env_idx])
+                if rm.target_arm_nums == 1:
+                    state["ee_pose"] = deepcopy(endpose[env_idx])
+                else:
+                    name = robot.arm_name.split("_")[0]
+                    state[f"{name}_ee_pose"] = deepcopy(endpose[env_idx])
+        if hasattr(rm, "control_manager") and rm.control_manager.prev_control:
+            for key, data in rm.control_manager.prev_control[env_idx].items():
+                position = data["position"]
+                if key.endswith("ee_joint_state"):
+                    end_effector_name = rm.restore_name(deepcopy(key))
+                    robot = rm.get_robot_by_gripper_name(end_effector_name)
+                    if robot.ee_type == "gripper":
+                        val = position[0]
+                        if robot.gripper_move["sign"] == 1:
+                            val = (val - robot.gripper_scale[0]) / (
+                                robot.gripper_scale[1] - robot.gripper_scale[0]
+                            )
+                        else:
+                            val = (robot.gripper_scale[1] - val) / (
+                                robot.gripper_scale[1] - robot.gripper_scale[0]
+                            )
+                        if robot_cfg.get("joint_states", True):
+                            state[key] = [val]
+                    elif robot_cfg.get("joint_states", True):
+                        state[key] = deepcopy(position)
+                elif robot_cfg.get("joint_states", True) and key not in state:
+                    state[key] = deepcopy(position)
+        if not state:
+            return None
+        status = _status(task_env, note=note)
+        instr_list = getattr(om, "instruction", None)
+        instruction = instr_list[env_idx] if instr_list else ""
+        return {
+            "vision": {},
+            "state": state,
+            "action": {},
+            "data_format_version": "v1.0",
+            "instruction": instruction,
+            "additional_info": {
+                "frequency": getattr(om, "collect_freq", 20),
+                "pyrualean": status,
+                "pyrualean_lazy_vision": True,
+                "pyrualean_vision_skipped": True,
+            },
+            "env_idx": env_idx,
+        }
+    except Exception:  # noqa: BLE001 - safe fallback to full get_obs
+        return None
+
+
 def eval_one_episode(TASK_ENV: Any, model_client: Any) -> None:
     deferred = _defer(TASK_ENV)
     note = deferred.note if deferred is not None else None
     model_client.call(func_name="reset")
     finished = False
+    want_state_only = False
     try:
         while not TASK_ENV.is_episode_end():
-            obs = TASK_ENV.get_obs()
-            info = dict(obs.get("additional_info") or {})
-            info["pyrualean"] = _status(TASK_ENV, note=note)
-            obs["additional_info"] = info
+            obs = _fast_state_obs(TASK_ENV, note=note) if want_state_only else None
+            if obs is None:
+                obs = TASK_ENV.get_obs()
+                info = dict(obs.get("additional_info") or {})
+                info["pyrualean"] = _status(TASK_ENV, note=note)
+                info["pyrualean_lazy_vision"] = True
+                obs["additional_info"] = info
             model_client.call(func_name="update_obs", obs=obs)
             actions = model_client.call(func_name="get_action")
             while _waiting(actions):
@@ -260,9 +364,15 @@ def eval_one_episode(TASK_ENV: Any, model_client: Any) -> None:
             if not actions:
                 finished = True
                 break  # the program has finished
-            for action in actions:
+            if _capture_requested(actions):
+                # On-demand full RTX vision capture at current physics state (0 actions stepped)
+                want_state_only = False
+                continue
+            real_actions, want_state_only = _split_state_only(actions)
+            for action in real_actions:
                 TASK_ENV.take_action(action)
                 if TASK_ENV.is_episode_end():
+                    want_state_only = False
                     break
         if deferred is not None and not finished:
             _wrap_up(TASK_ENV, model_client, note)

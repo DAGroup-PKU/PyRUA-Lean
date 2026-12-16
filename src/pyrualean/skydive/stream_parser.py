@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import re
 import tokenize
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 # Clauses that can legally continue an already-indented compound block on the next
@@ -85,8 +86,11 @@ class ToolCallEvent:
 
     call_index: int
     name: str
-    arguments: dict[str, str]
+    arguments: dict[str, Any]
     streamed: bool = False
+    call_id: str | None = None
+    raw_arguments: str | None = None
+    parse_error: str | None = None
 
 
 def _leading_keyword(line: str) -> str:
@@ -520,3 +524,480 @@ class StreamingToolCallParser:
         if self._state == "IN_PYTHON_CODE" and self._splitter is not None:
             self.truncated = True
         return []
+
+
+# -- Streaming OpenAI structured tool_calls parser (GPT-6.3 Astra / OpenAI API) --
+
+_JSON_SIMPLE_ESCAPES: dict[str, str] = {
+    '"': '"',
+    "\\": "\\",
+    "/": "/",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+
+
+class IncrementalJsonCodeExtractor:
+    """Incrementally extracts and JSON-unescapes the ``"code"`` string from streamed tool arguments.
+
+    Feeds decoded Python source live into :class:`IncrementalPythonSplitter` as each SSE
+    ``delta.tool_calls[i].function.arguments`` fragment arrives, emitting :class:`PrefetchHint`
+    and :class:`StatementChunk` before the tool call finishes streaming.
+    """
+
+    def __init__(self, call_index: int) -> None:
+        self.call_index = int(call_index)
+        self.splitter = IncrementalPythonSplitter(call_index)
+        self._state = "SEEK_OBJ"
+        # SEEK_OBJ | SEEK_KEY | IN_KEY | IN_KEY_ESC | IN_KEY_UNI | SEEK_COLON
+        # | SEEK_CODE_VAL | IN_CODE | IN_CODE_ESC | IN_CODE_UNI | SKIP_VAL | DONE
+        self._key_chars: list[str] = []
+        self._uni_buf = ""
+        self._high_surrogate: int | None = None
+        self._skip_depth = 0
+        self._skip_in_str = False
+        self._skip_esc = False
+        self.code_started = False
+        self.code_closed = False
+        self.obj_closed = False
+
+    def _decode_unicode_unit(self, code_unit: int) -> str:
+        if self._high_surrogate is not None:
+            hi = self._high_surrogate
+            self._high_surrogate = None
+            if 0xDC00 <= code_unit <= 0xDFFF:
+                cp = 0x10000 + ((hi - 0xD800) << 10) + (code_unit - 0xDC00)
+                return chr(cp)
+            return chr(hi) + chr(code_unit)
+        if 0xD800 <= code_unit <= 0xDBFF:
+            self._high_surrogate = code_unit
+            return ""
+        return chr(code_unit)
+
+    def _flush_pending_surrogate(self) -> str:
+        if self._high_surrogate is not None:
+            hi = self._high_surrogate
+            self._high_surrogate = None
+            return chr(hi)
+        return ""
+
+    def feed(self, fragment: str) -> list[StatementChunk | PrefetchHint]:
+        if not fragment or self._state == "DONE":
+            return []
+        events: list[StatementChunk | PrefetchHint] = []
+        decoded_batch: list[str] = []
+
+        def _flush_code() -> None:
+            if decoded_batch:
+                events.extend(self.splitter.feed("".join(decoded_batch)))
+                decoded_batch.clear()
+
+        for ch in fragment:
+            st = self._state
+            if st == "SEEK_OBJ":
+                if ch.isspace():
+                    continue
+                if ch == "{":
+                    self._state = "SEEK_KEY"
+                else:
+                    self._state = "DONE"
+                continue
+
+            if st == "SEEK_KEY":
+                if ch.isspace() or ch == ",":
+                    continue
+                if ch == '"':
+                    self._key_chars.clear()
+                    self._state = "IN_KEY"
+                elif ch == "}":
+                    self.obj_closed = True
+                    self._state = "DONE"
+                else:
+                    self._state = "DONE"
+                continue
+
+            if st == "IN_KEY":
+                if ch == "\\":
+                    self._state = "IN_KEY_ESC"
+                elif ch == '"':
+                    self._state = "SEEK_COLON"
+                else:
+                    self._key_chars.append(ch)
+                continue
+
+            if st == "IN_KEY_ESC":
+                if ch == "u":
+                    self._uni_buf = ""
+                    self._state = "IN_KEY_UNI"
+                else:
+                    self._key_chars.append(_JSON_SIMPLE_ESCAPES.get(ch, ch))
+                    self._state = "IN_KEY"
+                continue
+
+            if st == "IN_KEY_UNI":
+                self._uni_buf += ch
+                if len(self._uni_buf) == 4:
+                    try:
+                        self._key_chars.append(chr(int(self._uni_buf, 16)))
+                    except ValueError:
+                        self._key_chars.append("\\u" + self._uni_buf)
+                    self._uni_buf = ""
+                    self._state = "IN_KEY"
+                continue
+
+            if st == "SEEK_COLON":
+                if ch.isspace():
+                    continue
+                if ch == ":":
+                    key = "".join(self._key_chars)
+                    if key == "code":
+                        self._state = "SEEK_CODE_VAL"
+                    else:
+                        self._skip_depth = 0
+                        self._skip_in_str = False
+                        self._skip_esc = False
+                        self._state = "SKIP_VAL"
+                else:
+                    self._state = "DONE"
+                continue
+
+            if st == "SEEK_CODE_VAL":
+                if ch.isspace():
+                    continue
+                if ch == '"':
+                    self.code_started = True
+                    self._state = "IN_CODE"
+                else:
+                    self._skip_depth = 0
+                    self._skip_in_str = False
+                    self._skip_esc = False
+                    self._state = "SKIP_VAL"
+                continue
+
+            if st == "IN_CODE":
+                if ch == "\\":
+                    self._state = "IN_CODE_ESC"
+                elif ch == '"':
+                    tail = self._flush_pending_surrogate()
+                    if tail:
+                        decoded_batch.append(tail)
+                    _flush_code()
+                    self.code_closed = True
+                    events.extend(self.splitter.finish())
+                    self._state = "AFTER_CODE"
+                else:
+                    tail = self._flush_pending_surrogate()
+                    if tail:
+                        decoded_batch.append(tail)
+                    decoded_batch.append(ch)
+                continue
+
+            if st == "IN_CODE_ESC":
+                if ch == "u":
+                    self._uni_buf = ""
+                    self._state = "IN_CODE_UNI"
+                else:
+                    tail = self._flush_pending_surrogate()
+                    if tail:
+                        decoded_batch.append(tail)
+                    decoded_batch.append(_JSON_SIMPLE_ESCAPES.get(ch, ch))
+                    self._state = "IN_CODE"
+                continue
+
+            if st == "IN_CODE_UNI":
+                self._uni_buf += ch
+                if len(self._uni_buf) == 4:
+                    try:
+                        decoded = self._decode_unicode_unit(int(self._uni_buf, 16))
+                    except ValueError:
+                        decoded = self._flush_pending_surrogate() + "\\u" + self._uni_buf
+                    if decoded:
+                        decoded_batch.append(decoded)
+                    self._uni_buf = ""
+                    self._state = "IN_CODE"
+                continue
+
+            if st == "SKIP_VAL":
+                if self._skip_in_str:
+                    if self._skip_esc:
+                        self._skip_esc = False
+                    elif ch == "\\":
+                        self._skip_esc = True
+                    elif ch == '"':
+                        self._skip_in_str = False
+                    continue
+                if ch == '"':
+                    self._skip_in_str = True
+                elif ch in "{[":
+                    self._skip_depth += 1
+                elif ch in "}]":
+                    if self._skip_depth == 0:
+                        if ch == "}":
+                            self.obj_closed = True
+                            self._state = "DONE"
+                    else:
+                        self._skip_depth -= 1
+                elif ch == "," and self._skip_depth == 0:
+                    self._state = "SEEK_KEY"
+                continue
+
+            if st == "AFTER_CODE":
+                if ch.isspace():
+                    continue
+                if ch == "}":
+                    self.obj_closed = True
+                    self._state = "DONE"
+                elif ch == ",":
+                    self._state = "SEEK_KEY"
+                continue
+
+        _flush_code()
+        return events
+
+
+@dataclass
+class _OpenAICallSlot:
+    index: int
+    call_id: str | None = None
+    name: str = ""
+    raw_args_parts: list[str] = field(default_factory=list)
+    extractor: IncrementalJsonCodeExtractor | None = None
+    streamed: bool = False
+    emitted_event: bool = False
+    event: ToolCallEvent | None = None
+
+    @property
+    def raw_arguments(self) -> str:
+        return "".join(self.raw_args_parts)
+
+
+class OpenAIToolCallStreamParser:
+    """Incrementally parses OpenAI streaming ``delta.tool_calls`` into live PyRUA-Duplex events.
+
+    Emits the exact same :class:`PrefetchHint`, :class:`StatementChunk`, and :class:`ToolCallEvent`
+    types as :class:`StreamingToolCallParser`, while preserving exact ``tool_call_id`` pairing and
+    transactional rollback when a stream is aborted or truncated mid-cell.
+    """
+
+    def __init__(self, *, request_id: int = 1, enable_streaming: bool = True) -> None:
+        self._request_id = int(request_id)
+        self._enable_streaming = bool(enable_streaming)
+        self.content_parts: list[str] = []
+        self.reasoning_parts: list[str] = []
+        self._slots: dict[int, _OpenAICallSlot] = {}
+        self._all_tool_calls: list[ToolCallEvent] = []
+        self.truncated = False
+
+    @property
+    def content_text(self) -> str:
+        return "".join(self.content_parts)
+
+    @property
+    def reasoning_text(self) -> str:
+        return "".join(self.reasoning_parts)
+
+    @property
+    def tool_calls(self) -> list[ToolCallEvent]:
+        return list(self._all_tool_calls)
+
+    def _get_slot(self, index: int) -> _OpenAICallSlot:
+        slot = self._slots.get(index)
+        if slot is None:
+            slot = _OpenAICallSlot(index=index)
+            self._slots[index] = slot
+        return slot
+
+    def call_id_for(self, call_index: int) -> str:
+        slot = self._slots.get(call_index)
+        if slot is not None:
+            if not slot.call_id:
+                slot.call_id = f"call_{self._request_id}_{call_index}"
+            return slot.call_id
+        return f"call_{self._request_id}_{call_index}"
+
+    def _try_complete_streamed_slot(self, slot: _OpenAICallSlot) -> ToolCallEvent | None:
+        if slot.emitted_event or slot.extractor is None or not slot.extractor.code_closed:
+            return None
+        if not slot.extractor.obj_closed:
+            return None
+        try:
+            parsed = json.loads(slot.raw_arguments)
+        except ValueError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        cid = self.call_id_for(slot.index)
+        ev = ToolCallEvent(
+            call_index=slot.index,
+            name=slot.name,
+            arguments=parsed,
+            streamed=True,
+            call_id=cid,
+            raw_arguments=slot.raw_arguments,
+        )
+        slot.emitted_event = True
+        slot.event = ev
+        self._all_tool_calls.append(ev)
+        return ev
+
+    def feed_chunk(self, chunk: dict[str, Any]) -> list[StatementChunk | PrefetchHint | ToolCallEvent]:
+        events: list[StatementChunk | PrefetchHint | ToolCallEvent] = []
+        ct = chunk.get("content")
+        if isinstance(ct, str) and ct:
+            self.content_parts.append(ct)
+        rc = chunk.get("reasoning")
+        if isinstance(rc, str) and rc:
+            self.reasoning_parts.append(rc)
+
+        tc_deltas = chunk.get("tool_calls") or []
+        for tc in tc_deltas:
+            if not isinstance(tc, dict):
+                continue
+            idx = int(tc.get("index", 0))
+            slot = self._get_slot(idx)
+            if tc.get("id"):
+                slot.call_id = str(tc["id"])
+            fn = tc.get("function") or {}
+            if isinstance(fn, dict):
+                if fn.get("name"):
+                    slot.name += str(fn["name"])
+                arg_frag = fn.get("arguments")
+                if isinstance(arg_frag, str) and arg_frag:
+                    slot.raw_args_parts.append(arg_frag)
+                    if self._enable_streaming and slot.name == "python":
+                        if slot.extractor is None:
+                            slot.extractor = IncrementalJsonCodeExtractor(idx)
+                            slot.streamed = True
+                            # Replay everything accumulated so far for this slot
+                            events.extend(slot.extractor.feed(slot.raw_arguments))
+                        else:
+                            events.extend(slot.extractor.feed(arg_frag))
+                        done_ev = self._try_complete_streamed_slot(slot)
+                        if done_ev is not None:
+                            events.append(done_ev)
+        return events
+
+    def finalize(self, *, finish_reason: str | None = None) -> list[StatementChunk | PrefetchHint | ToolCallEvent]:
+        events: list[StatementChunk | PrefetchHint | ToolCallEvent] = []
+        for idx in sorted(self._slots):
+            slot = self._slots[idx]
+            if slot.emitted_event:
+                continue
+            cid = self.call_id_for(idx)
+            raw = slot.raw_arguments
+            if slot.streamed and slot.extractor is not None:
+                if not slot.extractor.code_closed:
+                    # Cut off mid-python-code (max_completion_tokens or dropped stream):
+                    # never flush unfinished tail!
+                    self.truncated = True
+                    continue
+                try:
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        parsed = {"code": slot.extractor.splitter.full_code}
+                except ValueError:
+                    # Code string closed cleanly, trailing `}` truncated or extra ws
+                    parsed = {"code": slot.extractor.splitter.full_code}
+                ev = ToolCallEvent(
+                    call_index=idx,
+                    name=slot.name,
+                    arguments=parsed,
+                    streamed=True,
+                    call_id=cid,
+                    raw_arguments=json.dumps(parsed, ensure_ascii=False),
+                )
+                slot.emitted_event = True
+                slot.event = ev
+                self._all_tool_calls.append(ev)
+                events.append(ev)
+                continue
+
+            # Non-streamed tool call (finish, or python when streaming exec is disabled)
+            if finish_reason == "length" and raw.strip():
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    self.truncated = True
+                    continue
+            else:
+                if not raw.strip():
+                    parsed = {}
+                    err = None
+                else:
+                    try:
+                        parsed_obj = json.loads(raw)
+                        if isinstance(parsed_obj, dict):
+                            parsed = parsed_obj
+                            err = None
+                        else:
+                            parsed = {}
+                            err = "tool arguments must be a JSON object"
+                    except ValueError as exc:
+                        parsed = {}
+                        err = f"tool arguments are not valid JSON: {exc}"
+                ev = ToolCallEvent(
+                    call_index=idx,
+                    name=slot.name,
+                    arguments=parsed,
+                    streamed=False,
+                    call_id=cid,
+                    raw_arguments=raw if raw else "{}",
+                    parse_error=err,
+                )
+                slot.emitted_event = True
+                slot.event = ev
+                self._all_tool_calls.append(ev)
+                events.append(ev)
+                continue
+
+            if isinstance(parsed, dict):
+                ev = ToolCallEvent(
+                    call_index=idx,
+                    name=slot.name,
+                    arguments=parsed,
+                    streamed=False,
+                    call_id=cid,
+                    raw_arguments=raw,
+                )
+                slot.emitted_event = True
+                slot.event = ev
+                self._all_tool_calls.append(ev)
+                events.append(ev)
+            else:
+                self.truncated = True
+        return events
+
+    def build_committed_tool_calls(
+        self,
+        executed_specs: list[tuple[int, str, str | None]],
+    ) -> list[dict[str, Any]]:
+        """Build the exact OpenAI ``tool_calls`` list matching executed calls 1:1.
+
+        ``executed_specs`` is ``[(call_index, call_id, override_code_or_None), ...]``.
+        When ``override_code_or_None`` is provided (preempted/truncated python cell), its
+        arguments are rewritten to ``json.dumps({"code": override_code})`` so the transcript
+        records only statements that actually ran.
+        """
+        out: list[dict[str, Any]] = []
+        for call_index, call_id, override_code in executed_specs:
+            slot = self._slots.get(call_index)
+            name = slot.name if slot is not None else "python"
+            if override_code is not None:
+                arg_str = json.dumps({"code": override_code.rstrip("\n")}, ensure_ascii=False)
+            elif slot is not None and slot.event is not None and slot.event.parse_error is None:
+                arg_str = json.dumps(slot.event.arguments, ensure_ascii=False)
+            elif slot is not None:
+                arg_str = slot.raw_arguments or "{}"
+            else:
+                arg_str = "{}"
+            out.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": arg_str},
+                }
+            )
+        return out

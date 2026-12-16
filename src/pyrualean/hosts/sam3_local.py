@@ -16,6 +16,7 @@ pixel.  :mod:`.sam3_service` serves one model to many episodes.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import os
 import threading
@@ -118,8 +119,8 @@ class LocalSam3:
         # every candidate is kept: the caller's min_score decides
         self._processor = Sam3Processor(model, device="cuda", confidence_threshold=0.0)
         self._lock = threading.Lock()
-        self._digest: str | None = None
-        self._state: dict[str, Any] | None = None
+        self._states: collections.OrderedDict[str, dict[str, Any]] = collections.OrderedDict()
+        self._max_states = 3  # head + left_wrist + right_wrist: zero cross-camera backbone thrashing
 
     def _autocast(self) -> Any:
         return self._torch.autocast("cuda", dtype=self._torch.bfloat16)
@@ -129,12 +130,25 @@ class LocalSam3:
 
         from PIL import Image
 
-        digest = hashlib.sha256(repr(pixels.shape).encode() + pixels.tobytes()).hexdigest()
-        if digest != self._digest or self._state is None:
-            with self._autocast():
-                self._state = self._processor.set_image(Image.fromarray(pixels, mode="RGB"))
-            self._digest = digest
-        return self._state
+        digest = hashlib.blake2b(repr(pixels.shape).encode() + pixels.tobytes(), digest_size=16).hexdigest()
+        cached = self._states.get(digest)
+        if cached is not None:
+            self._states.move_to_end(digest)
+            return cached
+        with self._torch.inference_mode(), self._autocast():
+            state = self._processor.set_image(Image.fromarray(pixels, mode="RGB"))
+        self._states[digest] = state
+        self._states.move_to_end(digest)
+        while len(self._states) > self._max_states:
+            self._states.popitem(last=False)
+        return state
+
+    def prewarm(self, image: Any) -> None:
+        """Pre-compute the image encoder backbone for ``image`` (non-blocking callers run in a thread)."""
+        pixels = np.ascontiguousarray(np.asarray(image)[..., :3].astype(np.uint8))
+        with self._lock, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self._state_for(pixels)
 
     def segment(
         self,
@@ -163,7 +177,7 @@ class LocalSam3:
             state = self._state_for(pixels)
             if has_text:
                 assert text_prompt is not None
-                with self._autocast():
+                with self._torch.inference_mode(), self._autocast():
                     out = self._processor.set_text_prompt(prompt=text_prompt.strip(), state=state)
                 return select_top(out.get("masks"), out.get("scores"), out.get("boxes"), min_score)
             assert point is not None
@@ -175,7 +189,7 @@ class LocalSam3:
                 )
             if getattr(self._model, "inst_interactive_predictor", None) is None:
                 raise RuntimeError("SAM3 instance interactivity is not enabled")
-            with self._autocast():
+            with self._torch.inference_mode(), self._autocast():
                 masks, scores, _ = self._model.predict_inst(
                     state,
                     point_coords=np.asarray([[col, row]], dtype=np.float32),

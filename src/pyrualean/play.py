@@ -37,7 +37,7 @@ from ._backend import Ledger
 from .arms import ArmToolkit
 from .episode_end import EPISODE_ENDS
 from .hosts.common import RESULT_SCHEMA, stop_all
-from .openai_runtime import run_openai_agent
+from .openai_runtime import API_PROTOCOLS, normalize_api_protocol, normalize_reasoning_effort, run_openai_agent
 from .prompt import api_reference
 from .robots import ROBOTS, RobotAdapter, get_adapter
 from .sandbox import DESCRIPTION as SANDBOX_DESCRIPTION
@@ -258,6 +258,10 @@ def play_episode(
         if not base_url:
             raise ValueError("no model endpoint: pass --base-url (or set OPENAI_BASE_URL)")
         result["host"]["base_url"] = base_url
+        result["host"]["api_protocol"] = normalize_api_protocol(options.get("api_protocol"))
+        result["host"]["reasoning_effort"] = normalize_reasoning_effort(
+            options.get("reasoning_effort")
+        )
         policy_started = time.perf_counter()
         attempts = 0
         generation: dict[str, Any] | None = None
@@ -454,6 +458,17 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
     parser.add_argument(
         "--api-key-env", default=None, help="environment variable holding the key (default OPENAI_API_KEY)"
     )
+    parser.add_argument(
+        "--api-protocol",
+        choices=API_PROTOCOLS,
+        default=os.environ.get("PYRUALEAN_API_PROTOCOL", "qwen"),
+        help="chat-completions wire protocol: qwen (default, raw XML) or openai_tools (standard OpenAI tool_calls)",
+    )
+    parser.add_argument(
+        "--reasoning-effort",
+        default=os.environ.get("PYRUALEAN_REASONING_EFFORT") or None,
+        help="optional reasoning_effort for openai_tools reasoning models (e.g. low, medium, high, xhigh)",
+    )
     parser.add_argument("--max-turns", type=int, default=EVAL_MAX_TURNS, help="python-call budget (100)")
     parser.add_argument(
         "--budget-s", type=float, default=EVAL_BUDGET_S, help="wall-clock ceiling of an episode (43200)"
@@ -515,6 +530,12 @@ def openai_options(args: argparse.Namespace) -> dict[str, Any]:
         request_timeout_s=args.request_timeout_s,
     )
     options["extra_body"] = {"top_p": args.top_p, "top_k": args.top_k}
+    api_protocol = getattr(args, "api_protocol", "qwen")
+    if api_protocol and api_protocol != "qwen":
+        options["api_protocol"] = api_protocol
+    reasoning_effort = getattr(args, "reasoning_effort", None)
+    if reasoning_effort:
+        options["reasoning_effort"] = reasoning_effort
     return options
 
 

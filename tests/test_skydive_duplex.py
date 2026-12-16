@@ -844,3 +844,342 @@ def test_hysteresis_vision_window_no_thrashing_above_max_tokens():
     # 12 turns x 1 image/turn with lo=4 and hysteresis gap >=4 -> at most 2 compactions (NEVER 8+!)
     assert compactions == 2
     assert count_images_in_messages(msgs) == 3 + 4  # Turn-0 (3) + recent (4)
+
+
+def test_quality_gated_visual_restoration() -> None:
+    from pyrualean.skydive.frame_diff import estimate_image_noise_sigma, restore_degraded_rgb
+
+    rng = np.random.default_rng(7)
+    # Clean smooth gradient image -> sigma tiny, zero-copy pass-through
+    y = np.linspace(60, 180, 120, dtype=np.uint8)[:, None]
+    x = np.linspace(50, 190, 160, dtype=np.uint8)[None, :]
+    clean = np.stack([np.broadcast_to(y, (120, 160)), np.broadcast_to(x, (120, 160)), np.full((120, 160), 120, dtype=np.uint8)], axis=-1)
+    assert estimate_image_noise_sigma(clean) < 3.0
+    out_clean, info_clean = restore_degraded_rgb(clean)
+    assert info_clean["restored"] is False
+    assert np.array_equal(out_clean, clean)
+
+    # Heavy Gaussian noise (std=36 like LIBERO-MAX sensor_noise_onset) -> denoised!
+    noisy = np.clip(clean.astype(np.float32) + rng.normal(0.0, 36.0, size=clean.shape), 0, 255).astype(np.uint8)
+    assert estimate_image_noise_sigma(noisy) > 15.0
+    out_den, info_den = restore_degraded_rgb(noisy)
+    assert info_den["restored"] is True
+    assert "denoise" in info_den["actions"]
+    assert float(np.abs(out_den.astype(np.float32) - clean.astype(np.float32)).mean()) < float(
+        np.abs(noisy.astype(np.float32) - clean.astype(np.float32)).mean()
+    )
+
+    # Extreme dark exposure -> gamma lifted!
+    dark = np.clip(clean.astype(np.float32) * 0.15, 0, 255).astype(np.uint8)
+    out_dark, info_dark = restore_degraded_rgb(dark)
+    assert info_dark["restored"] is True
+    assert "exposure" in info_dark["actions"]
+    assert float(out_dark.mean()) > float(dark.mean()) + 30.0
+
+
+def test_scene_change_monitor_excludes_robot_and_catches_world_change() -> None:
+    from pyrualean.skydive.frame_diff import SceneChangeMonitor
+
+    mon = SceneChangeMonitor(cooldown_steps=10)
+    base = np.full((240, 320, 3), 110, dtype=np.uint8)
+    rob_mask = np.zeros((240, 320), dtype=bool)
+    rob_mask[80:160, 120:180] = True
+    mon.reset_motion(base)
+
+    # Robot moves inside robot mask -> NO trigger!
+    moved_robot = base.copy()
+    moved_robot[80:160, 120:180] = 240
+    ev1 = mon.check(moved_robot, step=4, robot_mask=rob_mask)
+    assert not ev1.triggered
+
+    # Sudden large non-robot burst far from robot -> triggers world_object_change!
+    inserted = moved_robot.copy()
+    inserted[0:55, 0:95] = 200
+    ev2 = mon.check(inserted, step=8, robot_mask=rob_mask)
+    assert ev2.triggered
+    assert ev2.kind == "world_object_change"
+
+    # Cooldown prevents immediate re-trigger on next step
+    shifted = np.clip(inserted.astype(np.int16) + 80, 0, 255).astype(np.uint8)
+    ev3 = mon.check(shifted, step=12, robot_mask=rob_mask)
+    assert not ev3.triggered
+
+    # After cooldown expires: pure uniform illumination scaling preserves spatial NCC -> NO trigger!
+    illum = np.clip(shifted.astype(np.float32) * 0.55, 0, 255).astype(np.uint8)
+    ev_illum = mon.check(illum, step=24, robot_mask=rob_mask)
+    assert not ev_illum.triggered
+
+    # Structural global shift (like camera_shift or heavy noise) breaks spatial NCC -> triggers!
+    rng = np.random.default_rng(11)
+    noisy_cam = np.clip(illum.astype(np.float32) + rng.normal(0.0, 32.0, size=illum.shape), 0, 255).astype(np.uint8)
+    ev4 = mon.check(noisy_cam, step=28, robot_mask=rob_mask)
+    assert ev4.triggered
+    assert ev4.kind == "global_visual_shift"
+
+
+def test_xpolicylab_bridge_lazy_vision_state_only_and_ensure_vision() -> None:
+    from pyrualean.hosts.xpolicylab_bridge import Bridge, BridgeEnv
+
+    bridge = Bridge(poll_s=2.0)
+    env = BridgeEnv(bridge)
+    full_obs = {
+        "state": {"left_arm_joint_state": [0.0] * 6, "right_arm_joint_state": [0.0] * 6},
+        "vision": {"cam_head": {"color": np.zeros((4, 4, 3), dtype=np.uint8)}},
+        "additional_info": {"pyrualean_lazy_vision": True},
+    }
+    seen_payloads: list[Any] = []
+    replies = [
+        {
+            "state": {"left_arm_joint_state": [0.1] * 6, "right_arm_joint_state": [0.1] * 6},
+            "vision": {},
+            "additional_info": {"pyrualean_lazy_vision": True, "pyrualean_vision_skipped": True},
+        },
+        {
+            "state": {"left_arm_joint_state": [0.1] * 6, "right_arm_joint_state": [0.1] * 6},
+            "vision": {"cam_head": {"color": np.full((4, 4, 3), 77, dtype=np.uint8)}},
+            "additional_info": {"pyrualean_lazy_vision": True, "pyrualean_vision_skipped": False},
+        },
+    ]
+
+    def sim_worker() -> None:
+        bridge.update_obs(full_obs)
+        a0 = bridge.get_action()
+        seen_payloads.append(a0)
+        bridge.update_obs(replies[0])
+        a1 = bridge.get_action()
+        seen_payloads.append(a1)
+        bridge.update_obs(replies[1])
+
+    t = threading.Thread(target=sim_worker, daemon=True)
+    t.start()
+    bridge.get_obs()
+    assert bridge._lazy_vision_supported is True
+    assert bridge._vision_stale is False
+    env.step_chunk([{"a": 1}, {"a": 2}], state_only=True)
+    assert bridge._vision_stale is True
+    obs = env.ensure_vision()
+    bridge.finish()
+    t.join(timeout=2.0)
+    assert bridge._vision_stale is False
+    assert int(obs["vision"]["cam_head"]["color"][0, 0, 0]) == 77
+    assert seen_payloads[0] == [{"a": 1}, {"a": 2}, {"pyrualean": "state_only"}]
+    assert seen_payloads[1] == [{"pyrualean": "capture_obs"}]
+
+
+def test_visual_servo_v2_warm_sam3_reacquire_and_false_alarm_suppression() -> None:
+    from pyrualean.skydive.frame_diff import VisualTargetTracker
+    from pyrualean.skydive.reflex import DuplexController, TurnPreempted
+
+    # Synthetic pinhole camera looking straight down from z=1.765 onto table z=0.765 (d=1.0 m)
+    intr = np.array([[500.0, 0.0, 160.0], [0.0, 500.0, 120.0], [0.0, 0.0, 1.0]])
+    extr = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 1.765], [0.0, 0.0, 0.0, 1.0]])
+    # Actually camera looks down -z: cam (0,0,-1) -> world (0,0,-1) means R_zz = +1!
+    extr = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.765], [0.0, 0.0, 0.0, 1.0]])
+
+    rgb0 = np.full((240, 320, 3), 120, dtype=np.uint8)
+    rgb0[100:136, 140:176] = [220, 40, 40]
+    depth0 = np.full((240, 320), 1.00, dtype=np.float32)
+    depth0[100:136, 140:176] = 0.94  # 6 cm tall object
+    mask0 = np.zeros((240, 320), dtype=bool)
+    mask0[100:136, 140:176] = True
+
+    ctrl = DuplexController(tracker=VisualTargetTracker(smooth_min_m=0.018, jump_threshold_m=0.095))
+    ctrl.register_locate(
+        prompt="red cube",
+        camera="cam_head",
+        result={"found": True, "center_xyz": [0.0, 0.0, 0.825], "top_z": 0.84, "centroid_rc": [118, 158]},
+        color_rgb=rgb0,
+        mask=mask0,
+        depth_m=depth0,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    anchor = ctrl.tracker._anchors[-1]
+
+    # Object vanished from box (moved +14 cm away, depth at old box drops to table 1.00 m!)
+    rgb_gone = np.full((240, 320, 3), 120, dtype=np.uint8)
+    depth_gone = np.full((240, 320), 1.00, dtype=np.float32)
+    # Prime 1st miss -> "occluded"
+    u1 = ctrl.check_visual_servo(anchor, rgb_gone, depth_gone, intr, extr)
+    assert u1.status == "occluded"
+
+    # Case A: 2nd miss -> Warm SAM3 verifies object is STILL static -> zero TurnPreempted!
+    u_static = ctrl.check_visual_servo(
+        anchor,
+        rgb_gone,
+        depth_gone,
+        intr,
+        extr,
+        reacquire_fn=lambda p: {"found": True, "score": 0.91, "center_xyz": [0.002, -0.003, 0.825]},
+    )
+    assert u_static.status == "static"
+    assert u_static.reacquired_via_sam3 is True
+
+    # Case B: Re-prime 2 misses -> Warm SAM3 finds relocated object +14 cm away -> smooth_drift (0 LLM wait!)
+    ctrl.check_visual_servo(anchor, rgb_gone, depth_gone, intr, extr)
+    u_reacq = ctrl.check_visual_servo(
+        anchor,
+        rgb_gone,
+        depth_gone,
+        intr,
+        extr,
+        reacquire_fn=lambda p: {"found": True, "score": 0.88, "center_xyz": [0.14, 0.02, 0.825]},
+    )
+    assert u_reacq.status == "smooth_drift"
+    assert u_reacq.reacquired_via_sam3 is True
+    assert abs(u_reacq.delta_xyz[0] - 0.14) < 1e-4
+
+    # Case C: Warm SAM3 fails -> falls back cleanly to TurnPreempted("target_moved")
+    ctrl.check_visual_servo(anchor, rgb_gone, depth_gone, intr, extr)
+    with pytest.raises(TurnPreempted) as exc_info:
+        ctrl.check_visual_servo(
+            anchor,
+            rgb_gone,
+            depth_gone,
+            intr,
+            extr,
+            reacquire_fn=lambda p: {"found": False},
+        )
+    assert exc_info.value.event.kind == "target_moved"
+
+
+def test_visual_servo_v2_velocity_lead_and_4dof_geometry() -> None:
+    from pyrualean.skydive.frame_diff import VisualTargetTracker
+
+    intr = np.array([[500.0, 0.0, 160.0], [0.0, 500.0, 120.0], [0.0, 0.0, 1.0]])
+    extr = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.765], [0.0, 0.0, 0.0, 1.0]])
+
+    # Textured object with distinct bright stripe so template matching locks accurately
+    tmpl = np.zeros((32, 32, 3), dtype=np.uint8)
+    tmpl[:, :16] = [230, 50, 40]
+    tmpl[:, 16:] = [40, 210, 80]
+
+    def _frame(r0: int, c0: int, d_obj: float = 0.94, brightness: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+        rgb = np.full((240, 320, 3), 115, dtype=np.uint8)
+        rgb[r0 : r0 + 32, c0 : c0 + 32] = tmpl
+        rgb = np.clip(rgb.astype(np.float32) * brightness, 0, 255).astype(np.uint8)
+        dep = np.full((240, 320), 1.00, dtype=np.float32)
+        dep[r0 : r0 + 32, c0 : c0 + 32] = d_obj
+        return rgb, dep
+
+    rgb0, dep0 = _frame(100, 120, d_obj=0.94)
+    mask0 = np.zeros((240, 320), dtype=bool)
+    mask0[100:132, 120:152] = True
+    tracker = VisualTargetTracker(smooth_min_m=0.015, jump_threshold_m=0.18, enable_velocity_lead=True)
+    tracker.register(
+        prompt="block",
+        camera="cam_head",
+        center_xyz=(-0.048, 0.008, 0.825),
+        top_z=0.84,
+        centroid_rc=(116, 136),
+        box_px=[120, 100, 152, 132],
+        color_rgb=rgb0,
+        mask=mask0,
+        depth_m=dep0,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    anchor = tracker._anchors[-1]
+
+    # Static frame -> no velocity lead!
+    u0 = tracker.track(anchor, rgb0, dep0, intr, extr)
+    assert u0.status == "static"
+    assert u0.lead_xyz is None
+
+    # Move +15 px (+3 cm) right twice -> confirmed continuous velocity + lead_xyz ahead of new_xyz!
+    anchor.last_track_t = time.perf_counter() - 0.20
+    rgb1, dep1 = _frame(100, 136, d_obj=0.94)
+    u1 = tracker.track(anchor, rgb1, dep1, intr, extr)
+    assert u1.status == "smooth_drift"
+    assert u1.delta_xyz[0] > 0.02
+
+    anchor.last_track_t = time.perf_counter() - 0.20
+    # Also lift object +3.5 cm (depth 0.94 -> 0.905) and brighten 1.35x!
+    rgb2, dep2 = _frame(100, 152, d_obj=0.905, brightness=1.35)
+    u2 = tracker.track(anchor, rgb2, dep2, intr, extr)
+    assert u2.status == "smooth_drift"
+    assert u2.lead_xyz is not None and u2.new_xyz is not None
+    assert u2.lead_xyz[0] > u2.new_xyz[0] + 0.01  # velocity lead projects ahead!
+    assert u2.delta_xyz[2] > 0.025  # 4-DoF z-elevation tracked!
+
+
+def test_slip_monitor_ignores_thin_object_and_catches_real_drop() -> None:
+    from pyrualean.skydive.reflex import DuplexController, SlipMonitor, TurnPreempted
+
+    ctrl = DuplexController()
+    # Thin mug rim: starts at 0.024, dips to 0.008 -> NOT a slip!
+    mon_thin = SlipMonitor(ctrl, "right", start_opening=0.024, carrying=True)
+    for _ in range(5):
+        mon_thin.update(0.008, (0.0, 0.0, 0.9))
+
+    # True drop: starts at 0.040, fingers snap shut to 0.002 -> fires on step 3!
+    mon_drop = SlipMonitor(ctrl, "right", start_opening=0.040, carrying=True)
+    mon_drop.update(0.002, (0.0, 0.0, 0.9))
+    mon_drop.update(0.002, (0.0, 0.0, 0.9))
+    with pytest.raises(TurnPreempted) as exc_info:
+        mon_drop.update(0.002, (0.0, 0.0, 0.9))
+    assert exc_info.value.event.kind == "grasp_slip"
+
+
+def test_visual_servo_v21_zero_static_z_bias_and_remove_near() -> None:
+    from pyrualean.skydive.frame_diff import VisualTargetTracker
+
+    intr = np.array([[500.0, 0.0, 160.0], [0.0, 500.0, 120.0], [0.0, 0.0, 1.0]])
+    extr = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.765], [0.0, 0.0, 0.0, 1.0]])
+
+    tmpl = np.zeros((32, 32, 3), dtype=np.uint8)
+    tmpl[:, :16] = [210, 60, 50]
+    tmpl[:, 16:] = [50, 190, 90]
+    rgb0 = np.full((240, 320, 3), 115, dtype=np.uint8)
+    rgb0[100:132, 120:152] = tmpl
+    dep0 = np.full((240, 320), 1.00, dtype=np.float32)
+    # Tall object: visible top surface at z = 1.765 - 0.88 = 0.885, while center_xyz[2] = 0.825 (+6cm gap!)
+    dep0[100:132, 120:152] = 0.88
+    mask0 = np.zeros((240, 320), dtype=bool)
+    mask0[100:132, 120:152] = True
+
+    tracker = VisualTargetTracker(smooth_min_m=0.015, jump_threshold_m=0.18)
+    tracker.register(
+        prompt="tall can",
+        camera="cam_head",
+        center_xyz=(-0.048, 0.008, 0.825),
+        top_z=0.885,
+        centroid_rc=(116, 136),
+        box_px=[120, 100, 152, 132],
+        color_rgb=rgb0,
+        mask=mask0,
+        depth_m=dep0,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    tracker.register(
+        prompt="basket",
+        camera="cam_head",
+        center_xyz=(0.25, 0.15, 0.82),
+        top_z=0.88,
+        centroid_rc=(80, 240),
+        box_px=[220, 60, 260, 100],
+        color_rgb=rgb0,
+        depth_m=dep0,
+        intrinsic=intr,
+        extrinsic=extr,
+        step=0,
+    )
+    can_anchor = tracker._anchors[0]
+    assert can_anchor.origin_mask_z is not None and abs(can_anchor.origin_mask_z - 0.885) < 0.01
+
+    # Slight shadow on static tall object (triggers past patch_mad=15 check) must STILL be static (0 dz bias!)
+    rgb_shadow = rgb0.copy()
+    rgb_shadow[100:132, 120:152] = np.clip(rgb0[100:132, 120:152].astype(np.int16) - 20, 0, 255).astype(np.uint8)
+    u = tracker.track(can_anchor, rgb_shadow, dep0, intr, extr)
+    assert u.status == "static"
+    assert u.delta_xyz == (0.0, 0.0, 0.0)
+
+    # Grasping the can removes its table anchor while keeping the distant basket anchor live!
+    removed = tracker.remove_near((-0.05, 0.01), radius_m=0.12)
+    assert removed == 1
+    assert len(tracker._anchors) == 1
+    assert tracker._anchors[0].prompt == "basket"

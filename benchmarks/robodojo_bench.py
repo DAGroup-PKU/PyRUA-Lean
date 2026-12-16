@@ -154,12 +154,18 @@ def run_task_batch(
     policy_env: str,
     eval_env: str,
     duplex_env: dict[str, str],
+    api_protocol: str = "qwen",
+    reasoning_effort: str = "",
+    max_tokens: int = 0,
+    episode_end: str = "evaluator",
 ) -> list[dict[str, Any]]:
     """Run all ``layouts`` of ``task`` in one Isaac Sim + ``sam3_local.shared`` process.
 
     Layout 0 warms ``sam3_local`` once; layouts 1..N-1 run back-to-back with warm SAM3 and
     zero Isaac Sim reboot overhead, identically for Release and Skydive-Duplex!
     """
+    from pyrualean.openai_runtime import estimate_api_cost_usd
+
     out_dir.mkdir(parents=True, exist_ok=True)
     is_duplex = mode != "release"
     policy = "PyRUA_Lean_Skydive" if is_duplex else "PyRUA_Lean_Release"
@@ -170,8 +176,11 @@ def run_task_batch(
     write_layouts_manifest(bench, task, layouts, info, run_id, policy)
 
     env = dict(os.environ)
-    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy", "CUDA_VISIBLE_DEVICES"):
-        env.pop(k, None)
+    env.pop("CUDA_VISIBLE_DEVICES", None)
+    is_local_url = any(h in base_url for h in ("127.0.0.1", "localhost", "::1"))
+    if is_local_url:
+        for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"):
+            env.pop(k, None)
     env.update(
         {
             "CONDA_ENVS_PATH": str(conda_envs_path),
@@ -180,17 +189,24 @@ def run_task_batch(
             "PYTHONPATH": str(repo / "src"),
             "PYRUALEAN_BASE_URL": base_url,
             "PYRUALEAN_MODEL": model,
+            "PYRUALEAN_API_PROTOCOL": api_protocol,
             "PYRUALEAN_RESULT_DIR": str(out_dir / "episode"),
-            "PYRUALEAN_EPISODE_END": "finish",
+            "PYRUALEAN_EPISODE_END": episode_end,
             "PYRUALEAN_DUPLEX": "1" if is_duplex else "0",
             "SAM3_CHECKPOINT_PATH": str(sam3_ckpt),
             "ROBODOJO_RUN_ID": run_id,
-            "OPENAI_API_KEY": "local",
+            "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", "local"),
             "TMPDIR": str(out_dir / "tmp"),
             "no_proxy": "127.0.0.1,localhost,::1",
             "NO_PROXY": "127.0.0.1,localhost,::1",
         }
     )
+    if reasoning_effort:
+        env["PYRUALEAN_REASONING_EFFORT"] = reasoning_effort
+    if max_tokens and max_tokens > 0:
+        env["PYRUALEAN_MAX_TOKENS"] = str(max_tokens)
+    elif api_protocol == "openai_tools" and reasoning_effort in ("high", "xhigh"):
+        env["PYRUALEAN_MAX_TOKENS"] = "16384"
     if is_duplex:
         env.update(duplex_env)
     (out_dir / "tmp").mkdir(parents=True, exist_ok=True)
@@ -315,7 +331,17 @@ def run_task_batch(
                 "wall_s": round(batch_wall / max(1, len(layouts)), 2),
                 "batch_wall_s": round(batch_wall, 2),
                 "input_tokens": gen.get("input_tokens"),
+                "cached_input_tokens": gen.get("cached_input_tokens"),
                 "output_tokens": gen.get("output_tokens"),
+                "reasoning_output_tokens": gen.get("reasoning_output_tokens"),
+                "est_cost_usd": estimate_api_cost_usd(
+                    model,
+                    input_tokens=int(gen.get("input_tokens") or 0),
+                    cached_input_tokens=int(gen.get("cached_input_tokens") or 0),
+                    output_tokens=int(gen.get("output_tokens") or 0),
+                ),
+                "errors": list(gen.get("errors") or []),
+                "warnings": list(gen.get("warnings") or []),
                 "requests": gen.get("requests"),
                 "skydive": {
                     k: sk.get(k)
@@ -356,6 +382,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         ws = [r["wall_s"] for r in rs if r.get("wall_s")]
         calls = [r["calls"] for r in rs if r.get("calls") is not None]
         steps = [r["env_steps"] for r in rs if r.get("env_steps") is not None]
+        costs = [r["est_cost_usd"] for r in rs if r.get("est_cost_usd") is not None]
+        err_eps = sum(1 for r in rs if r.get("errors") or r.get("status") in ("no_result", "planner_error", "error"))
         out[mode] = {
             "n": n,
             "solved_within_budget": bud,
@@ -372,6 +400,13 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "total_wall_s_mean": round(statistics.mean(ws), 2) if ws else None,
             "calls_mean": round(statistics.mean(calls), 2) if calls else None,
             "steps_mean": round(statistics.mean(steps), 1) if steps else None,
+            "error_episodes": err_eps,
+            "input_tokens_sum": sum(int(r.get("input_tokens") or 0) for r in rs),
+            "cached_tokens_sum": sum(int(r.get("cached_input_tokens") or 0) for r in rs),
+            "output_tokens_sum": sum(int(r.get("output_tokens") or 0) for r in rs),
+            "reasoning_tokens_sum": sum(int(r.get("reasoning_output_tokens") or 0) for r in rs),
+            "est_cost_usd_sum": round(sum(costs), 4) if costs else None,
+            "est_cost_usd_mean": round(statistics.mean(costs), 4) if costs else None,
         }
     return out
 
@@ -384,6 +419,21 @@ def main() -> int:
     parser.add_argument("--modes", default="release,skydive_duplex")
     parser.add_argument("--base-url", default=os.environ.get("PYRUALEAN_BASE_URL", "http://127.0.0.1:30000/v1"))
     parser.add_argument("--model", default="PyRUA-Coder-1.0")
+    parser.add_argument(
+        "--api-protocol",
+        choices=("qwen", "openai_tools"),
+        default=os.environ.get("PYRUALEAN_API_PROTOCOL", "qwen"),
+    )
+    parser.add_argument(
+        "--reasoning-effort",
+        default=os.environ.get("PYRUALEAN_REASONING_EFFORT", ""),
+    )
+    parser.add_argument("--max-tokens", type=int, default=0)
+    parser.add_argument(
+        "--episode-end",
+        choices=("evaluator", "finish"),
+        default=os.environ.get("PYRUALEAN_EPISODE_END", "evaluator"),
+    )
     parser.add_argument("--gpu", default="0")
     parser.add_argument("--bench-root", default=os.environ.get("ROBODOJO_BENCH_ROOT", "./runs/robodojo_bench"))
     parser.add_argument(
@@ -415,7 +465,8 @@ def main() -> int:
     )
     parser.add_argument("--policy-env", default="xpl-policy")
     parser.add_argument("--eval-env", default="xpl-sim")
-    parser.add_argument("--transit-chunk", default="3")
+    parser.add_argument("--transit-chunk", default="16")
+    parser.add_argument("--lazy-vision", default="1")
     parser.add_argument("--kv-hi", default="14")
     parser.add_argument("--kv-lo", default="4")
     parser.add_argument("--image-format", default="png")
@@ -437,6 +488,7 @@ def main() -> int:
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     duplex_env = {
         "PYRUALEAN_TRANSIT_CHUNK": str(args.transit_chunk),
+        "PYRUALEAN_LAZY_VISION": str(args.lazy_vision),
         "PYRUALEAN_KV_VISION_HI": str(args.kv_hi),
         "PYRUALEAN_KV_VISION_LO": str(args.kv_lo),
         "PYRUALEAN_IMAGE_FORMAT": str(args.image_format),
@@ -484,6 +536,10 @@ def main() -> int:
                 policy_env=args.policy_env,
                 eval_env=args.eval_env,
                 duplex_env=duplex_env,
+                api_protocol=args.api_protocol,
+                reasoning_effort=args.reasoning_effort,
+                max_tokens=args.max_tokens,
+                episode_end=args.episode_end,
             )
             for row in batch_rows:
                 rows.append(row)

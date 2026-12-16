@@ -37,7 +37,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .frame_diff import FrameDiffGate, TargetAnchor, TrackUpdate, VisualTargetTracker
+from .frame_diff import (
+    FrameDiffGate,
+    SceneChangeEvent,
+    SceneChangeMonitor,
+    TargetAnchor,
+    TrackUpdate,
+    VisualTargetTracker,
+)
 from .safety import ReleaseGate
 from .telemetry import SixClockTelemetry
 
@@ -134,10 +141,12 @@ class ReflexConfig:
     enable_slip: bool = True
     enable_stall: bool = True
     enable_visual_servo: bool = True
+    enable_scene_change: bool = True
     # Slip reflex: gripper was carrying (> slip_carry_min_opening) then drops <= slip_drop_opening
-    slip_carry_min_opening: float = 0.020
-    slip_drop_opening: float = 0.006
-    slip_confirm_steps: int = 2
+    slip_carry_min_opening: float = 0.022
+    slip_drop_opening: float = 0.0055
+    slip_min_drop_delta: float = 0.014
+    slip_confirm_steps: int = 3
     # Stall reflex: excess TCP lag > stall_lag_m with < stall_move_m motion for stall_steps
     stall_lag_m: float = 0.022
     stall_move_m: float = 0.003
@@ -165,6 +174,7 @@ class DuplexController:
         self.steering = steering or SteeringChannel()
         self.tracker = tracker or VisualTargetTracker()
         self.frame_diff = frame_diff or FrameDiffGate()
+        self.scene_monitor = SceneChangeMonitor()
         self.telemetry = telemetry or SixClockTelemetry()
         self.config = config or ReflexConfig()
         self.table_z = float(table_z)
@@ -271,8 +281,10 @@ class DuplexController:
         *,
         robot_mask: Any = None,
         robot_mask_fn: Any = None,
+        reacquire_fn: Any = None,
+        reacquire_min_score: float = 0.40,
     ) -> TrackUpdate:
-        """Run one ~1-2 ms visual-servo tracking update and log reflex telemetry."""
+        """Run one ~1-3 ms visual-servo update, with optional ~100 ms warm SAM3 zero-LLM re-acquisition."""
         upd = self.tracker.track(
             anchor,
             rgb,
@@ -283,38 +295,143 @@ class DuplexController:
             robot_mask_fn=robot_mask_fn,
             table_z=self.table_z,
         )
+        # #1 Tier-0 Warm SAM3 ~100 ms Zero-LLM Re-Acquisition before preempting back to 27B VLM!
+        if upd.status in ("large_jump", "vanished") and callable(reacquire_fn):
+            try:
+                reacq = reacquire_fn(anchor.prompt)
+            except Exception:
+                reacq = None
+            if (
+                isinstance(reacq, dict)
+                and reacq.get("found")
+                and reacq.get("center_xyz") is not None
+                and float(reacq.get("score") or 1.0) >= float(reacquire_min_score)
+            ):
+                nxyz = tuple(float(v) for v in reacq["center_xyz"][:3])
+                dx = nxyz[0] - anchor.center_xyz[0]
+                dy = nxyz[1] - anchor.center_xyz[1]
+                dz = nxyz[2] - anchor.center_xyz[2]
+                shift_m = math.hypot(dx, dy)
+                if shift_m < self.tracker.smooth_min_m and abs(dz) < 0.018:
+                    # SAM3 confirmed the object is still right where it started -> zero false preempt!
+                    anchor.jump_confirm_count = 0
+                    self.telemetry.record_reflex(
+                        "visual_servo_sam3_verified_static",
+                        prompt=anchor.prompt,
+                        shift_m=round(shift_m, 4),
+                    )
+                    return TrackUpdate(
+                        status="static",
+                        prompt=anchor.prompt,
+                        anchor_xyz=anchor.center_xyz,
+                        new_xyz=nxyz,
+                        delta_xyz=(0.0, 0.0, 0.0),
+                        shift_m=shift_m,
+                        confidence=float(reacq.get("score") or 0.9),
+                        reacquired_via_sam3=True,
+                    )
+                if shift_m <= 0.35:
+                    # SAM3 cleanly re-acquired relocated target in ~100 ms -> steer in-flight, 0 LLM wait!
+                    anchor.last_xyz = nxyz
+                    anchor.jump_confirm_count = 0
+                    dz_eff = dz if 0.018 <= abs(dz) <= 0.12 else 0.0
+                    self.telemetry.record_reflex(
+                        "visual_servo_sam3_reacquire",
+                        prompt=anchor.prompt,
+                        shift_m=round(shift_m, 4),
+                        new_xyz=[round(v, 4) for v in nxyz],
+                    )
+                    return TrackUpdate(
+                        status="smooth_drift",
+                        prompt=anchor.prompt,
+                        anchor_xyz=anchor.center_xyz,
+                        new_xyz=(nxyz[0], nxyz[1], anchor.center_xyz[2] + dz_eff),
+                        delta_xyz=(dx, dy, dz_eff),
+                        shift_m=shift_m,
+                        confidence=float(reacq.get("score") or 0.9),
+                        reacquired_via_sam3=True,
+                    )
+
         if upd.status == "smooth_drift":
             self.telemetry.record_reflex(
                 "visual_servo_adjust",
                 prompt=upd.prompt,
                 shift_m=round(upd.shift_m, 4),
                 delta_xyz=[round(v, 4) for v in upd.delta_xyz],
+                delta_yaw_deg=upd.delta_yaw_deg,
                 confidence=round(upd.confidence, 3),
             )
-        elif upd.status == "large_jump":
+        elif upd.status in ("large_jump", "vanished"):
+            msg = (
+                f"target {upd.prompt!r} moved {upd.shift_m:.3f} m "
+                f"(from {[round(v, 3) for v in (upd.anchor_xyz or (0, 0, 0))]} "
+                f"to {[round(v, 3) for v in (upd.new_xyz or (0, 0, 0))]})"
+                if upd.status == "large_jump"
+                else f"target {upd.prompt!r} disappeared/shifted from its unoccluded location; re-locate on fresh image"
+            )
             ev = self.steering.push_reflex(
                 "target_moved",
-                (
-                    f"target {upd.prompt!r} moved {upd.shift_m:.3f} m "
-                    f"(from {[round(v, 3) for v in (upd.anchor_xyz or (0, 0, 0))]} "
-                    f"to {[round(v, 3) for v in (upd.new_xyz or (0, 0, 0))]})"
-                ),
+                msg,
                 prompt=upd.prompt,
                 old_xyz=list(upd.anchor_xyz or ()),
                 new_xyz=list(upd.new_xyz or ()),
                 shift_m=round(upd.shift_m, 4),
+                reason=upd.status,
             )
             now = time.perf_counter()
             self._awaiting_replan_event = ev
             self._awaiting_preempt_t = now
+            self.tracker.clear()
             self.telemetry.record_reflex(
                 "visual_servo_preempt",
                 prompt=upd.prompt,
                 shift_m=round(upd.shift_m, 4),
                 confidence=round(upd.confidence, 3),
+                reason=upd.status,
             )
             raise TurnPreempted(ev)
         return upd
+
+    def check_scene_change(
+        self,
+        rgb: Any,
+        step: int,
+        *,
+        robot_mask: Any = None,
+        robot_mask_fn: Any = None,
+    ) -> SceneChangeEvent:
+        """Check for sudden non-robot visual/world perturbation mid-motion and preempt cleanly."""
+        if not self.config.enable_scene_change or rgb is None:
+            return SceneChangeEvent(False)
+        ev_sc = self.scene_monitor.check(
+            rgb, step, robot_mask=robot_mask, robot_mask_fn=robot_mask_fn
+        )
+        if not ev_sc.triggered:
+            return ev_sc
+        # Clear stale visual anchors so follow-up moves do not inherit outdated coordinates!
+        self.tracker.clear()
+        msg = (
+            f"sudden {ev_sc.kind.replace('_', ' ')} detected mid-motion at step {step} "
+            f"(non-robot frame diff {ev_sc.non_robot_diff_pct * 100:.1f}%, mean {ev_sc.non_robot_mean_diff:.1f}); "
+            "stopped early — inspect the fresh head image and re-locate affected objects before continuing"
+        )
+        ev = self.steering.push_reflex(
+            "scene_changed",
+            msg,
+            change_kind=ev_sc.kind,
+            non_robot_diff_pct=ev_sc.non_robot_diff_pct,
+            non_robot_mean_diff=ev_sc.non_robot_mean_diff,
+            dirty_bbox=list(ev_sc.dirty_bbox) if ev_sc.dirty_bbox else None,
+        )
+        now = time.perf_counter()
+        self._awaiting_replan_event = ev
+        self._awaiting_preempt_t = now
+        self.telemetry.record_reflex(
+            f"scene_change:{ev_sc.kind}",
+            non_robot_diff_pct=ev_sc.non_robot_diff_pct,
+            non_robot_mean_diff=ev_sc.non_robot_mean_diff,
+        )
+        raise TurnPreempted(ev)
 
 
 class SlipMonitor:
@@ -334,10 +451,11 @@ class SlipMonitor:
     def update(self, opening: float, tcp_xyz: tuple[float, float, float]) -> None:
         if not self.carrying:
             return
-        # Strictly below HOLD_MIN_OPENING (0.01) so thin-rim objects (~0.015-0.065) never
-        # false-trigger, while true empty-finger collapse triggers in ~4 steps at 20 Hz!
-        drop_thresh = max(self.controller.config.slip_drop_opening, 0.0085)
-        if opening <= drop_thresh:
+        # Strictly below empty-finger close threshold (<= 0.0045) AND a genuine drop >= 0.014
+        # so thin rims/handles never false-trigger while real mid-carry drops fire in ~3 steps!
+        drop_thresh = float(self.controller.config.slip_drop_opening)
+        min_delta = float(getattr(self.controller.config, "slip_min_drop_delta", 0.014))
+        if opening <= drop_thresh and (self.start_opening - opening) >= min_delta:
             self._low_streak += 1
         else:
             self._low_streak = 0
