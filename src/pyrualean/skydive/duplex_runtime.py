@@ -419,6 +419,7 @@ def run_skydive_duplex_agent(
     last_text = ""
     finish_reasons: list[str | None] = []
     post_budget_replies = 1
+    stream_failures = 0
 
     def remaining() -> float:
         return budget_s - (time.perf_counter() - started)
@@ -545,13 +546,23 @@ def run_skydive_duplex_agent(
             warnings.append(message)
             wait(max(0.0, min(60.0, 2.0 * attempt, remaining())))
 
+    # Held by the consumer while it runs a statement or packs a result: the producer thread then
+    # prefetches only from an already rendered frame instead of rendering beside the stepping sim
+    sim_lock = threading.Lock()
+
     def _dispatch_prefetch(hint: PrefetchHint) -> None:
         if not cfg.enable_speculative_prefetch or installed_hooks is None:
             return
         sam3 = installed_hooks.sam3_wrapper
         if sam3 is None or robo is None:
             return
-        rgb = get_live_camera_rgb(robo, hint.camera)
+        if sim_lock.acquire(blocking=False):
+            try:
+                rgb = get_live_camera_rgb(robo, hint.camera)
+            finally:
+                sim_lock.release()
+        else:
+            rgb = get_live_camera_rgb(robo, hint.camera, render=False)
         if rgb is not None:
             sam3.prefetch(rgb, text_prompt=hint.text_prompt)
 
@@ -649,6 +660,7 @@ def run_skydive_duplex_agent(
                 "error": None,
                 "stream_done_t": None,
                 "ttft_t": None,
+                "prefetch_errors": [],
             }
 
             sam3_before = (
@@ -670,8 +682,13 @@ def run_skydive_duplex_agent(
                                 parsed_events = parser.feed(delta)
                                 for pev in parsed_events:
                                     if isinstance(pev, PrefetchHint):
-                                        # Only prefetch before any stateful motion runs on current frame
-                                        _dispatch_prefetch(pev)
+                                        # Speculative: a failed prefetch is logged, never ends the stream
+                                        try:
+                                            _dispatch_prefetch(pev)
+                                        except Exception as exc:  # noqa: BLE001
+                                            stream_meta["prefetch_errors"].append(
+                                                f"{type(exc).__name__}: {exc}"
+                                            )
                                     else:
                                         ev_q.put(pev)
                             else:
@@ -709,6 +726,10 @@ def run_skydive_duplex_agent(
             had_motion_before = len(robo._ledger.records) if robo is not None else 0
             stream_aborted = False
             aborted_executed_code = ""
+            # the python call left open when the reply was cut short, and how many calls ran whole
+            aborted_call: int | None = None
+            done_calls = 0
+            refused_calls: set[int] = set()
             exec_started_t: float | None = None
             first_stmt_t: float | None = None
 
@@ -743,13 +764,16 @@ def run_skydive_duplex_agent(
                         break
 
                     if isinstance(item, StatementChunk):
+                        if item.call_index in refused_calls:
+                            continue  # the rest of a cell the call budget refused
                         turn_clock.statements_streamed += 1
                         if first_stmt_t is None:
                             first_stmt_t = time.perf_counter()
                         if active_session is None or active_call_index != item.call_index:
                             # Finalize previous streamed python call if there were multiple in one reply
                             if active_session is not None:
-                                res_prev = active_session.finalize("".join(active_session.executed_chunks))
+                                with sim_lock:
+                                    res_prev = active_session.finalize("".join(active_session.executed_chunks))
                                 streamed_results.append(_pack_result(res_prev))
                                 active_session = None
                             active_call_index = item.call_index
@@ -759,6 +783,9 @@ def run_skydive_duplex_agent(
                             )
                             if refused is not None:
                                 streamed_results.append(_pack_result(refused))
+                                refused_calls.add(item.call_index)
+                                # the transcript keeps the refused call (closed after this statement)
+                                aborted_call, aborted_executed_code = item.call_index, item.code
                                 if cfg.enable_stream_abort:
                                     stream_aborted = True
                                     abort_stream.set()
@@ -770,7 +797,8 @@ def run_skydive_duplex_agent(
                                 turn_clock.first_action_s = exec_started_t - req_t0
 
                         executed_any_python = True
-                        ok_continue = active_session.execute_statement(item.code)
+                        with sim_lock:
+                            ok_continue = active_session.execute_statement(item.code)
                         turn_clock.statements_executed += 1
                         if not ok_continue:
                             # Statement raised exception, hit T1 block, EpisodeFinished, or TurnPreempted!
@@ -789,7 +817,8 @@ def run_skydive_duplex_agent(
                             # Clean finish of streamed python cell!
                             full_code = item.arguments.get("code", "")
                             executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + full_code
-                            res = active_session.finalize(full_code)
+                            with sim_lock:
+                                res = active_session.finalize(full_code)
                             had_blocked = had_blocked or active_session.had_blocked
                             had_exception = had_exception or (active_session.exception_text is not None)
                             streamed_results.append(_pack_result(res))
@@ -811,6 +840,7 @@ def run_skydive_duplex_agent(
                             )
                             active_session = None
                             active_call_index = None
+                            done_calls = item.call_index + 1
                         elif not item.streamed:
                             non_streamed_calls.append(item)
 
@@ -820,8 +850,15 @@ def run_skydive_duplex_agent(
                 # Finalize any still-open streamed python session (e.g. aborted mid-stream!)
                 if active_session is not None:
                     exec_code = "".join(active_session.executed_chunks)
+                    aborted_call = active_call_index
+                    aborted_executed_code = exec_code + active_session.failed_chunk
                     executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + exec_code
                     res = active_session.finalize(exec_code)
+                    if parser.truncated:
+                        res.result["truncated"] = (
+                            "the reply ended inside this cell (max_tokens): only the statements "
+                            "above ran; the unfinished rest did not"
+                        )
                     had_blocked = had_blocked or active_session.had_blocked
                     had_exception = had_exception or (active_session.exception_text is not None)
                     streamed_results.append(_pack_result(res))
@@ -848,6 +885,24 @@ def run_skydive_duplex_agent(
             finally:
                 if turn_timer is not None:
                     turn_timer.cancel()
+
+            for problem in stream_meta["prefetch_errors"]:
+                event("prefetch_error", error=problem)
+            if stream_meta["error"] is not None:
+                message = f"request {requests}: the stream broke: {stream_meta['error']}"
+                if not executed_any_python and not streamed_results:
+                    # Nothing ran: retry the request, as a failed request is retried
+                    stream_failures += 1
+                    event("request", attempt=stream_failures, status_code=200, ok=False, error=message)
+                    if stream_failures > retries:
+                        errors.append(message)
+                        status, returncode = "error", 2
+                        break
+                    warnings.append(message)
+                    wait(max(0.0, min(60.0, 2.0 * stream_failures, remaining())))
+                    continue
+                warnings.append(message)
+            stream_failures = 0
 
             stream_done_t = stream_meta["stream_done_t"] or time.perf_counter()
             exec_done_t = time.perf_counter()
@@ -882,8 +937,15 @@ def run_skydive_duplex_agent(
 
             # Reconstruct exact assistant transcript entry (transactional!)
             raw_text = parser.raw_text
-            if stream_aborted and aborted_executed_code:
-                committed_text = parser.partial_closed_raw_text(aborted_executed_code)
+            if (
+                stream_aborted
+                or parser.truncated
+                or stream_meta["error"] is not None
+                or aborted_call is not None
+            ):
+                # Only what ran goes into the history: the open cell closed after its executed
+                # statements, calls that never started cut off
+                committed_text = parser.committed_text(aborted_call, aborted_executed_code, done_calls)
             else:
                 committed_text = raw_text
 

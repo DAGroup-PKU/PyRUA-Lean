@@ -22,7 +22,7 @@ Standard turn-based robot coding agents suffer from five sequential bottlenecks:
 
 | File | Responsibility |
 | :--- | :--- |
-| `config.py` | `DuplexConfig` presets (`default`, `fastest`) and `PYRUALEAN_DUPLEX_*` env overrides. |
+| `config.py` | `DuplexConfig` knobs (the XPolicyLab `model.py` reads the `PYRUALEAN_*` variables of §4). |
 | `stream_parser.py` | Incremental AST parser splitting live SSE tool-call deltas into executable top-level Python statements + speculative `locate`/`segment` call extraction. |
 | `duplex_runtime.py` | Full-duplex SSE streaming runtime (`run_skydive_duplex_agent`): overlaps token decoding with statement execution, supports `<0.5 ms` mid-stream HTTP abort on preemption, and maintains append-only KV prefixes. |
 | `perception.py` | `CachedSam3Client` (background speculative SAM3 prefetch + frame-hash deduplication), fast image encoding, and asynchronous step image persistence. |
@@ -90,6 +90,6 @@ Each `(task, mode)` executes Layouts `0, 1, 2` in a single Isaac Sim + `sam3_loc
 
 - `--duplex` on `pyrualean play`: enables PyRUA-Duplex full-duplex runtime.
 - `PYRUALEAN_DUPLEX=1`: enables PyRUA-Duplex in XPolicyLab (`RoboDojo` / `RoboTwin`).
-- `PYRUALEAN_DUPLEX_TRANSIT_CHUNK=3`: RoboDojo 5 Hz transit micro-chunk size (`1` disables chunking).
-- `PYRUALEAN_DUPLEX_KV_HI=14` / `PYRUALEAN_DUPLEX_KV_LO=4`: hysteresis vision window bounds.
-- `PYRUALEAN_DUPLEX_IMAGE_FORMAT=png` (or `jpeg`): lossless PNG default or JPEG-92 transport.
+- `PYRUALEAN_TRANSIT_CHUNK=3`: RoboDojo 5 Hz transit micro-chunk size (`1` disables chunking).
+- `PYRUALEAN_KV_VISION_HI=14` / `PYRUALEAN_KV_VISION_LO=4`: hysteresis vision window bounds.
+- `PYRUALEAN_IMAGE_FORMAT=png` (or `jpeg`): lossless PNG default or JPEG-92 transport.

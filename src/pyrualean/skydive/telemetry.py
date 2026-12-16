@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 import threading
 import time
@@ -84,7 +85,7 @@ def _p90(vals: list[float]) -> float | None:
     if not vals:
         return None
     s = sorted(vals)
-    idx = min(len(s) - 1, int(0.9 * len(s)))
+    idx = max(0, math.ceil(0.9 * len(s)) - 1)  # nearest-rank
     return round(s[idx], 4)
 
 

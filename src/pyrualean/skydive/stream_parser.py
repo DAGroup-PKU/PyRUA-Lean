@@ -327,6 +327,11 @@ class StreamingToolCallParser:
         self._in_streamed_python = False
         self._all_tool_calls: list[ToolCallEvent] = []
         self._active_call_prefix = ""  # raw XML text up to start of current <parameter=code>
+        # raw_text offsets per call index: "start" (<tool_call>), "code" (after <parameter=code>),
+        # "end" (after </tool_call>).  ``_buf`` is always a suffix of ``raw_text``.
+        self._raw_len = 0
+        self._call_spans: dict[int, dict[str, int]] = {}
+        self.truncated = False  # the stream ended inside a python cell (max_tokens / dropped)
 
     @property
     def raw_text(self) -> str:
@@ -346,46 +351,70 @@ class StreamingToolCallParser:
         Ensures the transcript only claims code that actually ran (or was preempted),
         preventing Qwen3.8-27B from hallucinating that aborted lines 4..N executed.
         """
+        python_calls = [
+            ci for ci, span in self._call_spans.items() if "code" in span and "end" not in span
+        ]
+        if not python_calls:
+            return self.raw_text
+        return self.committed_text(max(python_calls), executed_code)
+
+    def committed_text(self, call_index: int | None, executed_code: str, done_calls: int = 0) -> str:
+        """The raw reply cut down to what ran, for a reply whose stream was cut short.
+
+        ``call_index`` is the python call whose statements ``executed_code`` ran (None when no
+        cell was open); the text keeps the calls before it and closes that one after the
+        executed code.  Without executed code the reply is cut where the first call that did
+        not run (index ``done_calls``, or ``call_index``) begins.
+        """
         raw = self.raw_text
-        if not self._in_streamed_python:
-            return raw
-        # Find the start of the active `<parameter=code>` in raw_text
-        marker = "<parameter=code>"
-        pos = raw.rfind(marker)
-        if pos < 0:
-            return raw
-        prefix = raw[: pos + len(marker)]
-        body = executed_code.rstrip("\n")
-        return f"{prefix}\n{body}\n</parameter>\n</function>\n</tool_call>"
+        span = self._call_spans.get(call_index) if call_index is not None else None
+        if span is not None and "code" in span and executed_code.strip():
+            body = executed_code.rstrip("\n")
+            return f"{raw[: span['code']]}\n{body}\n</parameter>\n</function>\n</tool_call>"
+        first_unrun = call_index if call_index is not None else done_calls
+        span = self._call_spans.get(first_unrun)
+        if span is not None:
+            return raw[: span["start"]]
+        return raw
 
     def feed(self, token: str) -> list[StatementChunk | PrefetchHint | ToolCallEvent]:
         if not token:
             return []
         self.raw_chunks.append(token)
+        self._raw_len += len(token)
         self._buf += token
         events: list[StatementChunk | PrefetchHint | ToolCallEvent] = []
 
-        # Gate on </think> when thinking=True (exact qwen_layout rule)
-        if not self._think_closed:
-            idx = self._buf.find("</think>")
-            if idx < 0:
-                # Keep only a small tail to catch a split `</think>` tag
-                if len(self._buf) > 32:
-                    self._buf = self._buf[-32:]
-                return []
-            self._buf = self._buf[idx + len("</think>") :]
-            self._think_closed = True
-
         # State machine loop
         while True:
+            # Gate on </think> when thinking=True (exact qwen_layout rule), and skip any later
+            # <think>...</think> block the way strip_thinking does
+            if not self._think_closed:
+                idx = self._buf.find("</think>")
+                if idx < 0:
+                    # Keep only a small tail to catch a split `</think>` tag
+                    if len(self._buf) > 32:
+                        self._buf = self._buf[-32:]
+                    break
+                self._buf = self._buf[idx + len("</think>") :]
+                self._think_closed = True
+
             if self._state == "TEXT":
                 m = _OPEN_FUNC_RE.search(self._buf)
+                think = self._buf.find("<think>")
+                if think >= 0 and (m is None or think < m.start()):
+                    self._buf = self._buf[think + len("<think>") :]
+                    self._think_closed = False
+                    continue
                 if not m:
                     # Retain tail in case `<tool_call><function=...` spans chunks
                     if len(self._buf) > 128 and "<tool_call>" not in self._buf:
                         self._buf = self._buf[-32:]
                     break
                 self._call_index += 1
+                self._call_spans[self._call_index] = {
+                    "start": self._raw_len - len(self._buf) + m.start()
+                }
                 self._cur_func = m.group(1)
                 self._cur_params = {}
                 self._in_streamed_python = False
@@ -399,6 +428,7 @@ class StreamingToolCallParser:
                 param_m = _OPEN_PARAM_RE.search(self._buf)
                 if close_pos >= 0 and (param_m is None or close_pos < param_m.start()):
                     self._buf = self._buf[close_pos + len(_CLOSE_CALL) :]
+                    self._call_spans[self._call_index]["end"] = self._raw_len - len(self._buf)
                     ev = ToolCallEvent(
                         call_index=self._call_index,
                         name=self._cur_func,
@@ -415,6 +445,7 @@ class StreamingToolCallParser:
                     self._buf = self._buf[param_m.end() :]
                     self._strip_leading_nl = True
                     if self._cur_func == "python" and self._cur_param == "code":
+                        self._call_spans[self._call_index]["code"] = self._raw_len - len(self._buf)
                         self._splitter = IncrementalPythonSplitter(self._call_index)
                         self._in_streamed_python = True
                         self._state = "IN_PYTHON_CODE"
@@ -483,11 +514,9 @@ class StreamingToolCallParser:
         return events
 
     def finalize(self) -> list[StatementChunk | PrefetchHint | ToolCallEvent]:
-        """Flush any trailing state if stream ended cleanly or hit max_tokens."""
-        events: list[StatementChunk | PrefetchHint | ToolCallEvent] = []
+        """End of stream.  A python cell still open here never got its ``</parameter>`` (cut by
+        max_tokens, or the stream dropped): its unfinished tail is not run - the turn-based
+        harness would not run any of an unclosed call - and :attr:`truncated` is set."""
         if self._state == "IN_PYTHON_CODE" and self._splitter is not None:
-            if self._buf:
-                events.extend(self._splitter.feed(self._buf))
-                self._buf = ""
-            events.extend(self._splitter.finish())
-        return events
+            self.truncated = True
+        return []

@@ -62,6 +62,16 @@ class StreamingCellSession:
     has_last_expr_value: bool = False
     had_blocked: bool = False
     aborted: bool = False
+    # a statement refused before it ran (sandbox / T1 block / SyntaxError): kept for the transcript
+    failed_chunk: str = ""
+
+    def _stopped_before(self, stmt_code: str, text: str) -> None:
+        """Refuse ``stmt_code``; earlier statements of the cell have already run."""
+        if "".join(self.executed_chunks).strip():
+            text += " (the statements before it in this cell already ran; nothing after it ran)"
+        self.exception_text = text
+        self.failed_chunk = stmt_code
+        self.aborted = True
 
     def execute_statement(self, stmt_code: str) -> bool:
         """Run one complete top-level statement chunk.
@@ -85,8 +95,7 @@ class StreamingCellSession:
             return False
         if verdict.action == "block":
             self.controller.telemetry.record_safety("T1", "block", verdict.reason)
-            self.exception_text = verdict.reason
-            self.aborted = True
+            self._stopped_before(stmt_code, verdict.reason)
             return False
 
         # Preemption check before starting statement
@@ -103,15 +112,16 @@ class StreamingCellSession:
         )
         blocked = blocked_names(stmt_code)
         if blocked:
-            self.exception_text = _blocked_message(blocked, "cell")
-            self.aborted = True
+            self._stopped_before(stmt_code, _blocked_message(blocked, "cell"))
             return False
 
+        # Parse at the statement's own line in the cell, so tracebacks and SyntaxErrors name the
+        # cell's line numbers as the turn-based harness does
+        offset = "".join(self.executed_chunks).count("\n")
         try:
-            tree = ast.parse(stmt_code, filename=f"<cell {self.cell_index}>")
+            tree = ast.parse("\n" * offset + stmt_code, filename=f"<cell {self.cell_index}>")
         except SyntaxError as exc:
-            self.exception_text = f"SyntaxError: {exc}"
-            self.aborted = True
+            self._stopped_before(stmt_code, f"SyntaxError: {exc}")
             return False
 
         if not tree.body:
@@ -317,8 +327,14 @@ def _feedback_fast(tk: ArmToolkit, extra: dict[str, Any], config: DuplexConfig) 
 # -- Live camera frame helper for speculative prefetch & frame-diff --------------
 
 
-def get_live_camera_rgb(robo: Any, camera: str = "cam_head") -> np.ndarray | None:
-    """Read current camera RGB array in <0.5 ms without touching disk or recording a ledger entry."""
+def get_live_camera_rgb(
+    robo: Any, camera: str = "cam_head", *, render: bool = True
+) -> np.ndarray | None:
+    """Read current camera RGB array in <0.5 ms without touching disk or recording a ledger entry.
+
+    ``render=False`` (another thread may be stepping the sim) never renders: LIBERO answers only
+    from views already rendered at the current step, else None.
+    """
     backend = getattr(robo, "_backend", None)
     tk = getattr(backend, "toolkit", None)
     if tk is None:
@@ -326,6 +342,12 @@ def get_live_camera_rgb(robo: Any, camera: str = "cam_head") -> np.ndarray | Non
     # LiberoToolkit: tk.session.views()[camera]["color"]
     session = getattr(tk, "session", None)
     if session is not None:
+        if not render:
+            views = getattr(session, "_views", None)
+            if not views or getattr(session, "_views_at", None) != session.scene.steps:
+                return None
+            view = views.get(camera)
+            return np.asarray(view["color"]) if view and view.get("color") is not None else None
         try:
             view = session.views().get(camera)
             if view and view.get("color") is not None:
@@ -379,12 +401,29 @@ class InstalledHooks:
 
     sam3_wrapper: CachedSam3Client | None = None
     async_writer: Any = None
+    # undo the monkeypatches, so a retried attempt hooks the original tools with its own controller
+    undo: list[Any] = field(default_factory=list)
+
+    def remember(self, obj: Any, *names: str) -> None:
+        """Restore ``obj``'s instance attributes ``names`` at :meth:`close`."""
+        for name in names:
+            had, old = name in vars(obj), vars(obj).get(name)
+
+            def _undo(obj: Any = obj, name: str = name, had: bool = had, old: Any = old) -> None:
+                if had:
+                    setattr(obj, name, old)
+                else:
+                    vars(obj).pop(name, None)
+
+            self.undo.append(_undo)
 
     def close(self) -> None:
         if self.sam3_wrapper is not None:
             self.sam3_wrapper.close()
         if self.async_writer is not None:
             self.async_writer.close()
+        while self.undo:
+            self.undo.pop()()
 
 
 def attach_skydive_hooks(
@@ -402,6 +441,14 @@ def attach_skydive_hooks(
     tk = getattr(backend, "toolkit", None)
     if tk is None:
         return hooks
+    hooks.remember(robo, "image")
+    hooks.remember(tk, "execute_tool")
+    tools_before = dict(getattr(tk, "_tools", None) or {})
+    if tools_before:
+        hooks.undo.append(lambda: tk._tools.update(tools_before))
+    scene = getattr(getattr(tk, "session", None), "scene", None)
+    if scene is not None:
+        hooks.remember(scene, "act", "_skydive_act_hooked")
 
     # 1. Zero-stall async step recording (replaces sync zlib-6 PNG writes per motion)
     if config.enable_async_step_io:
@@ -416,6 +463,9 @@ def attach_skydive_hooks(
     if hasattr(tk, "session") and hasattr(tk, "scene"):
         # --- LIBERO / LiberoToolkit ---
         if config.enable_sam3_cache and getattr(tk.session, "sam3_client", None) is not None:
+            if isinstance(tk.session.sam3_client, CachedSam3Client) and tk.session.sam3_client.closed:
+                # a retried attempt: the previous attempt closed its wrapper
+                tk.session.sam3_client = tk.session.sam3_client.inner
             if not isinstance(tk.session.sam3_client, CachedSam3Client):
                 hooks.sam3_wrapper = CachedSam3Client(
                     tk.session.sam3_client,
@@ -429,6 +479,9 @@ def attach_skydive_hooks(
     elif hasattr(tk, "_primitives") and hasattr(tk, "_tools"):
         # --- RoboDojo / NativeToolkit ---
         if config.enable_sam3_cache and getattr(tk._primitives, "sam3_client", None) is not None:
+            if isinstance(tk._primitives.sam3_client, CachedSam3Client) and tk._primitives.sam3_client.closed:
+                # a retried attempt: the previous attempt closed its wrapper
+                tk._primitives.sam3_client = tk._primitives.sam3_client.inner
             if not isinstance(tk._primitives.sam3_client, CachedSam3Client):
                 hooks.sam3_wrapper = CachedSam3Client(
                     tk._primitives.sam3_client,
@@ -948,6 +1001,8 @@ def _hook_robodojo_toolkit(
 
         _near, _travel, ways, taken, goal, note = min(options, key=lambda o: (o[0], o[1]))
         result["path"] = taken
+        # the angles of the chosen pose, which a visual-servo replan must keep
+        goal_angles = (want[0], want[1], want[2] + 180.0) if goal is flipped else tuple(want)
         if goal is flipped:
             half = (
                 "took the pose turned half a turn about the pointing direction (the empty "
@@ -1037,7 +1092,7 @@ def _hook_robodojo_toolkit(
                                 base_xyz[2],
                             ]
                             if math.hypot(new_xyz[0] - xyz_list[0], new_xyz[1] - xyz_list[1]) >= 0.012:
-                                new_t, _ = tools._target(arm, q_cur, new_xyz, *want)
+                                new_t, _ = tools._target(arm, q_cur, new_xyz, *goal_angles)
                                 new_ways, _, new_why, _ = tools._plan(
                                     arm, q_cur, new_t, path, start_joints
                                 )
