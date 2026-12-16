@@ -31,7 +31,7 @@ xpolicylab = ["websockets>=13", "msgpack-numpy"]
 dev = ["build>=1.2", "pytest>=8.0", "ruff>=0.8", "opencv-python==4.11.0.86"]
 
 [project.urls]
-Homepage = "https://ytr-zhang.github.io/pyrua-duplex-preview/read.html"
+Homepage = "https://dagroup-pku.github.io/pyrua-duplex/"
 Repository = "https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex"
 Issues = "https://github.com/DAGroup-PKU/PyRUA-Lean/issues"
 
