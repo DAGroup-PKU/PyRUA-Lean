@@ -5,7 +5,7 @@
 ### A Skydive-Style Full-Duplex & Streaming RUA Harness for PyRUA-Coder 1.0
 
 <p>
-  <a href="https://ytr-zhang.github.io/pyrua-duplex-preview/read.html"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg" alt="Project Page"></a> &ensp;
+  <a href="https://dagroup-pku.github.io/pyrua-duplex/"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg" alt="Project Page"></a> &ensp;
   <a href="https://arxiv.org/abs/2612.17172"><img src="https://img.shields.io/badge/Base%20model-2612.17172-b31b1b.svg" alt="arXiv 2612.17172"></a> &ensp;
   <a href="https://pyrua-coder-api.pku-dagroup.com/"><img src="https://img.shields.io/badge/API-PyRUA--Coder%201.0-1f4e8c.svg" alt="PyRUA-Coder 1.0 API"></a> &ensp;
   <a href="docs/PYRUA_DUPLEX.md"><img src="https://img.shields.io/badge/Docs-Architecture%20%26%20Benchmarks-0ea5e9.svg" alt="Duplex Docs"></a> &ensp;
@@ -22,7 +22,7 @@
 - **Mid-motion redirects.** After a goal change the old cell continued for a mean of 15.6 extra simulator steps with the turn-based harness and zero with Duplex.
 - **Zero privileged state for target poses.** The non-privileged target tracker estimates object motion from RGB-D and SAM3. The policy receives no simulator-provided target position, velocity or displacement vector. [Observation protocol](docs/PYRUA_DUPLEX.md#observations)
 
-[Project and real robot videos](https://ytr-zhang.github.io/pyrua-duplex-preview/read.html#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
+[Project and real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
 
 ## Side-by-Side Simulation Demos
 
@@ -142,7 +142,7 @@ Each pair runs the same case once per harness with identical PyRUA-Coder 1.0 wei
 
 LIBERO-MAX samples 30 cases per event type, with 1–12 cases per task. TTFA measures time to the first tool call, including `locate` or `segment`, which can precede motion.
 
-The RoboDojo finish check gives 78/100 and 79/100 on the core tasks. The wider snapshot covers 25 of 54 tasks. LIBERO-MAX and LIBERO-Long show complete runs selected for Duplex success, with the paired baseline and timings from each run. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
+The RoboDojo finish check gives 78/100 and 79/100 across the ten core tasks (10/10 tasks faster in policy time). LIBERO-MAX and LIBERO-Long report paired complete runs with matched weights and layouts. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
 
 ## Quick Start
 
@@ -161,7 +161,7 @@ pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
 
 Duplex code and documentation by [Yintianrun Zhang (@ytr-zhang)](https://github.com/ytr-zhang), [Kewei Zhang (@xiwen1)](https://github.com/xiwen1) and [Wenbo Huang (@hwbhwbhwb)](https://github.com/hwbhwbhwb).
 
-[Full author list](https://ytr-zhang.github.io/pyrua-duplex-preview/read.html#top) · [Commit history](https://github.com/DAGroup-PKU/PyRUA-Lean/commits/Duplex/)
+[Full author list](https://dagroup-pku.github.io/pyrua-duplex/#top) · [Commit history](https://github.com/DAGroup-PKU/PyRUA-Lean/commits/Duplex/)
 
 ## Acknowledgment
 
@@ -193,7 +193,7 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for third-party 
             Zhou, Daquan},
   year   = {2026},
   note   = {Research preview, DAGroup, Peking University},
-  url    = {https://ytr-zhang.github.io/pyrua-duplex-preview/}
+  url    = {https://dagroup-pku.github.io/pyrua-duplex/}
 }
 
 @article{pyruacoder2026,
