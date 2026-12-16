@@ -217,7 +217,7 @@ def load_robodojo_track(
     ending = res.get("ending") or {}
     return EpisodeTrack(
         mode=mode,
-        label="Skydive-Duplex (Ours)" if is_sky else "PyRUA-Coder 1.0 Release",
+        label="PyRUA-Duplex (Ours)" if is_sky else "PyRUA-Coder 1.0 Release",
         task=task,
         layout=layout,
         policy_wall_s=wall,
@@ -570,13 +570,13 @@ def main() -> int:
             "demo_robodojo_pickup_l2",
             "general_pickup", 2, v2, final, 2.0,
             "RoboDojo · General Pickup (Layout 2 · Accuracy + Speed Win)",
-            "Skydive-Duplex SOLVES in 79.3s vs Release FAILS at 138.7s (50 Calls, Context Bloat)",
+            "PyRUA-Duplex SOLVES in 79.3s vs Release FAILS at 138.7s (50 Calls, Context Bloat)",
         ),
         (
             "demo_robodojo_bottles_l0",
             "put_bottles_into_dustbin", 0, v2, v2, 3.0,
             "RoboDojo · Put 3 Bottles Into Dustbin (Long-Horizon 700-Step)",
-            "Skydive-Duplex SOLVES in 154.7s (1.82x Faster) vs Release FAILS at 282.0s / 700 Steps",
+            "PyRUA-Duplex SOLVES in 154.7s (1.82x Faster) vs Release FAILS at 282.0s / 700 Steps",
         ),
     ]
     wanted = {x.strip() for x in args.only.split(",") if x.strip()}

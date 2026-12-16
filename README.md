@@ -2,7 +2,7 @@
 
 # PyRUA-Duplex (PyRUA-Coder 1.0 · Full-Duplex Real-Time Harness)
 
-### Skydive-Style Full-Duplex Execution, 5 Hz Visual Servo & Sub-Millisecond Preemption for Real-Time Robot-Use Agents
+### Full-Duplex Execution, 5 Hz Visual Servo & Sub-Millisecond Preemption for Real-Time Robot-Use Agents
 
 <p>
   <a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg" alt="Project Page"></a> &ensp;

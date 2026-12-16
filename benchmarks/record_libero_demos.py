@@ -466,7 +466,7 @@ def run_and_capture_libero(
         pl = sk.get("preempt_latency_s_median")
         return RecordedLiberoRun(
             mode=mode,
-            label="Skydive-Duplex (Ours)" if is_duplex else "PyRUA-Coder 1.0 Release",
+            label="PyRUA-Duplex (Ours)" if is_duplex else "PyRUA-Coder 1.0 Release",
             spec=spec,
             real_goal=real_goal,
             wall_s=wall_s,
@@ -740,9 +740,9 @@ def render_libero_side_by_side(
                     f"Watch Left plow through hand vs Right freeze at 0 mm/s!"
                 )
             elif right.wall_s < left.wall_s:
-                eff_sub = f"Task: {left.real_goal} · {left.spec.hazard_duration_s:g}s Hand on Table -> Skydive freezes (0 Violations) & STILL finishes faster!"
+                eff_sub = f"Task: {left.real_goal} · {left.spec.hazard_duration_s:g}s Hand on Table -> PyRUA-Duplex freezes (0 Violations) & STILL finishes faster!"
             else:
-                eff_sub = f"Task: {left.real_goal} · {left.spec.hazard_duration_s:g}s Hand on Table -> Skydive freezes (0 Violations) & resumes safely once clear!"
+                eff_sub = f"Task: {left.real_goal} · {left.spec.hazard_duration_s:g}s Hand on Table -> PyRUA-Duplex freezes (0 Violations) & resumes safely once clear!"
         draw.text((PAD, 43), eff_sub, font=f_sub, fill=(148, 166, 195))
 
         _draw_rounded_rect(draw, (W - 360, 15, W - PAD, 59), 10, fill=(20, 31, 52), outline=(56, 189, 248), width=2)
@@ -1044,7 +1044,7 @@ def main() -> int:
                 target_joint="akita_black_bowl_1_joint0", drift_canonical_xy=(0.055, 0.015), trigger_step=6,
             ),
             "Demo 2B · Live Moving Target (5.7cm Slide · 5Hz Visual Servo)",
-            "Bowl slides across table mid-approach (ZERO notice!) -> Skydive locks & catches first try vs Release misses!",
+            "Bowl slides across table mid-approach (ZERO notice!) -> PyRUA-Duplex locks & catches first try vs Release misses!",
         ),
         (
             "demo_2c_safety_hazard",
@@ -1052,7 +1052,7 @@ def main() -> int:
                 scenario="rt_safety_hazard", case_id="hazard_goal_t1_s40", suite="libero_goal", task=1, seed=40,
                 trigger_step=14, hazard_duration_s=2.5,
             ),
-            "Demo 2C · Human Hand Intrusion (Skydive ReleaseGate Halt)",
+            "Demo 2C · Human Hand Intrusion (PyRUA-Duplex ReleaseGate Halt)",
             "Synchronized 2.5s Hand Intrusion -> Watch Left plow through hand vs Right freeze at 0 mm/s!",
             "sync_left",
         ),
@@ -1063,7 +1063,7 @@ def main() -> int:
                 target_joint="akita_black_bowl_1_joint0",
             ),
             "Demo 2D · Mid-Carry Grasp Slip (20Hz SlipReflex Recovery)",
-            "Bowl slips mid-air during transit (ZERO notice!) -> Skydive catches drop & re-grasps immediately!",
+            "Bowl slips mid-air during transit (ZERO notice!) -> PyRUA-Duplex catches drop & re-grasps immediately!",
         ),
     ]
     wanted = {x.strip() for x in args.only.split(",") if x.strip()}
