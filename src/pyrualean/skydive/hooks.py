@@ -867,10 +867,18 @@ def _hook_libero_toolkit(
                 and config.enable_scene_change_preempt
                 and active_motion.get("monitor_scene", False)
             )
-            if (want_servo or want_scene) and not scene.over():
+            want_hand = bool(
+                active_motion["in_move"]
+                and getattr(config, "enable_visual_hand_safety", False)
+                and controller.hand_safety is not None
+            )
+            if (want_servo or want_scene or want_hand) and not scene.over():
                 active_motion["step_n"] += 1
                 stride = max(1, int(config.visual_servo_stride))
-                if active_motion["step_n"] % stride == 0:
+                hand_stride = min(2, stride)
+                do_main = active_motion["step_n"] % stride == 0
+                do_hand = want_hand and (active_motion["step_n"] % hand_stride == 0)
+                if do_main or do_hand:
                     try:
                         view = session.views()["cam_head"]
                         rgb = view.get("color")
@@ -884,7 +892,35 @@ def _hook_libero_toolkit(
                                 rob_mask_cache["m"] = scene.robot_pixels("cam_head")
                             return rob_mask_cache["m"]
 
-                        if want_scene and rgb is not None:
+                        if do_hand and rgb is not None and controller.hand_safety is not None:
+                            hres = controller.hand_safety.observe(
+                                rgb, depth, robot_mask=_lazy_robot_mask()
+                            )
+                            if hres.triggered:
+                                if controller.steering.gate is not None:
+                                    controller.steering.gate.raise_hazard(hres.reason)
+                                ev_h = controller.steering.push_safety_stop(
+                                    hres.reason,
+                                    source="visual_hand_safety",
+                                    skin_ratio=hres.skin_ratio,
+                                    centroid_uv=hres.centroid_uv,
+                                    min_depth_m=hres.min_depth_m,
+                                )
+                                controller.telemetry.record_reflex(
+                                    "human_hand_estop",
+                                    skin_ratio=hres.skin_ratio,
+                                    centroid_uv=hres.centroid_uv,
+                                    min_depth_m=hres.min_depth_m,
+                                )
+                                controller._awaiting_replan_event = ev_h
+                                controller._awaiting_preempt_t = time.perf_counter()
+                                raise TurnPreempted(ev_h)
+                            if hres.cleared and getattr(config, "visual_hand_auto_resume", True):
+                                if controller.steering.gate is not None:
+                                    controller.steering.gate.clear_hazard()
+                                controller.telemetry.record_reflex("human_hand_cleared")
+
+                        if do_main and want_scene and rgb is not None:
                             ev_sc = controller.check_scene_change(
                                 rgb,
                                 int(scene.steps),
@@ -909,7 +945,7 @@ def _hook_libero_toolkit(
                                 active_motion["can_replan"] = False
                                 want_servo = False
 
-                        if want_servo and rgb is not None and depth is not None:
+                        if do_main and want_servo and rgb is not None and depth is not None:
                             reacq_cb = (
                                 _reacquire_libero
                                 if (

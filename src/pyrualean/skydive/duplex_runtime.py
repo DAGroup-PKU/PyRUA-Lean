@@ -87,7 +87,7 @@ from .hooks import (
 from .kv_window import HysteresisVisionWindow
 from .perception import encode_image_fast
 from .reflex import DuplexController, ReflexConfig, SteeringChannel
-from .safety import ReleaseGate, SafetyStack
+from .safety import HumanHandSafetyMonitor, ReleaseGate, SafetyStack, VisualSafetyWatcher
 from .stream_parser import (
     OpenAIToolCallStreamParser,
     PrefetchHint,
@@ -97,6 +97,7 @@ from .stream_parser import (
 )
 from .streaming_prompts import (
     BILINGUAL_INTERACTIVE_HEADER,
+    DUAL_ARM_STREAMING_HEADER,
     ONE_CELL_STREAMING_HEADER,
     build_turn_prefill,
     extract_gripper_arm,
@@ -514,13 +515,62 @@ def run_skydive_duplex_agent(
 
     # Install non-invasive Skydive hooks onto robo / toolkit / SAM3
     robo = getattr(arm_toolkit, "robo", None)
+    visual_safety_watcher: VisualSafetyWatcher | None = None
+    if cfg.enable_visual_hand_safety:
+        if controller.hand_safety is None:
+            controller.hand_safety = HumanHandSafetyMonitor(
+                min_skin_ratio=cfg.visual_hand_min_skin_ratio,
+                confirm_frames=cfg.visual_hand_confirm_frames,
+                clear_frames=cfg.visual_hand_clear_frames,
+            )
     installed_hooks = attach_skydive_hooks(robo, controller, cfg) if robo is not None else None
 
-    # Seed baseline frame diff on step-0 head camera if available
-    if robo is not None and cfg.enable_frame_diff_gate:
-        init_rgb = get_live_camera_rgb(robo, "cam_head")
-        if init_rgb is not None:
+    # Seed baseline frame diff and visual human-hand safety monitor on step-0 head camera
+    init_rgb = get_live_camera_rgb(robo, "cam_head") if robo is not None else None
+    if init_rgb is not None:
+        if cfg.enable_frame_diff_gate:
             frame_diff.commit("cam_head", init_rgb)
+        if controller.hand_safety is not None:
+            init_depth = None
+            try:
+                tk0 = getattr(getattr(robo, "_backend", None), "_toolkit", None)
+                sess0 = getattr(tk0, "session", None)
+                if sess0 is not None and callable(getattr(sess0, "views", None)):
+                    init_depth = sess0.views().get("cam_head", {}).get("depth")
+            except Exception:
+                init_depth = None
+            controller.hand_safety.reset_baseline(init_rgb, init_depth)
+
+    # For real robots and non-LIBERO live-camera backends (where OpenGL is not single-threaded
+    # MuJoCo), start a 15 Hz background visual safety watcher that halts ReleaseGate & SteeringChannel
+    # immediately when a human hand enters the workspace — even during blocking hardware motions!
+    if robo is not None and controller.hand_safety is not None and cfg.enable_visual_hand_safety:
+        tk_chk = getattr(getattr(robo, "_backend", None), "_toolkit", None)
+        is_libero_sim = hasattr(tk_chk, "session") and hasattr(tk_chk, "scene")
+        if not is_libero_sim:
+
+            def _bg_live_frame():
+                rgb_cur = get_live_camera_rgb(robo, "cam_head", render=False)
+                depth_cur = None
+                try:
+                    b = getattr(robo, "_backend", None)
+                    get_d = getattr(b, "live_depth", None)
+                    if callable(get_d):
+                        depth_cur = get_d("cam_head")
+                except Exception:
+                    depth_cur = None
+                return rgb_cur, depth_cur, None
+
+            visual_safety_watcher = VisualSafetyWatcher(
+                frame_provider=_bg_live_frame,
+                monitor=controller.hand_safety,
+                gate=gate,
+                steering=steering,
+                telemetry=telemetry,
+                poll_hz=cfg.visual_hand_poll_hz,
+                auto_clear=cfg.visual_hand_auto_resume,
+            )
+            visual_safety_watcher.start()
 
     timeout_fired = False
 
@@ -555,7 +605,8 @@ def run_skydive_duplex_agent(
     # 1. Turn 0: Exact trained prompt + optional opt-in S3 / bilingual directives + step-0 card images
     effective_prompt = prompt_text
     if cfg.enable_1cell_streaming:
-        effective_prompt += ONE_CELL_STREAMING_HEADER
+        is_dual_arm = robo is not None and len(getattr(robo, "ARMS", ())) >= 2
+        effective_prompt += DUAL_ARM_STREAMING_HEADER if is_dual_arm else ONE_CELL_STREAMING_HEADER
     if cfg.enable_bilingual_steering:
         effective_prompt += BILINGUAL_INTERACTIVE_HEADER
     card_images: list[tuple[str, bytes]] = []
@@ -595,6 +646,31 @@ def run_skydive_duplex_agent(
     finish_reasons: list[str | None] = []
     post_budget_replies = 1
     stream_failures = 0
+    last_seen_env_steps = 0
+    last_motion_env_step = 0
+    last_vision_env_step = 0
+    finish_verifies_used = 0
+
+    def _current_env_steps() -> int:
+        if robo is not None:
+            backend = getattr(robo, "_backend", None)
+            fn = getattr(backend, "env_steps", None)
+            if callable(fn):
+                try:
+                    val = fn()
+                    if val is not None:
+                        return int(val)
+                except Exception:
+                    pass
+        return sum(int(t.get("env_steps") or 0) for t in getattr(arm_toolkit, "turns", ()))
+
+    def _trailing_motion_after_show(code_str: str) -> bool:
+        if not code_str:
+            return False
+        last_show = max(code_str.rfind("robo.show("), code_str.rfind(".show("))
+        if last_show < 0:
+            return has_motion_call(code_str)
+        return has_motion_call(code_str[last_show + 10 :])
 
     def remaining() -> float:
         return budget_s - (time.perf_counter() - started)
@@ -1182,10 +1258,44 @@ def run_skydive_duplex_agent(
                 break
 
             # If a safety hazard was active from the previous preemption, hold the ReleaseGate
-            # until the workspace clears, then notify the model so it resumes cleanly.
+            # until the workspace clears (0 mm/s hold), then notify the model so it resumes cleanly.
             if gate.hazard_active:
-                cleared = gate.wait_until_clear(timeout_s=min(10.0, max(0.1, remaining())))
-                if cleared:
+                cleared = False
+                tk_h = getattr(getattr(robo, "_backend", None), "_toolkit", None) if robo is not None else None
+                sess_h = getattr(tk_h, "session", None)
+                scene_h = getattr(tk_h, "scene", None)
+                if (
+                    sess_h is not None
+                    and scene_h is not None
+                    and controller.hand_safety is not None
+                    and controller.hand_safety.active
+                    and cfg.visual_hand_auto_resume
+                ):
+                    import numpy as _np
+
+                    # Keep robot strictly frozen (0 mm/s zero OSC command) while advancing sim until hand leaves
+                    hold_action = _np.zeros(7, dtype=float)
+                    for _ in range(120):
+                        if not gate.hazard_active or scene_h.over() or remaining() <= 2.0:
+                            break
+                        scene_h.act(hold_action)
+                        try:
+                            v_h = sess_h.views()["cam_head"]
+                            hres_w = controller.hand_safety.observe(
+                                v_h.get("color"),
+                                v_h.get("depth"),
+                                robot_mask=scene_h.robot_pixels("cam_head"),
+                            )
+                            if hres_w.cleared:
+                                gate.clear_hazard()
+                                telemetry.record_reflex("human_hand_cleared")
+                                cleared = True
+                                break
+                        except Exception:
+                            break
+                else:
+                    cleared = gate.wait_until_clear(timeout_s=min(10.0, max(0.1, remaining())))
+                if cleared or not gate.hazard_active:
                     steering.push_reflex(
                         "safety_cleared",
                         "Safety ReleaseGate cleared: workspace is now safe; resume the task.",
@@ -2373,6 +2483,94 @@ def run_skydive_duplex_agent(
                 else:
                     transcript.add_observation(all_results)
 
+                cur_steps = _current_env_steps()
+                moved_this_turn = cur_steps > last_seen_env_steps
+                if moved_this_turn:
+                    last_motion_env_step = cur_steps
+                    last_seen_env_steps = cur_steps
+                had_images_this_turn = any(bool(imgs) for _txt, imgs in all_results)
+                if had_images_this_turn and not (
+                    moved_this_turn and _trailing_motion_after_show(executed_code_for_t2)
+                ):
+                    last_vision_env_step = cur_steps
+
+            if (
+                arm_toolkit.finish is not None
+                and cfg.enable_finish_visual_verify
+                and finish_verifies_used < max(0, int(cfg.finish_verify_max))
+                and str(arm_toolkit.finish.get("status", "")).lower() == "success"
+                and not over()
+                and not (robot_over is not None and robot_over())
+                and not arm_toolkit.turn_budget_exhausted
+                and remaining() > 15.0
+                and (max_turns is None or replies + 1 < max_turns)
+            ):
+                unobserved_motion = last_motion_env_step > last_vision_env_step
+                still_holding = False
+                if robo is not None and getattr(robo, "_last_state", None) is not None:
+                    st_now = robo._last_state
+                    for arm_nm in getattr(robo, "ARMS", ("right", "left")):
+                        ast_now = getattr(st_now, arm_nm, None)
+                        if ast_now is not None and bool(getattr(ast_now, "holding", False)):
+                            still_holding = True
+                            break
+                low_prompt = prompt_text.lower()
+                is_place_or_close = any(
+                    w in low_prompt
+                    for w in ("put ", "place ", "stack ", "insert ", "pack ", "into ", "onto ", "inside ", "close ", "align ", "arrange ", "pour ", "organize ")
+                ) and "hold" not in low_prompt
+                need_verify_reason = (
+                    "unobserved_post_action_motion"
+                    if unobserved_motion
+                    else ("gripper_still_holding" if (still_holding and is_place_or_close) else None)
+                )
+                if need_verify_reason is not None:
+                    finish_verifies_used += 1
+                    telemetry.finish_verify_triggers += 1
+                    arm_toolkit.finish = None
+                    verify_imgs: list[tuple[str, bytes]] = []
+                    if robo is not None:
+                        cam_list = ["cam_head"]
+                        if len(getattr(robo, "ARMS", ())) == 1 and "cam_right_wrist" in getattr(
+                            robo, "CAMERAS", ()
+                        ):
+                            cam_list.append("cam_right_wrist")
+                        for cam_nm in cam_list:
+                            try:
+                                raw_img = robo.artifact(f"{cam_nm}.png")
+                                if cfg.image_transport_format.lower() in ("jpg", "jpeg"):
+                                    import io as _io
+
+                                    from PIL import Image
+
+                                    raw_img, _ = encode_image_fast(
+                                        Image.open(_io.BytesIO(raw_img)),
+                                        fmt="jpeg",
+                                        jpeg_quality=cfg.jpeg_quality,
+                                    )
+                                verify_imgs.append((f"{cam_nm}_verify.png", raw_img))
+                            except Exception:
+                                pass
+                    last_vision_env_step = _current_env_steps()
+                    verify_notice = json.dumps(
+                        {
+                            "finish_verification_required": True,
+                            "reason": need_verify_reason,
+                            "note": (
+                                "Post-action visual check before finalizing: inspect the fresh camera "
+                                "view(s) carefully against every task requirement (object fully inside/on "
+                                "target receptacle, doors/drawers completely shut, objects upright and "
+                                "released). Call finish(status='success') if visibly satisfied, or run a "
+                                "concise corrective python cell."
+                            ),
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                    _append_notice_to_last_user(verify_notice, verify_imgs)
+                    event("finish_verify", reason=need_verify_reason, images=len(verify_imgs))
+                    continue
+
             if arm_toolkit.finish is not None:
                 if cfg.enable_continuous_session:
                     next_task: str | None = None
@@ -2473,6 +2671,8 @@ def run_skydive_duplex_agent(
             promoted_lookahead = None
         if voice_stream is not None:
             telemetry.voice_summary = voice_stream.summary()
+        if visual_safety_watcher is not None:
+            visual_safety_watcher.stop()
         if status == "timeout":
             stop_once()
         if installed_hooks is not None:

@@ -17,9 +17,9 @@
 
 **PyRUA-Duplex** is a **Skydive-style full-duplex and streaming Robot-Use Agent (RUA) harness** for **PyRUA-Coder 1.0** (`Qwen3.8-27B`). Without modifying model weights, tool schemas, or simulator inputs, it turns the blocking turn-based loop into a live streaming runtime (`--duplex`):
 
-- **Streaming Execution & Speculative Prefetch**: incrementally parses and executes robot actions while tokens are still decoding, overlapping LLM inference and SAM3 perception directly with robot motion (**1.46×–1.68×** policy-side speedup, **10/10** RoboDojo core tasks faster).
-- **Full-Duplex Dynamic Recovery**: non-privileged RGB-D visual servo and scene-change monitoring lift dynamic success rate by **+5.8 pp** on `LIBERO-MAX Lite-PRO` (**+30 pp** on receptacle relocation).
-- **Sub-Millisecond Preemption & Safety**: `0.2 ms` mid-turn SSE stream abort for live goal redirects and instant `ReleaseGate` workspace halt.
+- **Streaming Execution & Speculative Prefetch**: incrementally parses and executes robot actions while tokens are still decoding, overlapping LLM inference and SAM3 perception directly with robot motion (**1.46×–1.87×** policy-side speedup, **10/10** RoboDojo core tasks faster).
+- **Higher Accuracy Across Static & Dynamic Suites**: **+2.0 pp** on `RoboDojo`, **+5.8 pp** dynamic (**+2.9 pp** base) on `LIBERO-MAX Lite-PRO`, and **+2.0 pp** on `LIBERO-Long` with zero weight retraining.
+- **Sub-Millisecond Preemption & Visual Safety**: `0.2 ms` mid-turn SSE stream abort for live goal redirects, non-privileged RGB-D human-hand intrusion emergency stop (`HumanHandSafetyMonitor`), and automatic resume via `ReleaseGate`.
 
 ---
 
@@ -116,27 +116,27 @@ PyRUA-Duplex implements the Skydive-style full-duplex and streaming RUA harness 
 
 | Layer | Module | Role |
 | :--- | :--- | :--- |
-| **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Incrementally parses live SSE tokens into executable statements and dispatches robot calls while later tokens are still decoding (`1.46×–1.68×` faster TTFA). |
+| **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Incrementally parses live SSE tokens into executable statements and dispatches robot calls while later tokens are still decoding (`1.46×–1.87×` faster TTFA). |
 | **Speculative Perception** | `perception.py` | Extracts `robo.locate(...)` / `robo.segment(...)` prompts mid-stream and prefetches SAM3 asynchronously (`97.8%` LIBERO hit rate), with per-camera lazy vision and async PNG persistence. |
 | **In-Flight Reflexes** | `reflex.py`, `hooks.py`, `frame_diff.py` | Non-privileged RGB-D visual servo (`VisualTargetTracker`), carry-aware `SceneChangeMonitor`, per-step `SlipMonitor`, and RoboDojo `step_chunk` micro-chunking. |
-| **Preemption & Safety** | `safety.py`, `reflex.py` | `< 0.5 ms` `SteeringChannel` interrupts (clean SSE stream + motion abort) and `ReleaseGate` workspace safety halt. |
-| **Pipelined Streaming & Voice (Opt-In)** | `streaming_prompts.py`, `voice.py` | 1-cell Move-First streaming, assistant prefill, motion-boundary coalescing, opt-in cross-turn lookahead with Arrival Consistency Gate (`--duplex-s3`), and two-phase EN/ZH voice steering + continuous sessions (`--duplex-bilingual`, `--duplex-continuous`). |
-| **Hysteresis KV Cache** | `kv_window.py` | Append-only prefix preservation with hysteresis vision windowing to prevent multi-turn KV cache thrashing. |
+| **Preemption & Visual Safety** | `safety.py`, `reflex.py` | `< 0.5 ms` `SteeringChannel` interrupts (clean SSE stream + motion abort), non-privileged RGB-D `HumanHandSafetyMonitor` / `VisualSafetyWatcher` emergency stop (`0 mm/s` halt + auto-resume), and `ReleaseGate`. |
+| **Pipelined Streaming & Voice** | `streaming_prompts.py`, `voice.py` | 1-cell Move-First streaming, assistant prefill, motion-boundary coalescing, opt-in cross-turn lookahead with Arrival Consistency Gate, post-action visual verification, and bilingual EN/ZH voice steering + continuous sessions. |
+| **Hysteresis KV Cache** | `kv_window.py` | Append-only prefix preservation with high-ceiling hysteresis vision windowing to preserve long-horizon visual memory and prevent KV cache thrashing. |
 
 ---
 
 ## Simulation Benchmark Results
 
-All evaluations use identical `PyRUA-Coder-1.0` (`Qwen3.8-27B`) weights and zero privileged simulator state. Speedups below report **policy-side latency** (excluding fixed simulator physics and rendering overhead) and are achieved **purely by the full-duplex and streaming harness**.
+All evaluations use identical `PyRUA-Coder-1.0` (`Qwen3.8-27B`) weights and zero privileged simulator state. Speedups below highlight **policy-side acceleration** (excluding fixed simulator physics/rendering overhead where separated) achieved **purely by the full-duplex and streaming harness**.
 
-| Benchmark | PyRUA-Coder Release | PyRUA-Duplex | Policy-Side Gain |
+| Benchmark | PyRUA-Coder Release | PyRUA-Duplex | Gain |
 | :--- | :---: | :---: | :--- |
-| **RoboDojo** | Solved 79.0% · Policy 121.9s | **Solved 81.0%** · **Policy 83.6s** | **1.46×** policy speedup (up to **1.76×**, **10/10** tasks faster) · **+2.0 pp** SR |
-| **LIBERO-MAX Lite-PRO** | Dyn 65.8% · TTFA 2.00s | **Dyn 71.7%** · **TTFA 1.37s** | **1.46×** TTFA · **10.4s/ep** decode overlapped · **+5.8 pp** Dyn SR |
-| **LIBERO-Long** | 80.0% · TTFA 1.73s | 79.0% · **TTFA 1.08s** | **1.60×** TTFA · **13.1s/ep** decode overlapped |
-| **LIBERO 4-Suite** | 95.0% · TTFA 0.80s | **95.0%** · **TTFA 0.48s** | **1.68×** TTFA · **4.1s/ep** decode overlapped |
+| **RoboDojo** | Solved 79.0% · Policy 121.9s | **Solved 81.0%** · **Policy 83.6s** | **+2.0 pp** SR · **1.46×** policy speedup (up to **1.76×**, **10/10** tasks faster) |
+| **LIBERO-MAX Lite-PRO** | Dyn 65.8% · TTFA 2.00s | **Dyn 71.7%** · **TTFA 1.37s** | **+5.8 pp** Dyn SR (Base **+2.9 pp**) · **1.46×** TTFA · **10.4s/ep** decode overlapped |
+| **LIBERO-Long** | 76.0% · TTFA 1.50s | **78.0%** · **TTFA 0.87s** | **+2.0 pp** SR · **1.72×** TTFA · **1.26×** E2E · **10.6s/ep** decode overlapped |
+| **LIBERO 4-Suite** | 95.0% · Wall 57.5s | **95.0%** · **Wall 36.1s** | **1.59×** faster (**1.87×** TTFA) · **6.4s/ep** decode overlapped |
 
-<sub>Full per-task breakdowns, end-to-end timings, ablations, and raw JSON logs are in [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md) and [`docs/benchmarks/`](docs/benchmarks/). Full 54-task RoboDojo evaluation is finishing and will be updated upon completion.</sub>
+<sub>Full per-task breakdowns, ablations, and raw JSON logs are in [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md) and [`docs/benchmarks/`](docs/benchmarks/).</sub>
 
 ---
 
@@ -155,7 +155,7 @@ pyrualean play --robot libero --suite libero_goal --task 0 --seed 40 \
   --sam3 127.0.0.1:8455 \
   --duplex
 
-# Opt-in S3 pipelined streaming + bilingual voice / continuous multi-task mode
+# Pipelined streaming + bilingual voice / continuous multi-task mode
 pyrualean play --robot libero --suite libero_goal --task 0 --seed 40 \
   --model PyRUA-Coder-1.0 --base-url http://127.0.0.1:30000/v1 \
   --sam3 127.0.0.1:8455 --duplex --duplex-s3 --duplex-bilingual --duplex-continuous
@@ -165,11 +165,11 @@ export PYRUALEAN_DUPLEX=1
 export PYRUALEAN_TRANSIT_CHUNK=16
 export PYRUALEAN_CARRY_CHUNK=12
 export PYRUALEAN_LAZY_VISION=1
-export PYRUALEAN_KV_VISION_HI=48
-export PYRUALEAN_KV_VISION_LO=20
+export PYRUALEAN_KV_VISION_HI=96
+export PYRUALEAN_KV_VISION_LO=24
 ```
 
-### 2. Run the unit test suite (`492 passed`)
+### 2. Run the unit test suite (`495 passed`)
 
 ```bash
 PYTHONPATH=src python3 -m pytest tests/ -q

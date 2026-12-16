@@ -209,6 +209,13 @@ def run_task_batch(
         env["PYRUALEAN_MAX_TOKENS"] = "16384"
     if is_duplex:
         env.update(duplex_env)
+        if mode == "pyrua_duplex_verify":
+            env["PYRUALEAN_FINISH_VERIFY"] = "1"
+        elif mode in ("pyrua_duplex_s3", "pyrua_duplex_s3_la"):
+            env["PYRUALEAN_DUPLEX_S3"] = "1"
+            env["PYRUALEAN_FINISH_VERIFY"] = "1"
+            if mode == "pyrua_duplex_s3_la":
+                env["PYRUALEAN_DUPLEX_LOOKAHEAD"] = "1"
     (out_dir / "tmp").mkdir(parents=True, exist_ok=True)
 
     cmd = [

@@ -89,18 +89,28 @@ class DuplexConfig:
     inject_state_projection: bool = False  # A/B testable: compact state_proj in <tool_response>
     auto_attach_head_on_preempt: bool = True
 
+    # --- Zero-leakage post-action visual verification gate on finish(status='success') ---
+    enable_finish_visual_verify: bool = False
+    finish_verify_max: int = 1
+
     # --- Prefix-cache-preserving sliding vision window (hysteresis epoch compaction) ---
     enable_kv_vision_window: bool = True
     # High-water mark: compact only when total vision images in transcript exceed this
-    kv_vision_hi: int = 14
+    kv_vision_hi: int = 48
     # Low-water mark: keep card images + this many most-recent observation images after compaction
-    kv_vision_lo: int = 4
+    kv_vision_lo: int = 16
     # Also trigger compaction if prompt tokens exceed this ceiling
-    kv_max_prompt_tokens: int = 48000
+    kv_max_prompt_tokens: int = 128000
 
-    # --- Two-tier safety stack & T2 stagnation guard ---
+    # --- Two-tier safety stack, real visual human-hand E-STOP & T2 stagnation guard ---
     enable_t1_safety: bool = True
     enable_t2_loop_guard: bool = True
+    enable_visual_hand_safety: bool = True
+    visual_hand_min_skin_ratio: float = 0.012
+    visual_hand_confirm_frames: int = 2
+    visual_hand_clear_frames: int = 3
+    visual_hand_poll_hz: float = 15.0
+    visual_hand_auto_resume: bool = True
     t2_no_change_turns: int = 3
     t2_repeat_code_turns: int = 3
     t2_temp_bump: float = 0.15
@@ -147,6 +157,14 @@ class DuplexConfig:
             kwargs["enable_cross_turn_lookahead"] = False
         if _env_on("PYRUALEAN_DUPLEX_BILINGUAL"):
             kwargs["enable_bilingual_steering"] = True
+        if _env_on("PYRUALEAN_FINISH_VERIFY"):
+            kwargs["enable_finish_visual_verify"] = True
+        if _env_off("PYRUALEAN_FINISH_VERIFY"):
+            kwargs["enable_finish_visual_verify"] = False
+        if _env_on("PYRUALEAN_HAND_SAFETY"):
+            kwargs["enable_visual_hand_safety"] = True
+        if _env_off("PYRUALEAN_HAND_SAFETY"):
+            kwargs["enable_visual_hand_safety"] = False
         if _env_on("PYRUALEAN_DUPLEX_CONTINUOUS"):
             kwargs["enable_continuous_session"] = True
             raw_wait = _os.environ.get("PYRUALEAN_CONTINUOUS_IDLE_WAIT_S", "").strip()

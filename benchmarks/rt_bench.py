@@ -221,6 +221,32 @@ def make_duplex_config(mode: str):
 
     if mode in ("skydive_duplex", "pyrua_duplex"):
         return DuplexConfig(profile_name="pyrua_duplex")
+    if mode in ("pyrua_duplex_verify", "duplex_verify"):
+        return DuplexConfig(
+            profile_name="pyrua_duplex_verify",
+            enable_finish_visual_verify=True,
+        )
+    if mode in ("pyrua_duplex_s3", "duplex_s3"):
+        return DuplexConfig(
+            profile_name="pyrua_duplex_s3",
+            enable_1cell_streaming=True,
+            enable_assistant_prefill=True,
+            prefill_turn0_locate=False,
+            coalesce_pure_python_stmts=True,
+            preserve_completed_prefix_on_preempt=True,
+            enable_finish_visual_verify=True,
+        )
+    if mode in ("pyrua_duplex_s3_la", "duplex_s3_la"):
+        return DuplexConfig(
+            profile_name="pyrua_duplex_s3_la",
+            enable_1cell_streaming=True,
+            enable_assistant_prefill=True,
+            prefill_turn0_locate=False,
+            coalesce_pure_python_stmts=True,
+            enable_cross_turn_lookahead=True,
+            preserve_completed_prefix_on_preempt=True,
+            enable_finish_visual_verify=True,
+        )
     if mode == "ablation_no_stream":
         return DuplexConfig(
             profile_name="ablation_no_stream",
@@ -594,6 +620,16 @@ def run_single_episode(
         cached_tok = generation.get("cached_tokens") or usage.get("cached_tokens")
         if cached_tok is None and sk and sk.get("kv_cache_hit_ratio") is not None and prompt_tok:
             cached_tok = int(round(float(sk["kv_cache_hit_ratio"]) * float(prompt_tok)))
+        req_lats = [
+            float(x)
+            for x in (generation.get("request_latency_s") or generation.get("request_latency") or [])
+            if x is not None
+        ]
+        tool_els = [float(t.get("elapsed_s") or 0.0) for t in arm_toolkit.turns]
+        ov_saved = float(sk.get("overlap_saved_s_sum") or 0.0) + float(
+            sk.get("lookahead_overlap_saved_s") or 0.0
+        )
+        policy_wait_s = round(max(0.0, sum(req_lats) - ov_saved), 3) if req_lats else None
         row: dict[str, Any] = {
             "scenario": spec.scenario,
             "case_id": spec.case_id,
@@ -607,6 +643,9 @@ def run_single_episode(
             "finish": arm_toolkit.finish,
             "status": generation.get("status"),
             "wall_s": round(wall_s, 3),
+            "llm_wall_s": round(sum(req_lats), 3) if req_lats else None,
+            "tool_wall_s": round(sum(tool_els), 3) if tool_els else None,
+            "policy_wait_s": policy_wait_s,
             "episode_ttfa_s": ep_ttfa_s,
             "turns": len(arm_toolkit.turns),
             "env_steps": int(scene.steps),
@@ -631,6 +670,9 @@ def run_single_episode(
                     "ttft_s_median",
                     "turn_ttfa_s_median",
                     "overlap_saved_s_sum",
+                    "lookahead_hits",
+                    "lookahead_overlap_saved_s",
+                    "finish_verify_triggers",
                     "streams_aborted",
                     "prefetch_issued",
                     "prefetch_hits",

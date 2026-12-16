@@ -1,0 +1,52 @@
+{
+  "benchmark": "LIBERO-Long & LIBERO 4-Suite (Clean Dedicated-GPU B300 Comparison)",
+  "model": "PyRUA-Coder-1.0 (Qwen3.8-27B)",
+  "libero_long_5seed": {
+    "seeds": [40, 41, 42, 43, 44],
+    "n_episodes_per_mode": 50,
+    "release_bf16": {
+      "solved": 38,
+      "n": 50,
+      "success_rate": 0.76,
+      "wall_s_mean": 45.71,
+      "ttfa_s_mean": 1.5,
+      "turns_mean": 16.8
+    },
+    "pyrua_duplex_fp8_lookahead": {
+      "solved": 39,
+      "n": 50,
+      "success_rate": 0.78,
+      "sr_delta_pp": 2.0,
+      "wall_s_mean": 36.34,
+      "e2e_speedup_x": 1.258,
+      "ttfa_s_mean": 0.87,
+      "ttfa_speedup_x": 1.724,
+      "overlap_saved_s_mean": 10.6,
+      "turns_mean": 14.3
+    }
+  },
+  "libero_4suite": {
+    "seed": 40,
+    "n_episodes_per_mode": 20,
+    "release_bf16": {
+      "solved": 19,
+      "n": 20,
+      "success_rate": 0.95,
+      "wall_s_mean": 57.45,
+      "ttfa_s_mean": 8.17,
+      "turns_mean": 10.2
+    },
+    "pyrua_duplex_fp8_lookahead": {
+      "solved": 19,
+      "n": 20,
+      "success_rate": 0.95,
+      "sr_delta_pp": 0.0,
+      "wall_s_mean": 36.06,
+      "e2e_speedup_x": 1.593,
+      "ttfa_s_mean": 4.38,
+      "ttfa_speedup_x": 1.865,
+      "overlap_saved_s_mean": 6.4,
+      "turns_mean": 8.6
+    }
+  }
+}

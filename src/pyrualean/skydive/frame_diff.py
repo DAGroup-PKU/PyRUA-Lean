@@ -1042,7 +1042,7 @@ class VisualTargetTracker:
                     and abs(float(old_g_sd[2]) - float(anchor.origin_mask_z)) <= 0.016
                 ):
                     still_at_old_3d = True
-            if anchor.projected_box or old_mad <= cand_mad + 16.0 or (still_at_old_3d and old_mad <= cand_mad + 26.0):
+            if anchor.projected_box or old_mad <= cand_mad + 14.0 or (still_at_old_3d and old_mad <= cand_mad + 24.0):
                 step_shift_m = 0.0
                 total_shift_m = 0.0
                 total_dx = 0.0

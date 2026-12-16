@@ -1294,3 +1294,208 @@ def test_preserved_completed_prefix_excludes_unexecuted_failed_chunk(
     assert "0.20" not in payload["preempted_mid_cell"]["executed_code"]
 
 
+def test_single_arm_selects_one_cell_header_despite_camera_doc_mentions(
+    robo, tmp_path: Path, card_images
+):
+    """Single-arm robot (len(ARMS)==1) MUST select ONE_CELL_STREAMING_HEADER even when the
+    shared prompt text mentions both cam_left_wrist and cam_right_wrist."""
+    from pyrualean.skydive.streaming_prompts import DUAL_ARM_STREAMING_HEADER
+
+    robo.ARMS = ("right",)
+    toolkit = ArmToolkit(robo, workspace=tmp_path)
+    seen_bodies: list[dict[str, Any]] = []
+
+    def transport(_url, body, _timeout, _abort_ev):
+        seen_bodies.append(copy.deepcopy(body))
+        txt = format_tool_call("finish", {"status": "success", "summary": "done"})
+        return 200, iter([{"delta": txt, "finish_reason": "stop", "usage": None}])
+
+    shared_prompt = (
+        "Use `robo.show('cam_left_wrist')` or `robo.show('cam_right_wrist')` to inspect cameras."
+    )
+    gen = run_skydive_duplex_agent(
+        shared_prompt,
+        card_images,
+        toolkit,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=4,
+        budget_s=15.0,
+        out_dir=tmp_path / "single_arm",
+        stream_transport=transport,
+        thinking=False,
+        duplex_config=DuplexConfig(enable_1cell_streaming=True, enable_async_step_io=False),
+    )
+    assert gen["status"] == "completed"
+    first_user = str(seen_bodies[0]["messages"][0]["content"])
+    assert ONE_CELL_STREAMING_HEADER.strip()[:40] in first_user
+    assert DUAL_ARM_STREAMING_HEADER.strip()[:40] not in first_user
+
+
+def test_finish_visual_verify_gate_intercepts_unobserved_motion_once(
+    robo, tmp_path: Path, card_images
+):
+    """enable_finish_visual_verify=True intercepts finish(status='success') once when physical
+    motion ran without a subsequent camera observation, and adds 0 turns when already observed."""
+    toolkit = ArmToolkit(robo, workspace=tmp_path)
+    step_counter = {"n": 0}
+    orig_env_steps = robo._backend.env_steps
+    robo._backend.env_steps = lambda: step_counter["n"]
+
+    orig_move = robo.move_to
+
+    def counted_move(*args, **kwargs):
+        step_counter["n"] += 15
+        return orig_move(*args, **kwargs)
+
+    robo.move_to = counted_move
+
+    # Case 1: Move without show -> finish intercepted once -> confirm finish
+    seen_bodies: list[dict[str, Any]] = []
+    replies = [
+        format_tool_call("python", {"code": "robo.move_to([0.1, 0.2, 0.85], arm='right')"}),
+        format_tool_call("finish", {"status": "success", "summary": "done"}),
+        format_tool_call("finish", {"status": "success", "summary": "verified done"}),
+    ]
+
+    def transport(_url, body, _timeout, _abort_ev):
+        seen_bodies.append(copy.deepcopy(body))
+        txt = replies[min(len(seen_bodies) - 1, len(replies) - 1)]
+        return 200, iter([{"delta": txt, "finish_reason": "stop", "usage": None}])
+
+    gen = run_skydive_duplex_agent(
+        "Put the black bowl on the plate.",
+        card_images,
+        toolkit,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=6,
+        budget_s=60.0,
+        out_dir=tmp_path / "verify_unobs",
+        stream_transport=transport,
+        thinking=False,
+        duplex_config=DuplexConfig(
+            enable_streaming_exec=True,
+            enable_finish_visual_verify=True,
+            enable_async_step_io=False,
+        ),
+    )
+    assert gen["status"] == "completed"
+    assert len(seen_bodies) == 3
+    assert gen["skydive"]["finish_verify_triggers"] == 1
+    assert "finish_verification_required" in str(seen_bodies[2]["messages"][-1]["content"])
+
+    # Case 2: Move WITH trailing robo.show('cam_head') -> finish accepted immediately (0 extra turns)
+    toolkit2 = ArmToolkit(robo, workspace=tmp_path)
+    seen2: list[dict[str, Any]] = []
+    replies2 = [
+        format_tool_call(
+            "python",
+            {"code": "robo.move_to([0.1, 0.2, 0.85], arm='right')\nrobo.show('cam_head')"},
+        ),
+        format_tool_call("finish", {"status": "success", "summary": "already checked"}),
+    ]
+
+    def transport2(_url, body, _timeout, _abort_ev):
+        seen2.append(copy.deepcopy(body))
+        txt = replies2[min(len(seen2) - 1, len(replies2) - 1)]
+        return 200, iter([{"delta": txt, "finish_reason": "stop", "usage": None}])
+
+    gen2 = run_skydive_duplex_agent(
+        "Put the black bowl on the plate.",
+        card_images,
+        toolkit2,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=6,
+        budget_s=60.0,
+        out_dir=tmp_path / "verify_obs",
+        stream_transport=transport2,
+        thinking=False,
+        duplex_config=DuplexConfig(
+            enable_streaming_exec=True,
+            enable_finish_visual_verify=True,
+            enable_async_step_io=False,
+        ),
+    )
+    robo._backend.env_steps = orig_env_steps
+    assert gen2["status"] == "completed"
+    assert len(seen2) == 2
+    assert gen2["skydive"]["finish_verify_triggers"] == 0
+
+
+def test_human_hand_safety_monitor_and_watcher_trigger_and_clear():
+    """Visual RGB-D HumanHandSafetyMonitor ignores static warm tables, triggers E-STOP on an
+    entering skin-toned hand/arm, and auto-clears ReleaseGate when the hand leaves."""
+    from pyrualean.skydive.safety import HumanHandSafetyMonitor, VisualSafetyWatcher
+
+    # Static warm beige/wood table background — MUST NOT trigger!
+    base_rgb = np.full((120, 160, 3), [196, 160, 125], dtype=np.uint8)
+    base_depth = np.full((120, 160), 1.0, dtype=np.float32)
+
+    mon = HumanHandSafetyMonitor(min_skin_ratio=0.01, confirm_frames=2, clear_frames=2)
+    mon.reset_baseline(base_rgb, base_depth)
+
+    # Identical frame + grey robot link entering -> MUST NOT trigger
+    robot_rgb = base_rgb.copy()
+    robot_rgb[10:60, 10:40] = [210, 212, 215]  # white/grey Franka arm
+    robot_depth = base_depth.copy()
+    robot_depth[10:60, 10:40] = 0.65
+    for _ in range(4):
+        r0 = mon.observe(robot_rgb, robot_depth)
+        assert not r0.triggered and not mon.active
+
+    # Human forearm + hand enters closer to camera (depth 0.55m, skin tone)
+    hand_rgb = robot_rgb.copy()
+    hand_rgb[40:95, 70:140] = [222, 168, 134]
+    hand_depth = robot_depth.copy()
+    hand_depth[40:95, 70:140] = 0.55
+
+    r1 = mon.observe(hand_rgb, hand_depth)
+    assert r1.detected and not r1.triggered  # frame 1 of 2
+    r2 = mon.observe(hand_rgb, hand_depth)
+    assert r2.triggered and mon.active and r2.min_depth_m is not None
+
+    # Hand withdraws -> clears after clear_frames=2
+    c1 = mon.observe(robot_rgb, robot_depth)
+    assert not c1.cleared and mon.active
+    c2 = mon.observe(robot_rgb, robot_depth)
+    assert c2.cleared and not mon.active
+
+    # Test background VisualSafetyWatcher (real-robot path)
+    gate = ReleaseGate()
+    steer = SteeringChannel(gate=gate)
+    mon2 = HumanHandSafetyMonitor(min_skin_ratio=0.01, confirm_frames=2, clear_frames=2)
+    mon2.reset_baseline(base_rgb, base_depth)
+    state = {"rgb": robot_rgb, "depth": robot_depth}
+    watcher = VisualSafetyWatcher(
+        frame_provider=lambda: (state["rgb"], state["depth"], None),
+        monitor=mon2,
+        gate=gate,
+        steering=steer,
+        poll_hz=50.0,
+    )
+    watcher.start()
+    try:
+        time.sleep(0.08)
+        assert not gate.hazard_active
+        state["rgb"], state["depth"] = hand_rgb, hand_depth
+        deadline = time.perf_counter() + 1.0
+        while not gate.hazard_active and time.perf_counter() < deadline:
+            time.sleep(0.02)
+        assert gate.hazard_active
+        evs = steer.drain()
+        assert any(e.kind == "safety_stop" for e in evs)
+        # Withdraw hand -> gate auto-clears
+        state["rgb"], state["depth"] = robot_rgb, robot_depth
+        assert gate.wait_until_clear(timeout_s=1.0)
+        assert not gate.hazard_active
+    finally:
+        watcher.stop()
+
+
+
+

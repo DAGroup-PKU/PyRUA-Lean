@@ -452,6 +452,8 @@ def run_single_episode(
                 **extra_opts,
             )
         else:
+            is_s3 = mode in ("pyrua_duplex_s3", "pyrua_duplex_s3_la")
+            is_s3_la = mode == "pyrua_duplex_s3_la"
             dcfg = DuplexConfig(
                 enable_streaming_exec=True,
                 enable_stream_abort=True,
@@ -465,11 +467,18 @@ def run_single_episode(
                 enable_receptacle_visual_servo=True,
                 enable_scene_change_preempt=True,
                 enable_quality_gated_restore=True,
+                enable_1cell_streaming=is_s3,
+                enable_assistant_prefill=is_s3,
+                prefill_turn0_locate=False,
+                coalesce_pure_python_stmts=is_s3,
+                enable_cross_turn_lookahead=is_s3_la,
+                preserve_completed_prefix_on_preempt=is_s3,
+                enable_finish_visual_verify=(is_s3 or mode == "pyrua_duplex_verify"),
                 visual_servo_stride=4,
-                kv_vision_hi=64 if api_protocol == "openai_tools" else 14,
-                kv_vision_lo=16 if api_protocol == "openai_tools" else 4,
-                kv_max_prompt_tokens=200000 if api_protocol == "openai_tools" else 48000,
-                profile_name="pyrua_duplex_libero_max",
+                kv_vision_hi=64 if api_protocol == "openai_tools" else 48,
+                kv_vision_lo=16,
+                kv_max_prompt_tokens=200000 if api_protocol == "openai_tools" else 128000,
+                profile_name="pyrua_duplex_libero_max_s3" if is_s3 else "pyrua_duplex_libero_max",
             )
             gate = ReleaseGate()
             steering = SteeringChannel(gate=gate)
@@ -510,6 +519,16 @@ def run_single_episode(
             cached_input_tokens=cached_tokens,
             output_tokens=output_tokens,
         )
+        req_lats = [
+            float(x)
+            for x in (generation.get("request_latency_s") or generation.get("request_latency") or [])
+            if x is not None
+        ]
+        tool_els = [float(t.get("elapsed_s") or 0.0) for t in arm_toolkit.turns]
+        ov_saved = float(sk.get("overlap_saved_s_sum") or 0.0) + float(
+            sk.get("lookahead_overlap_saved_s") or 0.0
+        )
+        policy_wait_s = round(max(0.0, sum(req_lats) - ov_saved), 3) if req_lats else None
         row = {
             "case_id": case["case_id"],
             "change_type": case["scenario"]["change_type"],
@@ -528,6 +547,9 @@ def run_single_episode(
             "turns": len(arm_toolkit.turns),
             "requests": int(generation.get("requests", 0)),
             "wall_s": round(wall_s, 3),
+            "llm_wall_s": round(sum(req_lats), 3) if req_lats else None,
+            "tool_wall_s": round(sum(tool_els), 3) if tool_els else None,
+            "policy_wait_s": policy_wait_s,
             "ttfa_s": round(first_action_t["t"] - ep_t0, 4) if first_action_t["t"] else None,
             "triggered": bool(scene.lm_runtime.applied),
             "trigger_step": scene.lm_trigger_step,
@@ -541,7 +563,8 @@ def run_single_episode(
             "reasoning_tokens": reasoning_tokens,
             "est_cost_usd": est_cost,
             "reflex_counts": sk.get("reflex_counts") or {},
-            "overlap_saved_s": sk.get("overlap_saved_s_sum") or 0.0,
+            "overlap_saved_s": ov_saved,
+            "finish_verify_triggers": int(sk.get("finish_verify_triggers") or 0),
             "kv_cache_hit_ratio": sk.get("kv_cache_hit_ratio"),
             "language": scene.task_language,
         }

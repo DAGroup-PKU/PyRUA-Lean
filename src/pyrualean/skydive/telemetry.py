@@ -112,6 +112,7 @@ class SixClockTelemetry:
     lookahead_revoke_reasons: list[str] = field(default_factory=list)
     lookahead_overlap_saved_s: float = 0.0
     continuous_tasks_completed: int = 0
+    finish_verify_triggers: int = 0
     voice_summary: dict[str, Any] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -227,6 +228,7 @@ class SixClockTelemetry:
                 "lookahead_revoke_reasons": list(self.lookahead_revoke_reasons),
                 "lookahead_overlap_saved_s": round(self.lookahead_overlap_saved_s, 3),
                 "continuous_tasks_completed": self.continuous_tasks_completed,
+                "finish_verify_triggers": self.finish_verify_triggers,
                 **({"voice": self.voice_summary} if self.voice_summary is not None else {}),
                 "per_turn": [t.to_dict() for t in self.turns],
                 "reflex_events": list(self.reflex_events),

@@ -45,7 +45,7 @@ from .frame_diff import (
     TrackUpdate,
     VisualTargetTracker,
 )
-from .safety import ReleaseGate
+from .safety import HumanHandSafetyMonitor, ReleaseGate
 from .telemetry import SixClockTelemetry
 
 
@@ -245,6 +245,7 @@ class DuplexController:
         self.tracker = tracker or VisualTargetTracker()
         self.frame_diff = frame_diff or FrameDiffGate()
         self.scene_monitor = SceneChangeMonitor()
+        self.hand_safety: HumanHandSafetyMonitor | None = None
         self.telemetry = telemetry or SixClockTelemetry()
         self.config = config or ReflexConfig()
         self.table_z = float(table_z)

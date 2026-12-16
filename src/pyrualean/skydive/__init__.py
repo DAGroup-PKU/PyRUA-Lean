@@ -45,7 +45,14 @@ from .reflex import (
     SteeringChannel,
     TurnPreempted,
 )
-from .safety import ReleaseGate, SafetyStack, SafetyVerdict
+from .safety import (
+    HandIntrusionResult,
+    HumanHandSafetyMonitor,
+    ReleaseGate,
+    SafetyStack,
+    SafetyVerdict,
+    VisualSafetyWatcher,
+)
 from .stream_parser import IncrementalPythonSplitter, StreamingToolCallParser
 from .streaming_prompts import (
     BILINGUAL_INTERACTIVE_HEADER,
@@ -69,6 +76,8 @@ __all__ = [
     "FastSys1Client",
     "FrameDiffGate",
     "FrameDiffResult",
+    "HandIntrusionResult",
+    "HumanHandSafetyMonitor",
     "IncrementalPythonSplitter",
     "ONE_CELL_STREAMING_HEADER",
     "PreemptionEvent",
@@ -80,6 +89,7 @@ __all__ = [
     "SteeringChannel",
     "StreamingToolCallParser",
     "TurnPreempted",
+    "VisualSafetyWatcher",
     "VisualTargetTracker",
     "VoiceDuplexStream",
     "VoiceEvent",
