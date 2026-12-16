@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" role="img" aria-labelledby="title desc">
+  <title id="title">When the goal changes</title>
+  <desc id="desc">PyRUA Coder Harness writes a cell, locates the target and reaches. It finishes the old cell before replanning. PyRUA-Duplex+Coder overlaps writing, perception and motion, and interrupts the reach to replan when the instruction changes. This illustration shows order, not measured duration.</desc>
+  <defs>
+    <pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse">
+      <rect width="9" height="9" fill="#fff4f4"/>
+      <path d="M-2 2 2 -2 M0 9 9 0 M7 11 11 7" fill="none" stroke="#edc7ce" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="1000" height="420" fill="#ffffff"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#192534">
+    <text x="30" y="48" font-size="29" font-weight="bold" letter-spacing="-.7">When the goal changes</text>
+    <text x="970" y="45" text-anchor="end" font-size="16" fill="#59687b">Illustrative timing</text>
+    <path d="M30 66H970 M30 196H970 M30 356H970" stroke="#dce2ea" fill="none"/>
+    <g font-size="18" font-weight="bold">
+      <text x="30" y="144" fill="#354e6a">PyRUA Coder Harness</text>
+      <text x="30" y="268" fill="#981b32">PyRUA-Duplex+Coder</text>
+    </g>
+    <g font-size="17" fill="#59687b">
+      <text x="30" y="169">Turn-based</text>
+      <text x="30" y="293">Full-duplex</text>
+    </g>
+    <!-- The two tracks share a time axis. The interruption occurs at 60% of the illustrated interval. -->
+    <rect x="240" y="122" width="223" height="54" rx="5" fill="#e4eaf2"/>
+    <rect x="466" y="122" width="114" height="54" rx="5" fill="#d2e7e4"/>
+    <rect x="583" y="122" width="93" height="54" rx="5" fill="#4b6584"/>
+    <rect x="680" y="122" width="164" height="54" rx="5" fill="url(#hatch)"/>
+    <rect x="847" y="122" width="123" height="54" rx="5" fill="#f6dce1"/>
+    <rect x="240" y="214" width="730" height="126" rx="5" fill="#f7f9fb"/>
+    <path d="M240 255H970 M240 298H970" stroke="#e4e9ef" fill="none"/>
+    <rect x="240" y="214" width="223" height="40" rx="5" fill="#e4eaf2"/>
+    <rect x="328" y="257" width="114" height="40" rx="5" fill="#d2e7e4"/>
+    <rect x="445" y="300" width="231" height="40" rx="5" fill="#4b6584"/>
+    <rect x="680" y="214" width="142" height="40" rx="5" fill="#f6dce1"/>
+    <rect x="825" y="300" width="145" height="40" rx="5" fill="#981b32"/>
+    <g text-anchor="middle" font-size="18" font-weight="bold">
+      <text x="351" y="155" fill="#354e6a">Write cell</text>
+      <text x="523" y="155" fill="#215d56">Locate</text>
+      <text x="629" y="155" fill="#ffffff">Reach</text>
+      <text x="762" y="155" fill="#792334">Old goal</text>
+      <text x="908" y="155" fill="#84172a">Replan</text>
+      <text x="351" y="240" fill="#354e6a">Write cell</text>
+      <text x="385" y="283" fill="#215d56">Locate</text>
+      <text x="560" y="326" fill="#ffffff">Reach</text>
+      <text x="751" y="240" fill="#84172a">Replan</text>
+      <text x="897" y="326" fill="#ffffff">New goal</text>
+      <text x="678" y="96" fill="#981b32">New instruction</text>
+    </g>
+    <path d="M678 109V343" stroke="#981b32" stroke-width="2" stroke-dasharray="5 4"/>
+    <circle cx="678" cy="109" r="4" fill="#981b32"/>
+    <rect x="30" y="378" width="32" height="19" rx="3" fill="url(#hatch)" stroke="#e5b1bd"/>
+    <text x="74" y="394" font-size="18" fill="#344359">The striped interval marks work on the previous goal that Duplex skips.</text>
+  </g>
+</svg>

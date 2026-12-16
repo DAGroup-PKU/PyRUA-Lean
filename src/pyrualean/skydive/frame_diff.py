@@ -583,19 +583,36 @@ class VisualTargetTracker:
         except Exception:
             pass
 
-        # Pure-NumPy stride-2 masked normalized-SAD fallback (works with zero optional deps!)
+        # Match the OpenCV objective in the NumPy fallback: textured targets need
+        # channel centering to keep a lighting change from looking like lost motion.
         rf = roi_s.astype(np.float32)
         tf = tmpl_s.astype(np.float32)
-        mf = mask_s[:, :, None].astype(np.float32)
-        denom = max(1.0, float(mf.sum()) * 3.0)
+        valid = mask_s.astype(bool)
+        if not valid.any():
+            return 0, 0, 0.0
+        textured = tf[valid].std(axis=0).max() >= 12.0
+        if valid.mean() >= 0.9:
+            valid = np.ones_like(valid)
+        target = tf[valid]
+        if textured:
+            target -= target.mean(axis=0)
+        energy = float(np.sum(target * target))
         sh, sw = tf.shape[:2]
         oh, ow = rf.shape[0] - sh + 1, rf.shape[1] - sw + 1
         best_score = -1.0
         best_r, best_c = 0, 0
         for r in range(0, oh, 2):
             for c in range(0, ow, 2):
-                mad = float(np.sum(np.abs(rf[r : r + sh, c : c + sw] - tf) * mf) / denom)
-                sc = max(0.0, 1.0 - mad / 65.0)
+                sample = rf[r : r + sh, c : c + sw][valid]
+                if textured:
+                    sample -= sample.mean(axis=0)
+                norm = (energy * float(np.sum(sample * sample))) ** 0.5
+                if norm == 0:
+                    sc = 0.0
+                elif textured:
+                    sc = min(1.0, float(np.sum(sample * target)) / norm)
+                else:
+                    sc = max(0.0, 1.0 - float(np.sum((sample - target) ** 2)) / norm)
                 if sc > best_score:
                     best_score = sc
                     best_r, best_c = r, c

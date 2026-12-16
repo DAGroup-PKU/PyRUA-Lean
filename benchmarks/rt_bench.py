@@ -11,8 +11,8 @@
 
 Evaluates PyRUA-Coder Release (turn-based half-duplex) vs PyRUA-Duplex (full-duplex streaming +
 Tier-0 reflexes + Two-Tier safety + ReleaseGate + KV prefix preservation) on identical model weights,
-identical seeds, identical MuJoCo physics, and identical LIBERO success predicates with ZERO
-privileged ground-truth leaks to either harness.
+identical seeds, MuJoCo physics and LIBERO success predicates. Both hosts can mask the
+robot using renderer segmentation. See docs/PYRUA_DUPLEX.md for the observation protocol.
 
 Scenarios
 ---------
@@ -738,7 +738,7 @@ def main() -> int:
     parser.add_argument(
         "--suite",
         default="all",
-        help="Comma-separated suites: rt_redirect,rt_moving_target,rt_grasp_slip,rt_safety_hazard,rt_static_libero,all",
+        help="Comma-separated RT scenarios, all, libero_4suite or libero_long",
     )
     parser.add_argument(
         "--modes",
@@ -760,7 +760,7 @@ def main() -> int:
     parser.add_argument("--single-json", default=None, help="Internal: run one spec+mode JSON")
     args = parser.parse_args()
 
-    out_root = Path(args.out)
+    out_root = Path(args.out).expanduser().resolve()
     out_root.mkdir(parents=True, exist_ok=True)
 
     # Single-episode subprocess mode (ensures 100% clean MuJoCo EGL context isolation!)
@@ -788,6 +788,8 @@ def main() -> int:
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
     specs = build_scenarios(suites, seeds)
+    if not specs or not modes:
+        parser.error("No matching episodes. Check --suite, --seeds and --modes.")
     if args.num_shards > 1:
         specs = [s for idx, s in enumerate(specs) if idx % args.num_shards == args.shard_index]
 
@@ -798,8 +800,11 @@ def main() -> int:
         for line in rows_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
+                key = (r["case_id"], r["mode"])
+                if str(r.get("status", "")).startswith("error_rc_") or key in existing_keys:
+                    continue
                 rows.append(r)
-                existing_keys.add((r["case_id"], r["mode"]))
+                existing_keys.add(key)
 
     print(
         f"RT-Bench: {len(specs)} cases x {len(modes)} modes = {len(specs) * len(modes)} episodes "
@@ -901,7 +906,7 @@ def main() -> int:
     (out_root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("\n=== RT-BENCH SUMMARY ===", flush=True)
     print(json.dumps(summary, indent=2), flush=True)
-    return 0
+    return int(any(str(r.get("status", "")).startswith("error_rc_") for r in rows))
 
 
 if __name__ == "__main__":
