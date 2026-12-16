@@ -111,7 +111,8 @@ All comparisons use identical `PyRUA-Coder-1.0` weights, synchronized clocks, an
 PyRUA-Duplex implements the Skydive-style full-duplex and streaming RUA harness under [`src/pyrualean/skydive/`](src/pyrualean/skydive/):
 
 <p align="center">
-  <img src="assets/duplex/architecture_timeline.png" width="94%" alt="PyRUA-Duplex Full-Duplex Execution and Interruption Timeline">
+  <a href="assets/duplex/architecture_timeline.svg"><img src="assets/duplex/architecture_timeline.svg" width="100%" alt="When the goal changes, PyRUA Coder Harness completes its old cell while PyRUA-Duplex+Coder interrupts the reach and replans."></a><br>
+  <a href="assets/duplex/architecture_timeline.svg">Vector diagram (SVG)</a> · <a href="assets/duplex/architecture_timeline.png">High-resolution PNG (4000 × 1680)</a>
 </p>
 
 | Layer | Module | Role |
