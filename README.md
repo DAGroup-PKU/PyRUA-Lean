@@ -5,9 +5,9 @@
 ### A Skydive-Style Full-Duplex & Streaming RUA Harness for PyRUA-Coder 1.0
 
 <p align="center">
-  Yintianrun Zhang · <a href="https://xiwen1.github.io/">Kewei Zhang</a> · Wenbo Huang · Guodong Lv · <a href="https://ruiyangsi.github.io/">Ruiyang Si</a> · <a href="https://yeyeah.life/">Ye Huang</a> · <a href="https://gongshukai.github.io/">Shukai Gong</a><br>
+  Yintianrun Zhang<sup>*</sup> · <a href="https://xiwen1.github.io/">Kewei Zhang</a><sup>*</sup> · Wenbo Huang · Guodong Lv · <a href="https://ruiyangsi.github.io/">Ruiyang Si</a> · <a href="https://yeyeah.life/">Ye Huang</a> · <a href="https://gongshukai.github.io/">Shukai Gong</a><br>
   <a href="https://vme0522.github.io/">Feixiang Ruan</a> · Jiayu Huang · Hao Chen · Yichen Liu · Yufan Deng · <a href="https://zhoudaquan.github.io/homepage.io/index.html">Daquan Zhou<sup>†</sup></a><br>
-  <sub>† Corresponding author</sub>
+  <sub>* Equal contribution · † Corresponding author</sub>
 </p>
 
 <p>
