@@ -157,7 +157,8 @@ pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
 
 ## Contributors
 
-Duplex code and documentation by [Yintianrun Zhang (@ytr-zhang)](https://github.com/ytr-zhang) and [@hwbhwbhwb](https://github.com/hwbhwbhwb).
+Duplex code and documentation by [Yintianrun Zhang (@ytr-zhang)](https://github.com/ytr-zhang), [Kewei Zhang (@xiwen1)](https://github.com/xiwen1) and [Wenbo Huang (@hwbhwbhwb)](https://github.com/hwbhwbhwb).
+
 [Full author list](https://ytr-zhang.github.io/pyrua-duplex-preview/read.html#top) · [Commit history](https://github.com/DAGroup-PKU/PyRUA-Lean/commits/Duplex/)
 
 ## Acknowledgment
