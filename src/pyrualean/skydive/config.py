@@ -1,0 +1,75 @@
+# Copyright 2026 PyRUA-Lean Contributors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+
+"""Configuration for the Skydive-style full-duplex PyRUA-Coder harness."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class DuplexConfig:
+    """Knobs for the Skydive-style full-duplex harness (all cleanly ablatable)."""
+
+    # --- Streaming token-to-action execution ---
+    enable_streaming_exec: bool = True
+    enable_stream_abort: bool = True
+    enable_speculative_prefetch: bool = True
+
+    # --- Fast perception & async I/O ---
+    enable_sam3_cache: bool = True
+    sam3_cache_size: int = 64
+    enable_async_step_io: bool = True
+    png_compress_level: int = 1  # fast lossless PNG (3-5x faster than default zlib-6, pixel-identical!)
+    image_transport_format: str = "png"  # "png" (pixel-exact to training) or "jpeg"
+    jpeg_quality: int = 92
+
+    # --- Tier-0 fast-action reflexes (~5-20 Hz, 0 LLM wait) ---
+    enable_steering_preemption: bool = True
+    enable_slip_reflex: bool = True
+    enable_stall_reflex: bool = True
+    enable_visual_servo_reflex: bool = True
+    # RoboDojo XPolicyLab 5 Hz transit micro-chunking (1 = disabled / release single-step)
+    transit_chunk_size: int = 3
+    # Minimum waypoints remaining before switching back to single-step precision
+    precision_tail_steps: int = 2
+    # Visual servo cadence (check every N native steps during approaching move_to; 4 -> 5 Hz at 20 Hz)
+    visual_servo_stride: int = 4
+    visual_servo_smooth_min_m: float = 0.018
+    visual_servo_jump_m: float = 0.095
+
+    # --- Frame-diff gating & compact state projection ---
+    enable_frame_diff_gate: bool = True
+    dedup_identical_show: bool = False  # conservative default: never drop model-requested show unless enabled
+    inject_state_projection: bool = False  # A/B testable: compact state_proj in <tool_response>
+    auto_attach_head_on_preempt: bool = True
+
+    # --- Prefix-cache-preserving sliding vision window (hysteresis epoch compaction) ---
+    enable_kv_vision_window: bool = True
+    # High-water mark: compact only when total vision images in transcript exceed this
+    kv_vision_hi: int = 14
+    # Low-water mark: keep card images + this many most-recent observation images after compaction
+    kv_vision_lo: int = 4
+    # Also trigger compaction if prompt tokens exceed this ceiling
+    kv_max_prompt_tokens: int = 48000
+
+    # --- Two-tier safety stack & T2 stagnation guard ---
+    enable_t1_safety: bool = True
+    enable_t2_loop_guard: bool = True
+    t2_no_change_turns: int = 3
+    t2_repeat_code_turns: int = 3
+    t2_temp_bump: float = 0.15
+    t2_max_temp: float = 0.85
+
+    # --- HTTP / serving ---
+    http_pool_connections: int = 4
+    warmup_on_start: bool = False
+    # Optional extra tags recorded in result.json
+    profile_name: str = "skydive_duplex_v1"
+    extra: dict = field(default_factory=dict)

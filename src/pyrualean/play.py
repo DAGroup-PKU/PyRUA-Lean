@@ -133,6 +133,10 @@ def play_episode(
     openai_options: dict[str, Any] | None = None,
     episode_end: str = "finish",
     max_attempts: int = 3,
+    duplex: bool = False,
+    duplex_config: Any = None,
+    steering_channel: Any = None,
+    controller: Any = None,
 ) -> dict[str, Any]:
     """Run one episode on ``cell`` and write ``result.json`` (and the transcript files) to ``out_dir``.
 
@@ -208,7 +212,7 @@ def play_episode(
             "coder_card_version": coder_card_version(protocol),
             # who ends the episode: the model's finish, or the evaluator when the task is done
             "episode_end": protocol,
-            "runtime": "openai",
+            "runtime": "skydive_duplex" if duplex else "openai",
         },
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "notes": [],
@@ -263,25 +267,53 @@ def play_episode(
             if remaining <= 0:
                 status, returncode = "timeout", None
                 break
-            generation = run_openai_agent(
-                prompt,
-                images,
-                arm_toolkit,
-                model=model,
-                base_url=base_url,
-                api_key=(
-                    os.environ.get(api_key_env) if api_key_env else os.environ.get("OPENAI_API_KEY")
-                ),
-                max_turns=max_turns,
-                budget_s=remaining,
-                out_dir=out_dir,
-                on_timeout=lambda: robo._stop_episode("timeout"),
-                # a backend whose environment somebody else owns says when that owner has ended
-                # the episode
-                should_stop=getattr(backend, "episode_over", None),
-                episode_end=protocol,
-                **options,
-            )
+            if duplex:
+                from .skydive.duplex_runtime import run_skydive_duplex_agent
+
+                generation = run_skydive_duplex_agent(
+                    prompt,
+                    images,
+                    arm_toolkit,
+                    model=model,
+                    base_url=base_url,
+                    api_key=(
+                        os.environ.get(api_key_env)
+                        if api_key_env
+                        else os.environ.get("OPENAI_API_KEY")
+                    ),
+                    max_turns=max_turns,
+                    budget_s=remaining,
+                    out_dir=out_dir,
+                    on_timeout=lambda: robo._stop_episode("timeout"),
+                    should_stop=getattr(backend, "episode_over", None),
+                    episode_end=protocol,
+                    duplex_config=duplex_config,
+                    steering_channel=steering_channel,
+                    controller=controller,
+                    **options,
+                )
+            else:
+                generation = run_openai_agent(
+                    prompt,
+                    images,
+                    arm_toolkit,
+                    model=model,
+                    base_url=base_url,
+                    api_key=(
+                        os.environ.get(api_key_env)
+                        if api_key_env
+                        else os.environ.get("OPENAI_API_KEY")
+                    ),
+                    max_turns=max_turns,
+                    budget_s=remaining,
+                    out_dir=out_dir,
+                    on_timeout=lambda: robo._stop_episode("timeout"),
+                    # a backend whose environment somebody else owns says when that owner has ended
+                    # the episode
+                    should_stop=getattr(backend, "episode_over", None),
+                    episode_end=protocol,
+                    **options,
+                )
             status, returncode = generation["status"], generation["returncode"]
             if status == "error":
                 # The provider failed after the retries: judged below like any other provider
@@ -453,6 +485,21 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
     group.add_argument(
         "--request-timeout-s", type=float, default=EVAL_OPENAI_OPTIONS["request_timeout_s"]
     )
+    dgroup = parser.add_argument_group("skydive full-duplex harness")
+    dgroup.add_argument(
+        "--duplex",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX", "0") in ("1", "true", "yes"),
+        help="run with the Skydive-style full-duplex harness (streaming exec + reflexes + KV window)",
+    )
+    dgroup.add_argument("--transit-chunk", type=int, default=3, help="RoboDojo 5 Hz transit chunk size")
+    dgroup.add_argument("--kv-vision-hi", type=int, default=14, help="vision window compaction trigger")
+    dgroup.add_argument("--kv-vision-lo", type=int, default=4, help="images kept after compaction")
+    dgroup.add_argument("--image-format", choices=("png", "jpeg"), default="png")
+    dgroup.add_argument("--no-stream-exec", action="store_true", help="ablation: disable streaming exec")
+    dgroup.add_argument("--no-prefetch", action="store_true", help="ablation: disable SAM3 prefetch")
+    dgroup.add_argument("--no-reflex", action="store_true", help="ablation: disable Tier-0 reflexes")
+    dgroup.add_argument("--inject-state", action="store_true", help="attach compact state_proj per turn")
     return parser, host
 
 
@@ -474,6 +521,24 @@ def openai_options(args: argparse.Namespace) -> dict[str, Any]:
 def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str, Any]:
     """The :func:`play_episode` keywords a parsed ``play`` command line asks for."""
 
+    duplex = bool(getattr(args, "duplex", False))
+    dcfg = None
+    if duplex:
+        from .skydive.config import DuplexConfig
+
+        no_reflex = bool(getattr(args, "no_reflex", False))
+        dcfg = DuplexConfig(
+            enable_streaming_exec=not bool(getattr(args, "no_stream_exec", False)),
+            enable_speculative_prefetch=not bool(getattr(args, "no_prefetch", False)),
+            enable_slip_reflex=not no_reflex,
+            enable_stall_reflex=not no_reflex,
+            enable_visual_servo_reflex=not no_reflex,
+            transit_chunk_size=int(getattr(args, "transit_chunk", 3)),
+            kv_vision_hi=int(getattr(args, "kv_vision_hi", 14)),
+            kv_vision_lo=int(getattr(args, "kv_vision_lo", 4)),
+            image_transport_format=str(getattr(args, "image_format", "png")),
+            inject_state_projection=bool(getattr(args, "inject_state", False)),
+        )
     return dict(
         model=args.model,
         base_url=args.base_url,
@@ -484,6 +549,8 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
         boot_options=host.boot_options(args),
         openai_options=openai_options(args),
         episode_end=args.episode_end,
+        duplex=duplex,
+        duplex_config=dcfg,
     )
 
 

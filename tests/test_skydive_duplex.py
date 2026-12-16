@@ -1,0 +1,815 @@
+"""Comprehensive unit and integration tests for the Skydive full-duplex harness."""
+
+from __future__ import annotations
+
+import copy
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from pyrualean.arms import ArmToolkit
+from pyrualean.qwen_layout import format_tool_call
+from pyrualean.skydive.config import DuplexConfig
+from pyrualean.skydive.duplex_runtime import run_skydive_duplex_agent
+from pyrualean.skydive.frame_diff import FrameDiffGate, VisualTargetTracker
+from pyrualean.skydive.kv_window import HysteresisVisionWindow, count_images_in_messages
+from pyrualean.skydive.perception import CachedSam3Client
+from pyrualean.skydive.reflex import (
+    DuplexController,
+    PreemptionEvent,
+    ReflexConfig,
+    SlipMonitor,
+    StallMonitor,
+    SteeringChannel,
+    TurnPreempted,
+)
+from pyrualean.skydive.safety import ReleaseGate, SafetyStack
+from pyrualean.skydive.stream_parser import (
+    IncrementalPythonSplitter,
+    PrefetchHint,
+    StatementChunk,
+    StreamingToolCallParser,
+    ToolCallEvent,
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. IncrementalPythonSplitter & StreamingToolCallParser
+# ---------------------------------------------------------------------------
+
+
+def test_splitter_flat_statements_with_rcr_comments_and_prefetch():
+    code = (
+        "# Locate bowl and plate\n"
+        "bowl = robo.locate('black bowl')\n"
+        "plate = robo.locate(\"white plate\", camera='cam_left_wrist')\n"
+        "robo.move_to([0.1, 0.2, 0.9])\n"
+        "print('done')\n"
+    )
+    sp = IncrementalPythonSplitter()
+    events = []
+    # Feed 5 chars at a time to stress chunk boundaries
+    for i in range(0, len(code), 5):
+        events.extend(sp.feed(code[i : i + 5]))
+    events.extend(sp.finish())
+
+    stmts = [e for e in events if isinstance(e, StatementChunk)]
+    hints = [e for e in events if isinstance(e, PrefetchHint)]
+    assert len(stmts) == 4
+    assert "robo.locate('black bowl')" in stmts[0].code
+    assert "robo.locate(\"white plate\"" in stmts[1].code
+    assert "robo.move_to" in stmts[2].code
+    assert "print('done')" in stmts[3].code
+    assert [(h.text_prompt, h.camera) for h in hints] == [
+        ("black bowl", "cam_head"),
+        ("white plate", "cam_left_wrist"),
+    ]
+    # Verify prefetch hint fired BEFORE the statement chunk finished!
+    first_hint_pos = next(i for i, e in enumerate(events) if isinstance(e, PrefetchHint))
+    first_stmt_pos = next(i for i, e in enumerate(events) if isinstance(e, StatementChunk))
+    assert first_hint_pos < first_stmt_pos
+
+
+def test_splitter_compound_blocks_and_multiline_constructs():
+    code = (
+        "def pick(pos):\n"
+        "    x, y, z = pos\n"
+        "    return (x, y, z + 0.05)\n"
+        "if True:\n"
+        "    a = 1\n"
+        "elif False:\n"
+        "    a = 2\n"
+        "else:\n"
+        "    a = 3\n"
+        "try:\n"
+        "    b = a + 1\n"
+        "except ValueError:\n"
+        "    b = 0\n"
+        "finally:\n"
+        "    c = b * 2\n"
+        "msg = '''line1\n"
+        "line2\n"
+        "line3'''\n"
+        "vals = [\n"
+        "    1,\n"
+        "    2,\n"
+        "    c,\n"
+        "]\n"
+        "sum(vals)\n"
+    )
+    sp = IncrementalPythonSplitter()
+    stmts: list[StatementChunk] = []
+    for i in range(0, len(code), 7):
+        stmts.extend(e for e in sp.feed(code[i : i + 7]) if isinstance(e, StatementChunk))
+    stmts.extend(sp.finish())
+    assert len(stmts) == 6
+    # Execute sequentially and verify exact equivalence with running whole code at once
+    ns_stream: dict[str, Any] = {}
+    for s in stmts:
+        exec(compile(s.code, "<stream>", "exec"), ns_stream)  # noqa: S102
+    ns_whole: dict[str, Any] = {}
+    exec(compile(code, "<whole>", "exec"), ns_whole)  # noqa: S102
+    for key in ("a", "b", "c", "msg", "vals"):
+        assert ns_stream[key] == ns_whole[key]
+    assert ns_stream["pick"]((1, 2, 3)) == (1, 2, 3.05)
+
+
+def test_streaming_xml_parser_split_tags_and_finish():
+    xml = (
+        "Moving now.\n"
+        + format_tool_call("python", {"code": "x = 1\ny = x + 2\nprint(y)"})
+        + "\n"
+        + format_tool_call("finish", {"status": "success", "summary": "all done"})
+    )
+    parser = StreamingToolCallParser(thinking=False)
+    events = []
+    # 3-char micro-chunks split every tag boundary
+    for i in range(0, len(xml), 3):
+        events.extend(parser.feed(xml[i : i + 3]))
+    events.extend(parser.finalize())
+
+    stmts = [e for e in events if isinstance(e, StatementChunk)]
+    calls = [e for e in events if isinstance(e, ToolCallEvent)]
+    assert len(stmts) == 3
+    assert [c.name for c in calls] == ["python", "finish"]
+    assert calls[0].streamed is True
+    assert calls[1].streamed is False
+    assert calls[1].arguments == {"status": "success", "summary": "all done"}
+
+
+def test_streaming_xml_parser_unclosed_think_blocks_execution():
+    xml = "still thinking\n" + format_tool_call("python", {"code": "print('must not run')"})
+    parser = StreamingToolCallParser(thinking=True)
+    events = parser.feed(xml) + parser.finalize()
+    assert events == []
+    assert parser.think_closed is False
+
+
+def test_partial_closed_raw_text_truncates_unexecuted_lines():
+    xml = format_tool_call("python", {"code": "a = 1\nb = 2\nc = 3"})
+    parser = StreamingToolCallParser(thinking=False)
+    # Stop midway through python code
+    cut = xml.index("b = 2")
+    parser.feed(xml[:cut])
+    closed = parser.partial_closed_raw_text("a = 1\n")
+    assert "a = 1" in closed
+    assert "b = 2" not in closed
+    assert closed.endswith("</parameter>\n</function>\n</tool_call>")
+
+
+# ---------------------------------------------------------------------------
+# 2. FrameDiffGate & VisualTargetTracker
+# ---------------------------------------------------------------------------
+
+
+def test_frame_diff_gate_unchanged_baseline_accumulates_slow_drift():
+    gate = FrameDiffGate(pixel_threshold=8.0, change_pct_threshold=0.05)
+    f0 = np.full((240, 320, 3), 100, dtype=np.uint8)
+    r0 = gate.update("cam_head", f0)
+    assert r0.changed is True
+    # Tiny step (+4) below pixel threshold: baseline stays at 100!
+    f1 = np.full((240, 320, 3), 104, dtype=np.uint8)
+    r1 = gate.update("cam_head", f1)
+    assert r1.changed is False
+    # Another +5 -> total +9 from unchanged baseline 100 -> NOW crosses threshold!
+    f2 = np.full((240, 320, 3), 109, dtype=np.uint8)
+    r2 = gate.update("cam_head", f2)
+    assert r2.changed is True and r2.diff_pct > 0.9
+
+
+def test_visual_target_tracker_static_smooth_drift_and_large_jump():
+    h, w = 240, 320
+    # Camera looking straight down from (0, 0, 1.765) at table z=0.765 -> depth = 1.0 m
+    fx = fy = 320.0
+    cx, cy = 160.0, 120.0
+    K = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
+    # Camera looks along -z in camera frame = -z in world frame: identity rotation, t=(0, 0, 1.765)
+    E = np.eye(4, dtype=np.float64)
+    E[:3, 3] = [0.0, 0.0, 1.765]
+
+    def make_scene(obj_col: int, obj_row: int):
+        rgb = np.full((h, w, 3), 210, dtype=np.uint8)
+        depth = np.full((h, w), 1.0, dtype=np.float64)  # table at z=0.765
+        r0, r1 = obj_row - 12, obj_row + 12
+        c0, c1 = obj_col - 12, obj_col + 12
+        rgb[r0:r1, c0:c1] = [200, 30, 30]  # red object
+        depth[r0:r1, c0:c1] = 0.94  # object top at z=0.825 (6 cm tall)
+        mask = np.zeros((h, w), dtype=bool)
+        mask[r0:r1, c0:c1] = True
+        return rgb, depth, mask
+
+    rgb0, depth0, mask0 = make_scene(160, 120)
+    tracker = VisualTargetTracker(smooth_min_m=0.015, jump_threshold_m=0.095)
+    tracker.register(
+        prompt="red cube",
+        camera="cam_head",
+        center_xyz=(0.0, 0.0, 0.795),
+        top_z=0.825,
+        centroid_rc=(120, 160),
+        box_px=[148, 108, 172, 132],
+        color_rgb=rgb0,
+        mask=mask0,
+        step=0,
+    )
+    anchor = tracker.match_target((0.0, 0.0, 0.85), current_step=2)
+    assert anchor is not None
+
+    # Static frame -> static
+    u0 = tracker.track(anchor, rgb0, depth0, K, E)
+    assert u0.status == "static" and u0.shift_m == 0.0
+
+    # Smooth drift by +16 px in col -> dx = +16 / 320 * 0.94 ≈ +0.047 m
+    rgb1, depth1, _ = make_scene(176, 120)
+    u1 = tracker.track(anchor, rgb1, depth1, K, E)
+    assert u1.status == "smooth_drift"
+    assert 0.035 <= u1.delta_xyz[0] <= 0.058
+
+    # Large jump by +45 px from origin -> dx ≈ +0.132 m >= 0.095 m
+    rgb2, depth2, _ = make_scene(205, 120)
+    u2 = tracker.track(anchor, rgb2, depth2, K, E)
+    assert u2.status == "large_jump"
+    assert u2.shift_m >= 0.095
+
+
+# ---------------------------------------------------------------------------
+# 3. SafetyStack, ReleaseGate, Reflexes, KV Window, SAM3 Cache
+# ---------------------------------------------------------------------------
+
+
+def test_safety_stack_t1_and_t2_and_gate():
+    gate = ReleaseGate()
+    stack = SafetyStack(gate=gate, table_z=0.765, no_change_limit=2, repeat_code_limit=2)
+
+    assert stack.t1_probe("robo.move_to([0.1, 0.0, 0.80])").action == "allow"
+    assert stack.t1_probe("robo.__globals__").action == "block"
+    assert stack.t1_probe("robo.move_to([0.1, 0.0, 0.20])").action == "block"
+
+    gate.raise_hazard("human hand in workspace")
+    assert stack.t1_probe("robo.move_to([0.1, 0.0, 0.90])").action == "preempt"
+    gate.clear_hazard()
+    assert stack.t1_probe("robo.move_to([0.1, 0.0, 0.90])").action == "allow"
+
+    # T2 detects repeated identical code + no-change turns
+    assert stack.t2_observe_turn(
+        code="robo.move_to([0.1, 0.0, 0.9])",
+        frame_changed=False,
+        had_exception=False,
+        had_blocked=False,
+        had_motion=True,
+        base_temperature=0.6,
+    ) is None
+    hint = stack.t2_observe_turn(
+        code="robo.move_to([0.1, 0.0, 0.9])",
+        frame_changed=False,
+        had_exception=False,
+        had_blocked=False,
+        had_motion=True,
+        base_temperature=0.6,
+    )
+    assert hint is not None and "repeated" in hint and "unchanged" in hint
+    assert stack.pop_temperature_override() == pytest.approx(0.75)
+
+
+def test_slip_and_stall_monitors():
+    ctrl = DuplexController(config=ReflexConfig(slip_confirm_steps=2, stall_confirm_steps=2))
+    slip = SlipMonitor(ctrl, "right", start_opening=0.35, carrying=True)
+    slip.update(0.34, (0.1, 0.0, 0.9))
+    slip.update(0.002, (0.1, 0.0, 0.92))  # 1st drop observation
+    with pytest.raises(TurnPreempted) as exc_info:
+        slip.update(0.001, (0.1, 0.0, 0.93))  # 2nd -> confirmed slip!
+    assert exc_info.value.event.kind == "grasp_slip"
+
+    stall = StallMonitor(ctrl, "right")
+    assert stall.check((0.1, 0.0, 0.8), (0.15, 0.0, 0.8)) is False
+    assert stall.check((0.1005, 0.0, 0.8), (0.16, 0.0, 0.8)) is False
+    assert stall.check((0.1008, 0.0, 0.8), (0.17, 0.0, 0.8)) is True
+
+
+def test_hysteresis_vision_window_preserves_turn0_and_compacts_at_hi():
+    win = HysteresisVisionWindow(enabled=True, hi_images=6, lo_images=2)
+    img_part = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+    msgs: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"type": "text", "text": "PROMPT"}, copy.deepcopy(img_part), copy.deepcopy(img_part)]}
+    ]
+    # Add 4 more turns with 1 image each -> total 6 images (at threshold, no compact yet)
+    for i in range(4):
+        msgs.append({"role": "assistant", "content": f"cell {i}"})
+        msgs.append({"role": "user", "content": [{"type": "text", "text": f"out {i}"}, copy.deepcopy(img_part)]})
+    msgs2, compacted = win.maybe_compact(msgs)
+    assert compacted is False and count_images_in_messages(msgs2) == 6
+
+    # One more image -> 7 > hi_images(6) -> compacts keeping Turn 0 (2) + last lo_images (2) = 4!
+    msgs.append({"role": "assistant", "content": "cell 4"})
+    msgs.append({"role": "user", "content": [{"type": "text", "text": "out 4"}, copy.deepcopy(img_part)]})
+    msgs3, compacted = win.maybe_compact(msgs)
+    assert compacted is True
+    assert count_images_in_messages(msgs3) == 4
+    # Turn 0 is strictly untouched (identical object) -> RadixAttention prefix preserved!
+    assert msgs3[0] is msgs[0]
+    assert "[earlier observation image omitted]" in str(msgs3[2]["content"])
+
+
+def test_cached_sam3_client_cache_and_prefetch_dedup():
+    class FakeSam3:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def segment(self, image, *, text_prompt=None, point=None, min_score=0.2):
+            self.calls += 1
+            time.sleep(0.05)
+            return {"found": True, "prompt": text_prompt, "call": self.calls}
+
+    fake = FakeSam3()
+    cached = CachedSam3Client(fake, max_cache=16, enable_cache=True)
+    try:
+        img = np.zeros((64, 64, 3), dtype=np.uint8)
+        assert cached.prefetch(img, text_prompt="red mug") is True
+        # Live call immediately joins the in-flight prefetch -> only 1 backend call total!
+        res1 = cached.segment(img, text_prompt="red mug")
+        res2 = cached.segment(img, text_prompt="red mug")
+        assert res1["prompt"] == "red mug" and res2 is res1
+        assert fake.calls == 1
+        assert cached.stats()["prefetch_hits"] >= 1
+    finally:
+        cached.close()
+
+
+# ---------------------------------------------------------------------------
+# 4. End-to-End Streaming Overlap & Steering Preemption Tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def card_images(tmp_path: Path) -> list[Path]:
+    from PIL import Image
+
+    paths = []
+    for name in ("cam_head.png", "cam_right_wrist.png"):
+        path = tmp_path / "card" / name
+        path.parent.mkdir(exist_ok=True)
+        Image.new("RGB", (64, 64), (10, 20, 30)).save(path)
+        paths.append(path)
+    return paths
+
+
+def test_duplex_runtime_overlaps_decode_and_execution(robo, tmp_path, card_images):
+    """Verify statement 1 starts executing BEFORE the SSE token stream finishes!"""
+    toolkit = ArmToolkit(robo, workspace=tmp_path / "ws")
+
+    reply1 = format_tool_call(
+        "python",
+        {
+            "code": (
+                "x = robo.state()\n"
+                "time.sleep(0.15)\n"
+                "y = 42\n"
+                "y\n"
+            )
+        },
+    )
+    reply2 = format_tool_call("finish", {"status": "success", "summary": "done"})
+    replies = [reply1, reply2]
+
+    def slow_stream_transport(url, body, timeout_s, abort_event):
+        text = replies.pop(0)
+
+        def _gen():
+            # Stream 8 chars every 15ms so full decode takes ~0.25s
+            for i in range(0, len(text), 8):
+                if abort_event.is_set():
+                    return
+                time.sleep(0.015)
+                yield {"delta": text[i : i + 8], "finish_reason": None, "usage": None}
+            yield {
+                "delta": "",
+                "finish_reason": "stop",
+                "usage": {
+                    "prompt_tokens": 500,
+                    "completion_tokens": 40,
+                    "prompt_tokens_details": {"cached_tokens": 400},
+                },
+            }
+
+        return 200, _gen()
+
+    gen = run_skydive_duplex_agent(
+        "PROMPT",
+        card_images,
+        toolkit,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=10,
+        budget_s=60.0,
+        out_dir=tmp_path / "out",
+        stream_transport=slow_stream_transport,
+        thinking=False,
+        duplex_config=DuplexConfig(enable_streaming_exec=True, enable_async_step_io=False),
+    )
+
+    assert gen["status"] == "completed"
+    assert toolkit.finish == {"status": "success", "summary": "done"}
+    sk = gen["skydive"]
+    # Turn 1 MUST show first_action_s < stream_done_s and positive overlap_saved_s!
+    t1 = sk["per_turn"][0]
+    assert t1["first_action_s"] < t1["stream_done_s"]
+    assert t1["overlap_saved_s"] > 0.05
+    # Verify trailing expression value `42` was echoed identically to release harness!
+    msgs = json.loads((tmp_path / "out" / "messages.json").read_text())
+    assert '"value": "42"' in msgs[2]["content"][0]["text"]
+
+
+def test_duplex_runtime_preempts_mid_stream_and_delivers_steering(robo, tmp_path, card_images):
+    """Verify live user steering mid-execution aborts SSE stream, skips trailing statements,
+    and cleanly injects the redirect on the next turn."""
+    toolkit = ArmToolkit(robo, workspace=tmp_path / "ws")
+    steering = SteeringChannel()
+    ctrl = DuplexController(steering=steering)
+
+    # Reply 1 runs stmt 1 (which signals steering!), then sleeps while stmt 3 is still streaming
+    stmt1_started = threading.Event()
+    toolkit._globals["_signal_stmt1"] = stmt1_started.set
+    reply1 = format_tool_call(
+        "python",
+        {
+            "code": (
+                "ran_stmt_1 = True\n"
+                "_signal_stmt1()\n"
+                "time.sleep(0.25)\n"
+                "ran_stmt_3_must_not_happen = True\n"
+            )
+        },
+    )
+    reply2 = format_tool_call(
+        "python",
+        {"code": "redirect_seen = True\nprint('pivoted!')\n"},
+    )
+    reply3 = format_tool_call("finish", {"status": "success", "summary": "pivoted"})
+    replies = [reply1, reply2, reply3]
+    seen_bodies: list[dict[str, Any]] = []
+    stream1_aborted = threading.Event()
+
+    def stream_transport(url, body, timeout_s, abort_event):
+        seen_bodies.append(copy.deepcopy(body))
+        idx = len(seen_bodies) - 1
+        text = replies[idx]
+
+        def _gen():
+            for i in range(0, len(text), 6):
+                if abort_event.is_set():
+                    if idx == 0:
+                        stream1_aborted.set()
+                    return
+                if idx == 0:
+                    time.sleep(0.015)
+                yield {"delta": text[i : i + 6], "finish_reason": None, "usage": None}
+            yield {
+                "delta": "",
+                "finish_reason": "stop",
+                "usage": {"prompt_tokens": 300, "completion_tokens": 20},
+            }
+
+        return 200, _gen()
+
+    # Fire live steering right after stmt 1 runs (while stmt 2 sleeps & stmt 3 is still streaming!)
+    def fire_steer():
+        stmt1_started.wait(timeout=5.0)
+        time.sleep(0.03)
+        steering.push_steering("WAIT! Grab the blue bowl instead!")
+
+    threading.Thread(target=fire_steer, daemon=True).start()
+
+    gen = run_skydive_duplex_agent(
+        "PROMPT",
+        card_images,
+        toolkit,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=10,
+        budget_s=60.0,
+        out_dir=tmp_path / "out",
+        stream_transport=stream_transport,
+        thinking=False,
+        steering_channel=steering,
+        controller=ctrl,
+        duplex_config=DuplexConfig(enable_streaming_exec=True, enable_async_step_io=False),
+    )
+
+    assert gen["status"] == "completed"
+    assert toolkit._globals.get("ran_stmt_1") is True
+    assert "ran_stmt_3_must_not_happen" not in toolkit._globals
+    assert toolkit._globals.get("redirect_seen") is True
+    # Turn 2's prompt MUST carry the steering redirect and must NOT claim stmt 3 ran!
+    turn2_msgs = seen_bodies[1]["messages"]
+    assert "ran_stmt_3_must_not_happen" not in turn2_msgs[1]["content"]
+    obs_text = str(turn2_msgs[2]["content"])
+    assert "WAIT! Grab the blue bowl instead!" in obs_text
+    assert gen["skydive"]["streams_aborted"] >= 1
+
+
+def test_duplex_runtime_preempts_mid_decode_before_first_stmt(robo, tmp_path, card_images):
+    """Verify live user steering during slow LLM decode aborts BEFORE statement 1 even runs!"""
+    toolkit = ArmToolkit(robo, workspace=tmp_path / "ws")
+    steering = SteeringChannel()
+    ctrl = DuplexController(steering=steering)
+
+    reply1 = format_tool_call("python", {"code": "never_ran = True\n"})
+    reply2 = format_tool_call("finish", {"status": "success", "summary": "fast abort"})
+    replies = [reply1, reply2]
+    seen_bodies: list[dict[str, Any]] = []
+
+    def stream_transport(url, body, timeout_s, abort_event):
+        seen_bodies.append(copy.deepcopy(body))
+        idx = len(seen_bodies) - 1
+        text = replies[idx]
+
+        def _gen():
+            for i in range(0, len(text), 4):
+                if abort_event.is_set():
+                    return
+                if idx == 0:
+                    time.sleep(0.025)
+                yield {"delta": text[i : i + 4], "finish_reason": None, "usage": None}
+            yield {"delta": "", "finish_reason": "stop", "usage": {"prompt_tokens": 200, "completion_tokens": 10}}
+
+        return 200, _gen()
+
+    def fire_early():
+        time.sleep(0.06)
+        steering.push_steering("STOP! Pivot immediately!")
+
+    threading.Thread(target=fire_early, daemon=True).start()
+
+    gen = run_skydive_duplex_agent(
+        "PROMPT",
+        card_images,
+        toolkit,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=10,
+        budget_s=60.0,
+        out_dir=tmp_path / "out",
+        stream_transport=stream_transport,
+        thinking=False,
+        steering_channel=steering,
+        controller=ctrl,
+        duplex_config=DuplexConfig(enable_streaming_exec=True, enable_async_step_io=False),
+    )
+
+    assert gen["status"] == "completed"
+    assert "never_ran" not in toolkit._globals
+    assert gen["skydive"]["streams_aborted"] >= 1
+    assert "STOP! Pivot immediately!" in str(seen_bodies[1]["messages"][-1]["content"])
+
+
+def test_bridge_step_chunk_protocol():
+    """Verify Bridge.step_chunk transmits native action batches to deploy.py."""
+    from pyrualean.hosts.xpolicylab_bridge import Bridge
+
+    b = Bridge()
+    received_actions = []
+
+    def fake_deploy_loop():
+        b.update_obs({"step": 0})
+        acts1 = b.get_action()
+        received_actions.append(acts1)
+        b.update_obs({"step": 1})
+        acts2 = b.get_action()
+        received_actions.append(acts2)
+        b.update_obs({"step": 2})
+        acts3 = b.get_action()
+        received_actions.append(acts3)
+
+    t = threading.Thread(target=fake_deploy_loop, daemon=True)
+    t.start()
+    obs0 = b.first_obs(timeout_s=2.0)
+    assert obs0["step"] == 0
+    obs1 = b.step_chunk([{"a": 1}, {"a": 2}, {"a": 3}], timeout_s=2.0)
+    assert obs1["step"] == 1
+    obs2 = b.step({"a": 4}, timeout_s=2.0)
+    assert obs2["step"] == 2
+    b.finish()
+    t.join(timeout=2.0)
+    assert received_actions == [[{"a": 1}, {"a": 2}, {"a": 3}], [{"a": 4}], []]
+
+
+# ---------------------------------------------------------------------------
+# 5. Regression Tests for v2-v4 Hardening Fixes
+# ---------------------------------------------------------------------------
+
+
+def test_visual_tracker_textured_monocular_and_robot_occlusion():
+    """Verify textured glossy NCC matching, depthless monocular plane raycast, and occlusion guard."""
+    h, w = 240, 320
+    K = np.array([[320.0, 0.0, 160.0], [0.0, 320.0, 120.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    E = np.eye(4, dtype=np.float64)
+    E[:3, 3] = [0.0, 0.0, 1.765]
+
+    # Textured bowl with specular highlight + dark interior (spatial std >> 12 -> TM_CCOEFF_NORMED)
+    yy, xx = np.mgrid[0:28, 0:28]
+    r2 = (yy - 14) ** 2 + (xx - 14) ** 2
+    bowl_mask_local = r2 <= 12**2
+    bowl_tex = np.zeros((28, 28, 3), dtype=np.uint8)
+    bowl_tex[:, :, 0] = np.clip(40 + (xx * 7) % 160, 0, 255)
+    bowl_tex[:, :, 1] = np.clip(30 + (yy * 6) % 150, 0, 255)
+    bowl_tex[:, :, 2] = np.clip(50 + ((xx + yy) * 5) % 170, 0, 255)
+    bowl_tex[8:12, 8:12] = [245, 245, 245]  # specular highlight
+
+    def render(col: int, row: int):
+        rgb = np.full((h, w, 3), 200, dtype=np.uint8)
+        r0, c0 = row - 14, col - 14
+        sub = rgb[r0 : r0 + 28, c0 : c0 + 28]
+        sub[bowl_mask_local] = bowl_tex[bowl_mask_local]
+        mask = np.zeros((h, w), dtype=bool)
+        mask[r0 : r0 + 28, c0 : c0 + 28] = bowl_mask_local
+        return rgb, mask
+
+    rgb0, mask0 = render(160, 120)
+    tracker = VisualTargetTracker(smooth_min_m=0.015, jump_threshold_m=0.10)
+    tracker.register(
+        prompt="glossy bowl",
+        camera="cam_head",
+        center_xyz=(0.0, 0.0, 0.795),
+        top_z=0.825,
+        centroid_rc=(120, 160),
+        box_px=[146, 106, 174, 134],
+        color_rgb=rgb0,
+        mask=mask0,
+        depth_m=None,  # monocular plane-intersection path!
+        intrinsic=K,
+        extrinsic=E,
+        step=0,
+    )
+    anchor = tracker.match_target((0.0, 0.0, 0.85), current_step=3)
+    assert anchor is not None and anchor.origin_mask_xy is not None
+
+    # Smooth shift by +18 px in col with depth_m=None -> expected dx = 18/320 * (1.765 - 0.795) = 0.0546 m
+    rgb1, _ = render(178, 120)
+    u1 = tracker.track(anchor, rgb1, None, K, E)
+    assert u1.status == "smooth_drift"
+    assert abs(u1.delta_xyz[0] - 0.0546) < 0.004
+
+    # Robot arm occluding the anchor box MUST return "occluded" (never hallucinate drift!)
+    rgb2, _ = render(178, 120)
+    rgb2[106:134, 164:192] = [40, 40, 40]  # arm covers current box
+    rob_mask = np.zeros((h, w), dtype=bool)
+    rob_mask[106:134, 164:192] = True
+    u_occ = tracker.track(anchor, rgb2, None, K, E, robot_mask=rob_mask)
+    assert u_occ.status == "occluded"
+
+
+def test_slip_monitor_thin_rim_no_false_trigger_and_user_steer_clears_tracker():
+    ctrl = DuplexController(config=ReflexConfig(slip_confirm_steps=2))
+    slip = SlipMonitor(ctrl, "right", start_opening=0.025, carrying=True)
+    # Thin bowl rim (~0.015 > HOLD_MIN_OPENING=0.01) must NOT false-trigger!
+    for _ in range(10):
+        slip.update(0.015, (0.0, 0.0, 0.90))
+    # True empty-finger collapse (<= 0.0085) triggers on 2nd consecutive step
+    slip.update(0.005, (0.0, 0.0, 0.91))
+    with pytest.raises(TurnPreempted) as exc_info:
+        slip.update(0.004, (0.0, 0.0, 0.92))
+    assert exc_info.value.event.kind == "grasp_slip"
+
+    # Register an anchor, then fire user_steer -> check_preempt MUST clear stale tracker anchors
+    rgb = np.full((64, 64, 3), 180, dtype=np.uint8)
+    rgb[20:40, 20:40] = [200, 30, 30]
+    ctrl.tracker.register(
+        prompt="old bowl",
+        camera="cam_head",
+        center_xyz=(0.0, 0.0, 0.8),
+        top_z=0.84,
+        centroid_rc=(30, 30),
+        box_px=[20, 20, 40, 40],
+        color_rgb=rgb,
+        step=0,
+    )
+    assert ctrl.tracker.match_target((0.0, 0.0, 0.85), current_step=1) is not None
+    ctrl.steering.drain()
+    ctrl.steering.push_steering("Pivot to plate!")
+    with pytest.raises(TurnPreempted):
+        ctrl.check_preempt()
+    assert ctrl.tracker.match_target((0.0, 0.0, 0.85), current_step=2) is None
+
+
+def test_non_streaming_preempt_and_release_gate_wait_preserves_alternation(robo, tmp_path, card_images):
+    """Verify non-streaming mode catches TurnPreempted, waits for ReleaseGate clearance,
+    and preserves strict user/assistant role alternation on the next request."""
+    toolkit = ArmToolkit(robo, workspace=tmp_path / "ws")
+    gate = ReleaseGate()
+    steering = SteeringChannel(gate=gate)
+    ctrl = DuplexController(steering=steering)
+
+    def _raise_hazard():
+        steering.push_safety_stop("human hand in workspace")
+        # Clear hazard after 150 ms in background -> runtime must wait until clear!
+        threading.Timer(0.15, steering.clear_safety_stop).start()
+        ctrl.check_preempt()
+
+    toolkit._globals["_trigger_hazard"] = _raise_hazard
+    replies = [
+        format_tool_call("python", {"code": "_trigger_hazard()\nafter_hazard = True\n"}),
+        format_tool_call("finish", {"status": "success", "summary": "resumed safely"}),
+    ]
+    seen_bodies: list[dict[str, Any]] = []
+
+    def transport(url, body, timeout_s, abort_event):
+        seen_bodies.append(copy.deepcopy(body))
+        text = replies[len(seen_bodies) - 1]
+
+        def _gen():
+            yield {"delta": text, "finish_reason": "stop", "usage": {"prompt_tokens": 100, "completion_tokens": 15}}
+
+        return 200, _gen()
+
+    t0 = time.perf_counter()
+    gen = run_skydive_duplex_agent(
+        "PROMPT",
+        card_images,
+        toolkit,
+        model="PyRUA-Coder-1.0",
+        base_url="http://local.test/v1",
+        api_key=None,
+        max_turns=5,
+        budget_s=30.0,
+        out_dir=tmp_path / "out",
+        stream_transport=transport,
+        thinking=False,
+        steering_channel=steering,
+        release_gate=gate,
+        controller=ctrl,
+        duplex_config=DuplexConfig(enable_streaming_exec=False, enable_async_step_io=False),
+    )
+    elapsed = time.perf_counter() - t0
+    assert gen["status"] == "completed"
+    assert "after_hazard" not in toolkit._globals
+    assert elapsed >= 0.14  # actually waited on ReleaseGate!
+    assert gate.hazard_active is False
+    # Strict user/assistant alternation (no two consecutive user messages!)
+    roles = [m["role"] for m in seen_bodies[1]["messages"]]
+    assert roles == ["user", "assistant", "user"]
+    assert "safety_cleared" in str(seen_bodies[1]["messages"][-1]["content"])
+
+
+def test_cached_sam3_peek_cached():
+    class FakeSam3:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def segment(self, image, *, text_prompt=None, point=None, min_score=0.2):
+            self.calls += 1
+            return {"found": True, "prompt": text_prompt}
+
+    fake = FakeSam3()
+    cached = CachedSam3Client(fake, max_cache=8, enable_cache=True)
+    try:
+        img = np.full((32, 32, 3), 77, dtype=np.uint8)
+        assert cached.peek_cached(img, text_prompt="cup") is None
+        res = cached.segment(img, text_prompt="cup")
+        peeked = cached.peek_cached(img, text_prompt="cup")
+        assert peeked is res
+        assert fake.calls == 1
+    finally:
+        cached.close()
+
+
+def test_effective_chunk_size_always_bounded_and_precision_tail_one():
+    ctrl = DuplexController(config=ReflexConfig(transit_chunk_size=3, precision_tail_steps=2))
+    for approaching in (False, True):
+        for rem in range(1, 20):
+            cn = ctrl.effective_chunk_size(rem, approaching_target=approaching)
+            assert 1 <= cn <= rem
+            if rem <= 2:
+                assert cn == 1
+    # Verify a 1-step or 3-step approach never overflows ways[idx + k]
+    assert ctrl.effective_chunk_size(1, approaching_target=True) == 1
+    assert ctrl.effective_chunk_size(2, approaching_target=True) == 1
+    assert ctrl.effective_chunk_size(5, approaching_target=True) == 2
+    assert ctrl.effective_chunk_size(5, approaching_target=False) == 3
+
+
+def test_hysteresis_vision_window_no_thrashing_above_max_tokens():
+    """Once prompt tokens exceed max_prompt_tokens with 3 pinned Turn-0 images,
+    compaction MUST still preserve >=4-image append-only epochs (never thrash every turn!)."""
+    win = HysteresisVisionWindow(enabled=True, hi_images=14, lo_images=4, max_prompt_tokens=36000)
+    img_part = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+    # Turn 0 has 3 pinned images (just like RoboDojo: cam_head + left_wrist + right_wrist)
+    msgs: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"type": "text", "text": "P"}, copy.deepcopy(img_part), copy.deepcopy(img_part), copy.deepcopy(img_part)]}
+    ]
+    compactions = 0
+    for turn in range(12):
+        msgs.append({"role": "assistant", "content": f"cell {turn}"})
+        msgs.append({"role": "user", "content": [{"type": "text", "text": f"out {turn}"}, copy.deepcopy(img_part)]})
+        msgs, did = win.maybe_compact(msgs, last_prompt_tokens=65000)
+        if did:
+            compactions += 1
+    # 12 turns x 1 image/turn with lo=4 and hysteresis gap >=4 -> at most 2 compactions (NEVER 8+!)
+    assert compactions == 2
+    assert count_images_in_messages(msgs) == 3 + 4  # Turn-0 (3) + recent (4)

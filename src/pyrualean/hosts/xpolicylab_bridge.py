@@ -80,7 +80,7 @@ class Bridge:
         self.poll_s = poll_s
         self._obs: dict[str, Any] | None = None
         self._serial = 0
-        self._action: dict[str, Any] | None = None
+        self._action: list[dict[str, Any]] | None = None
         self._finished = False
         self._over: dict[str, Any] | None = None
         self._status: dict[str, Any] = {}
@@ -132,9 +132,9 @@ class Bridge:
         with self._cv:
             self._cv.wait_for(lambda: self._action is not None or self._finished, self.poll_s)
             if self._action is not None:
-                action, self._action = self._action, None
+                actions, self._action = self._action, None
                 self._cv.notify_all()
-                return [action]
+                return list(actions)
             return [] if self._finished else WAIT
 
     def episode_end(self, info: dict[str, Any] | None) -> None:
@@ -187,18 +187,23 @@ class Bridge:
             return None if self._over is None else dict(self._over)
 
     def step(self, action: dict[str, Any], timeout_s: float = 600.0) -> dict[str, Any]:
-        """Have the client take one native action; returns the observation that follows.
+        """Have the client take one native action; returns the observation that follows."""
+        return self.step_chunk([action], timeout_s=timeout_s)
 
-        Raises :class:`EpisodeOver` when the client ended the episode on that action (the task
-        is solved, or the budget is spent) or had ended it before.
+    def step_chunk(self, actions: list[dict[str, Any]], timeout_s: float = 600.0) -> dict[str, Any]:
+        """Have the client execute a small chunk of native actions in one WebSocket round-trip.
+
+        Uses ``deploy.py``'s native ``for action in actions: TASK_ENV.take_action(action)``
+        loop, which checks ``is_episode_end()`` after every individual action.
         """
-
+        if not actions:
+            return self.get_obs()
         deadline = time.monotonic() + timeout_s
         with self._cv:
             if self._over is not None or self._finished or self._status.get("over"):
                 raise EpisodeOver("the episode is over")
             before = self._serial
-            self._action = action
+            self._action = list(actions)
             self._cv.notify_all()
             while self._serial == before and self._over is None:
                 left = deadline - time.monotonic()
@@ -262,6 +267,16 @@ class BridgeEnv:
     def step(self, action: dict[str, Any]) -> tuple[dict[str, Any], float, bool, dict[str, Any]]:
         try:
             obs = self.bridge.step(action)
+            done = False
+        except EpisodeOver:
+            obs, done = self.bridge.get_obs(), True
+        return obs, 0.0, done, {"status": self.bridge.status()}
+
+    def step_chunk(
+        self, actions: list[dict[str, Any]]
+    ) -> tuple[dict[str, Any], float, bool, dict[str, Any]]:
+        try:
+            obs = self.bridge.step_chunk(actions)
             done = False
         except EpisodeOver:
             obs, done = self.bridge.get_obs(), True

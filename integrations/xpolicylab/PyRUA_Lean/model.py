@@ -160,6 +160,18 @@ class Model(ModelTemplate):
             cuda_device=int(gpu) if gpu not in (None, "") else None,
         )
         out = self.result_dir / f"{task}_l{layout}_s{info.get('eval_seed', 0)}-{int(time.time())}"
+        duplex = str(os.environ.get("PYRUALEAN_DUPLEX") or "").lower() in ("1", "true", "yes")
+        dcfg = None
+        if duplex:
+            from pyrualean.skydive.config import DuplexConfig
+
+            dcfg = DuplexConfig(
+                transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "3")),
+                kv_vision_hi=int(os.environ.get("PYRUALEAN_KV_VISION_HI", "14")),
+                kv_vision_lo=int(os.environ.get("PYRUALEAN_KV_VISION_LO", "4")),
+                image_transport_format=os.environ.get("PYRUALEAN_IMAGE_FORMAT", "png"),
+                inject_state_projection=os.environ.get("PYRUALEAN_INJECT_STATE", "0") == "1",
+            )
         try:
             result = play_episode(
                 cell,
@@ -177,6 +189,8 @@ class Model(ModelTemplate):
                 episode_end=str(
                     os.environ.get("PYRUALEAN_EPISODE_END") or self.cfg.get("episode_end") or "finish"
                 ),
+                duplex=duplex,
+                duplex_config=dcfg,
             )
             self.results.append(
                 {k: result.get(k) for k in ("status", "environment_success", "task", "robot")}
