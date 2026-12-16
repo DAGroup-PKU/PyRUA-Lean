@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 """The coder harness (``pyrualean.harness``): one prompt for every embodiment, the station on the
 task card, the canonical frame, and the coder API every robot is admitted with."""
 
@@ -24,7 +25,7 @@ from pyrualean.harness import (
 from pyrualean.play import build_prompt
 from pyrualean.prompt import TaskCard, api_reference
 from pyrualean.qwen_layout import format_tool_call, wrap
-from pyrualean.robots import RobotAdapter, get_adapter
+from pyrualean.robots import ROBOTS, RobotAdapter, get_adapter
 
 INSTRUCTION = "Stack the red block on the green block, then reset both arms."
 #: sha256 of the prefix (everything before the task card) without the single-arm paragraph: the
@@ -287,7 +288,7 @@ def test_the_coder_reference_keeps_the_semantics():
         "about 2 cm or 8 degrees per native action",
     ):
         assert kept in coder, kept
-    # every robot the harness drives renders the same reference
+    # every fixed station renders the same reference
     for robot in ("libero_xpl", "robotwin_xpl", "robolab_xpl"):
         assert api_reference(get_adapter(robot).robot_cls) == coder, robot
 
@@ -337,13 +338,35 @@ def test_the_coder_harness_is_for_the_coder_api_only():
     with pytest.raises(ValueError, match="coder harness"):
         api_reference(Waving)
     # every robot of the registry is driven through its own class
-    for robot in ("libero_xpl", "robotwin_xpl", "robodojo_xpl", "robolab_xpl"):
+    for robot in ROBOTS:
         cls = get_adapter(robot).robot_cls
         assert harness.check_coder_robot(cls) is cls, robot
     with pytest.raises(ValueError, match="episode_end must be one of"):
         _coder(episode_end="judge")
     # without an adapter the card's robot names it
     assert build_prompt(_card(), max_calls=100) == _coder()
+
+
+def test_mobile_station_uses_native_coordinates_without_changing_the_python_protocol():
+    card = TaskCard(
+        suite="target", task="KettleBoiling", seed=480, robot="robocasa_coder",
+        task_language="Boil water in the kettle.", object_names=[], max_env_steps=500,
+    )
+    station = station_of(card)
+    assert Station.from_json(station.to_json()) == station
+    text = build_prompt(card)
+    assert build_prompt(dataclasses.replace(card, station=station.to_json())) == text
+    contract, rest = text.split("# API reference")
+    assert contract == harness.coder_contract().replace("cam_left_wrist", "cam_nav").rstrip() + "\n\n"
+    assert "robo.task() -> str" in rest and "robo.home(arm: str = 'right')" in rest
+    assert "robo.move_base(" in rest and "robo.navigate_to(" in rest
+    assert "base_pos:" in rest and "base_quat:" in rest and "[x, y, z, w]" in rest
+    assert "[w, x, y, z]" not in rest and "cam_left_wrist" not in text
+    assert "native world frame in metres, z up" in rest and "256 rows x 256 cols" in rest
+    assert "- table top:" not in rest and "- reach:" not in rest and "- safety:" not in rest
+    assert harness.CODER_SIM_FINISH_LINE in rest
+    with pytest.raises(ValueError, match="translate the scene"):
+        render_card(_card(station=station.to_json()), max_calls=None)
 
 
 def test_the_coder_tools_and_nudge_say_what_happens(tmp_path):
@@ -387,7 +410,7 @@ def test_the_coder_runtime_sends_coder_tools_and_nudges_without_a_simulator(robo
 
     kit = ArmToolkit(robo, workspace=tmp_path / "ws")
     generation = orun.run_openai_agent(
-        "PROMPT", [card], kit, model="m", base_url="http://x.test/v1", api_key="k", max_turns=10,
+        "PROMPT", [card], kit, model="m", base_url="http://x.test/v1", api_key=None, max_turns=10,
         budget_s=60.0, out_dir=tmp_path / "out", transport=transport, sleep=lambda s: None,
     )
     assert generation["status"] == "completed" and kit.finish["status"] == "failure"
@@ -580,6 +603,12 @@ def test_a_robot_is_admitted_only_with_the_coder_api():
             """Wave."""
 
     assert harness.coder_api_mismatches(Extra) == ["member 'wave' is not in the coder API"]
+
+    class Borrowed(RobodojoOfficialRobot):
+        NAME = "robocasa_coder"
+        navigate_to = get_adapter(NAME).robot_cls.navigate_to
+
+    assert harness.coder_api_mismatches(Borrowed) == ["member 'navigate_to' is not in the coder API"]
 
     class OtherArgs(RobodojoOfficialRobot):
         def home(self, arm: str = "right") -> robodojo.Home:  # another default

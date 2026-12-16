@@ -291,7 +291,7 @@ def _agent(robo, tmp_path, transport, *, episode_end: str, **kw):
     Image.new("RGB", (32, 32)).save(card)
     kit = ArmToolkit(robo, workspace=tmp_path / "ws", episode_end=episode_end)
     generation = orun.run_openai_agent(
-        "PROMPT", [card], kit, model="m", base_url="http://x.test/v1", api_key="k", max_turns=10,
+        "PROMPT", [card], kit, model="m", base_url="http://x.test/v1", api_key=None, max_turns=10,
         budget_s=60.0, out_dir=tmp_path / "out", transport=transport, sleep=lambda s: None,
         episode_end=episode_end, **kw,
     )

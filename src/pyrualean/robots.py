@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -8,10 +9,9 @@
 
 """Registry of the robots the coder harness drives.
 
-Each robot module (``pyrualean.libero_xpl``, ``pyrualean.robotwin_xpl``, ``pyrualean.robodojo_xpl``,
-``pyrualean.robolab_xpl``) defines a module-level ``ADAPTER``: the robot class and the host module
-that boots the simulator for it.  ``get_adapter(name)`` imports the module lazily, so a robot whose
-simulator is not installed does not break the others.
+Each robot module defines a module-level ``ADAPTER``: the robot class and the host module
+that boots the simulator for it.  ``get_adapter(name)`` imports the module lazily, so a robot
+whose simulator is not installed does not break the others.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import importlib
 from dataclasses import dataclass
 from typing import Any
 
-#: The robots, one per simulator: LIBERO (LIBERO and LIBERO-PRO), RoboTwin 2.0, RoboDojo, RoboLab.
-ROBOTS: tuple[str, ...] = ("libero_xpl", "robotwin_xpl", "robodojo_xpl", "robolab_xpl")
+#: The Coder stations, one per simulator.
+ROBOTS: tuple[str, ...] = ("libero_xpl", "robotwin_xpl", "robodojo_xpl", "robolab_xpl", "robocasa_coder")
 
 
 @dataclass(frozen=True)

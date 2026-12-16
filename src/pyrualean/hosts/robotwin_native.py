@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -49,6 +50,7 @@ import numpy as np
 
 from . import robotwin_dojo_tools as tools
 from . import robotwin_kinematics as kin
+from .common import _capture_xpl
 from .robodojo_native import Cancelled, NativeBackend, Steps
 from .xpolicylab_bridge import STATUS_KEY
 
@@ -287,8 +289,9 @@ class Rig:
                 "right_arm_joint_state": [float(v) for v in row[7:13]],
                 "right_ee_joint_state": [float(row[13])],
             }
-            _obs, _reward, ended, _info = self.env.step(action)
+            obs, _reward, ended, _info = self.env.step(action)
             taken += 1
+            _capture_xpl(self.env, obs, ended)
             if ended:
                 break
         return taken

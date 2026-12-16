@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 """The offline commands of the command line, and the package's environment settings."""
 
 from __future__ import annotations
@@ -17,9 +18,14 @@ def test_api_prints_the_reference_of_robo(capsys):
     out = capsys.readouterr().out
     assert out.startswith("class Robot\n") and "robo.move_to(" in out
     assert out == api_reference(get_adapter("robodojo_xpl").robot_cls) + "\n"
-    for robot in ROBOTS:  # every robot has the one reference
+    for robot in ROBOTS:
         assert main(["api", "--robot", robot]) == 0
-        assert capsys.readouterr().out == out, robot
+        actual = capsys.readouterr().out
+        if robot == "robocasa_coder":
+            assert actual == api_reference(get_adapter(robot).robot_cls) + "\n"
+            assert "robo.navigate_to(" in actual and "robo.move_base(" in actual
+        else:
+            assert actual == out, robot
 
 
 def test_prompt_prints_the_prompt_of_a_saved_card(tmp_path, capsys):

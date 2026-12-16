@@ -88,7 +88,7 @@ def _run(
         toolkit,
         model="test-model",
         base_url=kw.pop("base_url", "http://provider.test/v1"),
-        api_key="k",
+        api_key=None,
         max_turns=kw.pop("max_turns", None),
         budget_s=kw.pop("budget_s", 600.0),
         out_dir=tmp_path / "out",
@@ -291,7 +291,7 @@ def test_rate_limits_are_waited_out_beyond_the_retries(robo, tmp_path, card_imag
         toolkit,
         model="test-model",
         base_url="http://provider.test/v1",
-        api_key="k",
+        api_key=None,
         max_turns=None,
         budget_s=3600.0,
         out_dir=tmp_path / "out",
@@ -331,7 +331,7 @@ def test_a_rate_limit_wait_ends_when_the_episode_is_ended(robo, tmp_path, card_i
         toolkit,
         model="test-model",
         base_url="http://provider.test/v1",
-        api_key="k",
+        api_key=None,
         max_turns=None,
         budget_s=3600.0,
         out_dir=tmp_path / "out",
@@ -783,7 +783,7 @@ def test_server_busy_is_asked_again_after_a_short_pause(robo, tmp_path, card_ima
     transport = ScriptedTransport([busy] * 4 + [_reply([("finish", {"status": "failure", "summary": "x"})])])
     generation = orun.run_openai_agent(
         "PROMPT TEXT", card_images, toolkit, model="test-model", base_url="http://provider.test/v1",
-        api_key="k", max_turns=None, budget_s=3600.0, out_dir=tmp_path / "out", transport=transport,
+        api_key=None, max_turns=None, budget_s=3600.0, out_dir=tmp_path / "out", transport=transport,
         sleep=waits.append, retries=2,
     )
     assert generation["status"] == "completed" and generation["errors"] == []
@@ -798,7 +798,7 @@ def test_a_used_up_quota_ends_the_episode_at_once(robo, tmp_path, card_images):
     transport = ScriptedTransport([quota])
     generation = orun.run_openai_agent(
         "PROMPT TEXT", card_images, toolkit, model="test-model", base_url="http://provider.test/v1",
-        api_key="k", max_turns=None, budget_s=3600.0, out_dir=tmp_path / "out", transport=transport,
+        api_key=None, max_turns=None, budget_s=3600.0, out_dir=tmp_path / "out", transport=transport,
         sleep=waits.append,
     )
     assert generation["status"] == "error" and generation["requests"] == 1 and waits == []

@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,9 @@ owns the budgets, the verdict and ``result.json``.  One episode per process::
 
     python -m pyrualean.play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \\
         --out runs/demo --model PyRUA-Coder-1.0 --base-url http://127.0.0.1:30000/v1
+
+For headless video control, use ``--runtime skydive --skydive-binary PATH`` instead of a model
+endpoint. Add ``--skydive-loopback`` for one offline observation over the local RTC transport.
 
 The defaults of the command line are the settings of the paper's evaluation (thinking off,
 temperature 0.6, top-p 0.95, top-k 20, 8192 tokens a reply, 100 ``python`` calls, 120 replies,
@@ -46,6 +50,7 @@ from .sandbox import DESCRIPTION as SANDBOX_DESCRIPTION
 #: (far above an episode's length, so the speed of the server decides nothing), and the sampling
 #: and transcript options of :func:`pyrualean.openai_runtime.run_openai_agent`.
 EVAL_MAX_TURNS = 100
+RUNTIMES = ("openai", "skydive")
 EVAL_BUDGET_S = 43200.0
 EVAL_OPENAI_OPTIONS: dict[str, Any] = {
     "thinking": False,
@@ -112,11 +117,47 @@ def build_prompt(
     adapter = adapter or get_adapter(getattr(card, "robot", ""))
     protocol = check_episode_end(episode_end)
     sections = [
-        coder_contract().rstrip(),
+        coder_contract(adapter.robot_cls).rstrip(),
         "# API reference (the `robo` object)\n\n" + api_reference(adapter.robot_cls),
         render_card(card, max_calls=max_calls, episode_end=protocol),
     ]
     return "\n\n".join(sections)
+
+
+def _record_prompt(out_dir: Path, prompt: str, card: Any) -> dict[str, Any]:
+    (out_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
+    return {
+        "chars": len(prompt),
+        "sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        "images": list(card.images.values()),
+    }
+
+
+def _judge(result: dict[str, Any], backend: Any, robo: Any, *, call_budget: bool) -> None:
+    from .episode_end import ended_by, episode_record, outcome
+    from .robotwin_judging import latched as robotwin_latched
+
+    protocol = result["host"]["episode_end"]
+    # Check before conclude: a client may only judge (and end the episode) on this signal.
+    evaluator_ended = _evaluator_ended(backend, robo)
+    _conclude(backend)
+    record = episode_record(backend)
+    result["ending"] = outcome(
+        protocol,
+        finish=result["finish"],
+        solved_at_end=bool(backend.solved()),
+        first_solved_step=record.get("first_solved_step"),
+        score=record.get("score"),
+        latched=robotwin_latched(result["robot"], result["task"], protocol),
+        ended=ended_by(
+            evaluator_ended=evaluator_ended,
+            call_budget=call_budget,
+            finish=result["finish"],
+            status=result["status"],
+        ),
+    )
+    result["environment_success"] = result["ending"]["success"]
+    result["env_steps_total"] = backend.env_steps()
 
 
 def play_episode(
@@ -133,6 +174,9 @@ def play_episode(
     openai_options: dict[str, Any] | None = None,
     episode_end: str = "finish",
     max_attempts: int = 3,
+    runtime: str = "openai",
+    skydive_binary: str | Path = "freefall",
+    skydive_loopback: bool = False,
 ) -> dict[str, Any]:
     """Run one episode on ``cell`` and write ``result.json`` (and the transcript files) to ``out_dir``.
 
@@ -142,6 +186,8 @@ def play_episode(
     keyword arguments of :func:`pyrualean.openai_runtime.run_openai_agent` (default: the paper's
     evaluation settings, :data:`EVAL_OPENAI_OPTIONS`).  ``max_turns`` is the ``python``-call budget
     and ``budget_s`` a wall-clock ceiling.
+    ``runtime="skydive"`` uses the same host and judging protocol, counting computer commands
+    instead of Python cells. It needs Freefall, not an OpenAI endpoint or a code workspace.
 
     ``episode_end`` is the episode's protocol (:mod:`pyrualean.episode_end`).  Under ``finish`` (the
     default, the protocol of the paper) the host's evaluator ends nothing: it notes the first native
@@ -152,10 +198,13 @@ def play_episode(
     held after some native action within the budget (the simulator success the paper reports).
     """
 
-    from .episode_end import check_episode_end, ended_by, episode_record, outcome
+    from .episode_end import check_episode_end
     from .harness import CODER_VERSION, check_coder_robot, coder_card_version
-    from .robotwin_judging import latched as robotwin_latched
 
+    if runtime not in RUNTIMES:
+        raise ValueError(f"runtime must be one of {RUNTIMES}")
+    if skydive_loopback and runtime != "skydive":
+        raise ValueError("--skydive-loopback requires --runtime skydive")
     adapter = get_adapter(robot)
     host = adapter.host_module()
     boot_options = dict(boot_options or {})
@@ -171,9 +220,10 @@ def play_episode(
     options = dict(EVAL_OPENAI_OPTIONS if openai_options is None else openai_options)
     out_dir.mkdir(parents=True, exist_ok=True)
     workspace = out_dir / "workspace"
-    if workspace.exists():
-        shutil.rmtree(workspace)
-    workspace.mkdir()
+    if runtime == "openai":
+        if workspace.exists():
+            shutil.rmtree(workspace)
+        workspace.mkdir()
     started = time.perf_counter()
     result: dict[str, Any] = {
         "schema": RESULT_SCHEMA,
@@ -183,7 +233,7 @@ def play_episode(
         "task": cell.task,
         "seed": cell.seed,
         "task_language": None,
-        "model": model,
+        "model": model if runtime == "openai" else "skydive",
         "max_turns": max_turns,
         "environment_success": False,
         "status": "boot_error",
@@ -208,7 +258,7 @@ def play_episode(
             "coder_card_version": coder_card_version(protocol),
             # who ends the episode: the model's finish, or the evaluator when the task is done
             "episode_end": protocol,
-            "runtime": "openai",
+            "runtime": runtime,
         },
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "notes": [],
@@ -220,12 +270,42 @@ def play_episode(
     try:
         toolkit, daemons = host.boot(cell, out_dir, **boot_options)
         result["host"]["boot_options"] = _recordable(boot_options)
-        result["host"]["sandbox"] = SANDBOX_DESCRIPTION
         result["startup_s"] = time.perf_counter() - started
         backend = host.make_backend(toolkit)
         card = host.dump_card(toolkit, cell, out_dir)
         result["task_language"] = card.task_language
         robo = robot_cls(backend, ledger=ledger)
+        if runtime == "skydive":
+            from .skydive import run_skydive_agent
+
+            result["host"].update(skydive_binary=str(skydive_binary), skydive_loopback=skydive_loopback)
+            result["status"] = "error"  # runtime startup, not a host boot failure
+            policy_started = time.perf_counter()
+            try:
+                generation = run_skydive_agent(
+                    robo,
+                    out_dir=out_dir,
+                    binary=skydive_binary,
+                    loopback=skydive_loopback,
+                    budget_s=budget_s,
+                    max_turns=max_turns,
+                    should_stop=getattr(backend, "episode_over", None),
+                    card=card,
+                    episode_end=protocol,
+                )
+            finally:
+                result["policy_wall_s"] = time.perf_counter() - policy_started
+            result["prompt"] = _record_prompt(out_dir, generation.pop("prompt"), card)
+            result["generation"] = generation
+            result["skydive_returncode"] = generation["returncode"]
+            for key in ("status", "reason", "finish", "tool_turns"):
+                result[key] = generation[key]
+            _judge(result, backend, robo, call_budget=result["status"] == "call_budget")
+            if result["status"] == "call_budget" and result["environment_success"]:
+                result.update(status="completed", reason=None)
+            return result
+
+        result["host"]["sandbox"] = SANDBOX_DESCRIPTION
         # The contract tells the agent its working directory is the scratch workspace; make that
         # true for code run by the `python` tool.  Everything the host touches from here on uses
         # absolute paths.
@@ -238,12 +318,7 @@ def play_episode(
             episode_end=protocol,
         )
         prompt = build_prompt(card, adapter=adapter, max_calls=max_turns, episode_end=protocol)
-        (out_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
-        result["prompt"] = {
-            "chars": len(prompt),
-            "sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
-            "images": list(card.images.values()),
-        }
+        result["prompt"] = _record_prompt(out_dir, prompt, card)
         events_path = out_dir / "openai_events.jsonl"
         stderr_path = out_dir / "openai_stderr.txt"
         events_path.write_bytes(b"")
@@ -318,28 +393,7 @@ def play_episode(
                 f"{len(arm_toolkit.sandbox_flags)} cell(s) raised sandbox audit flags; "
                 "see tool_turns.json"
             )
-        # what ended the episode, before the host's conclude ends it for every one of them
-        evaluator_ended = _evaluator_ended(backend, robo)
-        _conclude(backend)
-        record = episode_record(backend)
-        ending = outcome(
-            protocol,
-            finish=arm_toolkit.finish,
-            solved_at_end=bool(backend.solved()),
-            first_solved_step=record.get("first_solved_step"),
-            # the benchmark's own score where its client reports one (RoboDojo under finish)
-            score=record.get("score"),
-            # RoboTwin's event tasks under finish: the check held once before finish
-            latched=robotwin_latched(adapter.name, cell.task, protocol),
-            ended=ended_by(
-                evaluator_ended=evaluator_ended,
-                call_budget=arm_toolkit.turn_budget_exhausted,
-                finish=arm_toolkit.finish,
-                status=status,
-            ),
-        )
-        result["ending"] = ending
-        result["environment_success"] = ending["success"]
+        _judge(result, backend, robo, call_budget=arm_toolkit.turn_budget_exhausted)
         if (
             status == "completed"
             and arm_toolkit.turn_budget_exhausted
@@ -364,7 +418,6 @@ def play_episode(
             # infrastructure failure, to be rerun rather than counted against the policy.
             result["status"] = "planner_error"
             result["reason"] = "model server error mid-episode"
-        result["env_steps_total"] = backend.env_steps()
         if status == "completed" and returncode != 0:
             result["notes"].append(f"the agent loop exited {returncode}")
         if result["generation"].get("errors"):
@@ -375,6 +428,9 @@ def play_episode(
             result["notes"].append("host failed before the agent started")
         else:
             result["status"] = "error"
+            if runtime == "skydive" and result["generation"] is None:
+                result["generation"] = {"runtime": runtime, "errors": [str(exc)]}
+                _conclude(backend)
     finally:
         result["calls"] = len(ledger)
         result["stateful_calls"] = ledger.stateful_calls()
@@ -397,8 +453,13 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
     """The ``play`` command line for ``robot``, and the robot's host module."""
 
     host = get_adapter(robot).host_module()
-    parser = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--robot", default=robot, choices=ROBOTS)
+    parser.add_argument("--runtime", choices=RUNTIMES, default="openai")
+    parser.add_argument("--skydive-binary", default="freefall", metavar="PATH", help="Freefall executable")
+    parser.add_argument("--skydive-loopback", action="store_true", help="one offline RTC observation")
     host.add_cell_args(parser)
     host.add_boot_args(parser)
     parser.add_argument("--out", type=Path, required=True, help="the episode's output directory")
@@ -422,7 +483,9 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
     parser.add_argument(
         "--api-key-env", default=None, help="environment variable holding the key (default OPENAI_API_KEY)"
     )
-    parser.add_argument("--max-turns", type=int, default=EVAL_MAX_TURNS, help="python-call budget (100)")
+    parser.add_argument(
+        "--max-turns", type=int, default=EVAL_MAX_TURNS, help="python calls or Skydive commands (100)"
+    )
     parser.add_argument(
         "--budget-s", type=float, default=EVAL_BUDGET_S, help="wall-clock ceiling of an episode (43200)"
     )
@@ -479,10 +542,13 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
         base_url=args.base_url,
         api_key_env=args.api_key_env,
         robot=robot,
+        runtime=args.runtime,
+        skydive_binary=args.skydive_binary,
+        skydive_loopback=args.skydive_loopback,
         max_turns=args.max_turns,
         budget_s=args.budget_s,
         boot_options=host.boot_options(args),
-        openai_options=openai_options(args),
+        openai_options=openai_options(args) if args.runtime == "openai" else None,
         episode_end=args.episode_end,
     )
 

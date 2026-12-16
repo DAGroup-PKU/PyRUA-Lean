@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,10 +22,61 @@ translated into the canonical frame).
 from __future__ import annotations
 
 import contextlib
-from typing import Any
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import numpy as np
 
 #: The schema of ``result.json``.
 RESULT_SCHEMA = "pyrualean-episode-v2"
+
+_step_callback: ContextVar[Callable[[dict[str, np.ndarray]], None] | None] = ContextVar(
+    "step_callback", default=None
+)
+
+
+@contextlib.contextmanager
+def capture_steps(callback: Callable[[dict[str, np.ndarray]], None]) -> Iterator[None]:
+    """Observe native actions synchronously in this context, not reset or tool records.
+
+    Each camera's upright HWC uint8 RGB image is borrowed for the duration of the call.
+    Copy it if keeping it, and do not mutate it. An evaluation client that ends without
+    sending a final observation produces no frame for that last action.
+    """
+
+    token = _step_callback.set(callback)
+    try:
+        yield
+    finally:
+        _step_callback.reset(token)
+
+
+def _capture_xpl(env: Any, obs: dict[str, Any], ended: bool) -> None:
+    """RoboDojo and RoboTwin already receive upright colour with each native action."""
+
+    callback = _step_callback.get()
+    if callback is None:
+        return
+
+    import numpy as np
+
+    from ..harness import ROBODOJO_CAMERAS
+    from .xpolicylab_bridge import BridgeEnv
+
+    # BridgeEnv returns its previous observation when the client ends without a new one.
+    # A bare environment can instead return a fresh image along with its terminal flag.
+    if ended and isinstance(env, BridgeEnv):
+        return
+    vision = obs["vision"]
+    callback(
+        {
+            name: np.asarray(color, dtype=np.uint8)[..., :3]
+            for name in ROBODOJO_CAMERAS
+            if (color := (vision.get(name) or {}).get("color")) is not None
+        }
+    )
 
 
 def stop_all(toolkit: Any, daemons: list[Any]) -> None:
@@ -38,4 +90,4 @@ def stop_all(toolkit: Any, daemons: list[Any]) -> None:
             daemon.stop()
 
 
-__all__ = ["RESULT_SCHEMA", "stop_all"]
+__all__ = ["RESULT_SCHEMA", "capture_steps", "stop_all"]

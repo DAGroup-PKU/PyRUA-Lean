@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,17 +15,16 @@ The prompt of an episode is three parts, in this order:
     a result looks, how images are asked for, the sandbox, how the episode is scored and ended.
     It names no robot, benchmark or simulator;
 *   the API reference of the ``robo`` object (:func:`pyrualean.prompt.api_reference`), rendered
-    from one class, shown as ``Robot``: every robot the harness drives has that API, member for
-    member and field for field (:func:`check_coder_robot`).  It carries the semantics only; the
-    numbers of a robot and a scene are on the task card;
+    from a checked class, shown as ``Robot``. The mobile station extends the shared API
+    with base motion and pose (:func:`check_coder_robot`);
 *   the task card (:func:`render_card`): the instruction, how the task is judged, the embodiment
     block (:class:`Station`: the arms, their bases, joints, grippers, cameras, reach and the safety
     margins), the table top, the episode's starting facts, its budgets and its attached images.
 
-Everything before the task card is the same text, byte for byte, on every embodiment
-(``tests/test_harness.py`` pins its sha256).
+Everything before the task card is the same text on fixed stations (``tests/test_harness.py``
+pins its sha256). The mobile station uses its own cameras and native, fixed kitchen frame.
 
-The world frame is canonical: x from the robot's left to its right, y away from the robot, z
+The fixed stations' world frame is canonical: x from the robot's left to its right, y away, z
 square to the table top, the table top at z = 0.765, the arm bases' midpoint (one arm: its base)
 at x = 0, y = -0.45.  A host whose scene does not have it translates its poses into it
 (:class:`FrameShift`); :func:`render_card` refuses a station whose table top is anywhere else.
@@ -39,8 +39,7 @@ from typing import Any
 
 #: The version of the coder harness's shared words (the contract and the API reference).
 CODER_VERSION = 3
-#: sha256 of everything before the task card (contract and API reference): the same on every
-#: embodiment (``tests/test_harness.py``).
+#: sha256 of the fixed stations' contract and API reference (``tests/test_harness.py``).
 CODER_PREFIX_SHA256 = "ee0b7a488894b32e0c260b9c8b71a92af65fb327d7e32ef3d9d95cae9f8c67b6"
 #: The paragraph of the API reference for a station with a single arm.
 CODER_SINGLE_ARM_PARAGRAPH = (
@@ -71,7 +70,7 @@ class Camera:
     """One camera of a station: its name (the ``camera`` argument), where it is, its picture."""
 
     name: str
-    #: ``"fixed"`` or ``"<arm> wrist"``.
+    #: ``"fixed"``, ``"<arm> wrist"`` or the description of a mobile camera mount.
     mount: str
     rows: int
     cols: int
@@ -88,7 +87,11 @@ class Camera:
     left_on_left: bool | None = None
 
     def phrase(self) -> str:
-        where = "fixed, the whole table" if self.mount == "fixed" else f"on the {self.mount.split()[0]} gripper"
+        where = self.mount
+        if self.mount == "fixed":
+            where = "fixed, the whole table"
+        elif self.mount.endswith(" wrist"):
+            where = f"on the {self.mount.split()[0]} gripper"
         bits = [where]
         if self.mount == "fixed" and self.left_on_left is False:
             bits.append("facing the robot, so the robot's left (negative x) is on the image's right")
@@ -99,8 +102,8 @@ class Camera:
 
 @dataclass(frozen=True)
 class Station:
-    """One embodiment and its scene, in the canonical world frame (metres): what the coder card's
-    embodiment block says.  One arm or two: ``arms`` names them (``"left"`` / ``"right"``)."""
+    """One embodiment and its scene in world metres: what the coder card's embodiment
+    block says. A mobile station has no fixed arm base or common table top."""
 
     #: What the body is and who makes it, e.g. "RoboDojo's dual-arm station: two ARX-X5 arms (ARX)".
     body: str
@@ -109,9 +112,9 @@ class Station:
     joints: int
     #: A native action turns a joint by at most about this much (joint-position control).
     action_step_rad: float
-    #: Each arm's base, [x, y, z].
+    #: Each fixed arm's base, [x, y, z]; for a mobile station, see the initial pose in facts.
     bases: dict[str, tuple[float, float, float]]
-    table_top_z: float
+    table_top_z: float | None
     gripper_kind: str
     #: A gripper reading r (1.0 = fully open, 0.0 = closed on nothing) is ``grip_zero_m +
     #: grip_span_m * r`` metres between the fingers, up to ``grip_max_m``.
@@ -156,7 +159,7 @@ class Station:
             "joints": int(self.joints),
             "action_step_rad": float(self.action_step_rad),
             "bases": {arm: [float(v) for v in xyz] for arm, xyz in self.bases.items()},
-            "table_top_z": float(self.table_top_z),
+            "table_top_z": None if self.table_top_z is None else float(self.table_top_z),
             "gripper": {
                 "kind": self.gripper_kind,
                 "zero_m": float(self.grip_zero_m),
@@ -183,7 +186,7 @@ class Station:
             "tip_offset_m": None if self.tip_offset_m is None else float(self.tip_offset_m),
             "control": self.control,
             "reach": {
-                "heights_m": list(REACH_HEIGHTS),
+                "heights_m": list(REACH_HEIGHTS) if self.table_top_z is not None else [],
                 "y_m": {pitch: list(ys) for pitch, ys in self.reach.items()},
             },
         }
@@ -197,7 +200,7 @@ class Station:
             joints=int(data["joints"]),
             action_step_rad=float(data["action_step_rad"]),
             bases={arm: tuple(float(v) for v in xyz) for arm, xyz in data["bases"].items()},  # type: ignore[misc]
-            table_top_z=float(data["table_top_z"]),
+            table_top_z=None if data["table_top_z"] is None else float(data["table_top_z"]),
             gripper_kind=str(gripper["kind"]),
             grip_zero_m=float(gripper["zero_m"]),
             grip_span_m=float(gripper["span_m"]),
@@ -301,11 +304,35 @@ ROBODOJO_ARX_X5 = Station(
     tip_offset_m=0.158,
 )
 
-#: The station a card without one describes, by the card's robot (cards written before the
-#: hosts wrote stations: every RoboDojo episode so far ran on the ARX-X5 station).
+#: A mobile station has no canonical table or fixed arm base. Its initial pose is episode-specific.
+_PANDA_OMRON = Station(
+    body="RoboCasa365 PandaOmron: one Franka Panda arm on a mobile Omron base",
+    arms=("right",),
+    joints=7,
+    action_step_rad=0.0,
+    control="operational-space control of the grasp point",
+    bases={},
+    table_top_z=None,
+    gripper_kind="parallel two-finger",
+    grip_zero_m=0.001,
+    grip_span_m=0.076,
+    grip_max_m=0.077,
+    cameras=(
+        Camera("cam_head", "on the mobile robot, looking over the arm", 256, 256),
+        Camera("cam_nav", "on the base, looking forward and down", 256, 256),
+        Camera("cam_right_wrist", "right wrist", 256, 256),
+    ),
+    tip_keep_m=0.0,
+    joint_keep_m=0.0,
+    reach={},
+    judging="sim",
+)
+
+#: The station a card without one describes, by the card's robot.
 DEFAULT_STATIONS: dict[str, Station] = {
     "robodojo": ROBODOJO_ARX_X5,
     "robodojo_xpl": ROBODOJO_ARX_X5,
+    "robocasa_coder": _PANDA_OMRON,
 }
 
 
@@ -534,7 +561,12 @@ def embodiment_lines(station: Station) -> list[str]:
         lines.append(
             f"  - arms: {names}, {station.joints} revolute joints each; {station.control_phrase}"
         )
-    if one:
+    if station.table_top_z is None:
+        lines.append(
+            "  - mobile base: native world frame in metres, z up; no single work surface. "
+            "The base pose changes with navigation; the world axes do not."
+        )
+    elif one:
         (arm,) = arms
         base = station.bases[arm]
         lines.append(
@@ -575,6 +607,8 @@ def embodiment_lines(station: Station) -> list[str]:
             for c in station.cameras
         )
     lines.append(f"  - cameras: {cams}")
+    if station.table_top_z is None:
+        return lines
     heights = " / ".join(f"{z:.2f}" for z in REACH_HEIGHTS)
     parts = []
     for pitch in REACH_PITCHES:
@@ -685,18 +719,23 @@ def render_card(
     """
 
     station = station or station_of(card)
-    if not math.isclose(station.table_top_z, CANONICAL_TABLE_Z, abs_tol=1e-6):
-        raise ValueError(
-            f"the coder harness's world frame has the table top at z = {CANONICAL_TABLE_Z}; this "
-            f"station's is at {station.table_top_z}: translate the scene's poses into the frame"
-        )
-    middle = [sum(station.bases[arm][i] for arm in station.arms) / len(station.arms) for i in (0, 1)]
-    if math.dist(middle, CANONICAL_BASE_MIDPOINT_XY) > CANONICAL_BASE_TOL_M:
-        raise ValueError(
-            f"the coder harness's world frame has the arm bases' midpoint at x, y = "
-            f"{CANONICAL_BASE_MIDPOINT_XY}; this station's is at ({middle[0]:.3f}, {middle[1]:.3f}): "
-            "translate the scene's poses into the frame"
-        )
+    if getattr(card, "robot", None) == "robocasa_coder":
+        if (station.table_top_z is not None or station.arms != _PANDA_OMRON.arms
+                or tuple(c.name for c in station.cameras) != tuple(c.name for c in _PANDA_OMRON.cameras)):
+            raise ValueError("robocasa_coder requires the mobile PandaOmron station in its native frame")
+    else:
+        if station.table_top_z is None or not math.isclose(station.table_top_z, CANONICAL_TABLE_Z, abs_tol=1e-6):
+            raise ValueError(
+                f"the coder harness's world frame has the table top at z = {CANONICAL_TABLE_Z}; this "
+                f"station's is at {station.table_top_z}: translate the scene's poses into the frame"
+            )
+        middle = [sum(station.bases[arm][i] for arm in station.arms) / len(station.arms) for i in (0, 1)]
+        if math.dist(middle, CANONICAL_BASE_MIDPOINT_XY) > CANONICAL_BASE_TOL_M:
+            raise ValueError(
+                f"the coder harness's world frame has the arm bases' midpoint at x, y = "
+                f"{CANONICAL_BASE_MIDPOINT_XY}; this station's is at ({middle[0]:.3f}, {middle[1]:.3f}): "
+                "translate the scene's poses into the frame"
+            )
     if station.judging not in JUDGINGS:
         raise ValueError(f"unknown judging {station.judging!r}; known: {JUDGINGS}")
     judged = judging_lines(
@@ -712,8 +751,9 @@ def render_card(
         f"- task instruction (authoritative): {card.task_language!r}",
         *judged,
         *embodiment_lines(station),
-        f"- table top: z = {station.table_top_z:.3f} m",
     ]
+    if station.table_top_z is not None:
+        lines.append(f"- table top: z = {station.table_top_z:.3f} m")
     for key, value in (getattr(card, "facts", None) or {}).items():
         if key not in _CARD_FACTS_REPLACED:
             lines.append(f"- {key}: {value}")
@@ -781,7 +821,15 @@ CODER_ENDING_NOTE = (
 CODER_SERVICES = ", a SAM3 segmentation service"
 
 
-def coder_contract() -> str:
+def _is_robocasa(robot_cls: type | None) -> bool:
+    if getattr(robot_cls, "NAME", None) != "robocasa_coder":
+        return False
+    from .robocasa_coder import RobocasaCoderRobot
+
+    return robot_cls is RobocasaCoderRobot
+
+
+def coder_contract(robot_cls: type | None = None) -> str:
     """The coder contract: the ``python`` tool, its results, how images are asked for, the sandbox,
     how the episode is scored and ended."""
 
@@ -789,7 +837,9 @@ def coder_contract() -> str:
         cls=CODER_CLASS_NAME,
         svc=CODER_SERVICES,
         feedback_note=CODER_FEEDBACK_NOTE,
-        image_note=CODER_IMAGE_NOTE,
+        image_note=(
+            CODER_IMAGE_NOTE.replace("cam_left_wrist", "cam_nav") if _is_robocasa(robot_cls) else CODER_IMAGE_NOTE
+        ),
         ending_note=CODER_ENDING_NOTE,
     )
 
@@ -852,16 +902,30 @@ def _coder_api(robot_cls: type) -> dict[str, Any]:
 def coder_api_mismatches(robot_cls: type) -> list[str]:
     """How ``robot_cls`` differs from the coder API (empty: it is the coder API).
 
-    The coder API is RoboDojo's depth robot's (:func:`coder_reference_class`): the same public
-    members with the same arguments, defaults and return types; the same result types with the
-    same fields (the reference is rendered once, from that class, so a robot that differs in any
-    of these would be described wrongly); the same constants, except ``ARMS``, which names the
+    The fixed-station API is RoboDojo's depth robot's (:func:`coder_reference_class`): the same
+    public members with the same arguments, defaults and return types; the same result types
+    with the same fields; the same constants, except ``ARMS``, which names the
     robot's own arms (one or two of ``"left"``, ``"right"``, in that order); no ``done`` (no result
     says whether the task is solved); and the cameras ``cam_head`` and ``cam_<arm>_wrist`` of each
-    of its arms.
+    of its arms. Only RoboCasa may have the exact mobile extension below.
     """
 
     want = _coder_api(coder_reference_class())
+    mobile = _is_robocasa(robot_cls)
+    if mobile:
+        # Derive the common surface from the reference, never compare a class to itself.
+        want["members"].update({
+            "task": ("method", "", "str"),
+            "home": ("method", "arm: str = 'right'", "Home"),
+            "navigate_to": ("method", "xy: Sequence[float]", "dict[str, Any]"),
+            "move_base": (
+                "method", "forward: float = 0.0, lateral: float = 0.0, turn: float = 0.0", "dict[str, Any]"
+            ),
+        })
+        want["types"]["State"] += (
+            ("base_pos", "tuple[float, float, float]"),
+            ("base_quat", "tuple[float, float, float, float]"),
+        )
     got = _coder_api(robot_cls)
     out: list[str] = []
     for name in sorted(set(want["members"]) - set(got["members"])):
@@ -894,7 +958,13 @@ def coder_api_mismatches(robot_cls: type) -> list[str]:
         out.append(f"constants {g_const} differ from the coder API's {w_const}")
     if not got["done_absent"]:
         out.append("`done` is a member: no coder result says whether the task is solved")
-    if isinstance(arms, tuple) and arms:
+    if mobile:
+        if arms != _PANDA_OMRON.arms:
+            out.append("robocasa_coder ARMS must be ('right',)")
+        expected = tuple(c.name for c in _PANDA_OMRON.cameras)
+        if got["cameras"] != expected:
+            out.append(f"cameras {got['cameras']} are not {expected}")
+    elif isinstance(arms, tuple) and arms:
         cameras = {HEAD_CAMERA, *(wrist_camera(arm) for arm in arms)}
         if set(got["cameras"]) != cameras:
             out.append(f"cameras {got['cameras']} are not {sorted(cameras)} (the head and a wrist per arm)")

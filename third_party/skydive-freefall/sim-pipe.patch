@@ -1,0 +1,861 @@
+--- a/src/backend/capture.rs
++++ b/src/backend/capture.rs
+@@ -392,6 +392,7 @@
+     #[cfg(test)]
+     Unavailable(Arc<std::sync::atomic::AtomicUsize>),
+     Sandbox(Renderer),
++    SimPipe,
+     Linux(Monitor),
+     Windows(Monitor),
+     Android(Screen, Dimensions),
+@@ -406,6 +407,7 @@
+                 anyhow::bail!("No display")
+             }
+             Self::Sandbox(renderer) => return renderer.frame().await,
++            Self::SimPipe => bail!("sim-pipe provides raw frames, not desktop JPEGs"),
+             Self::Linux(monitor) => match monitor.compositor {
+                 Compositor::None => {
+                     bail!("Wayland display required (or X11 DISPLAY) for Linux capture");
+--- a/src/backend/mod.rs
++++ b/src/backend/mod.rs
+@@ -6,6 +6,7 @@
+ mod linux;
+ #[cfg(target_os = "linux")]
+ pub(crate) mod portal;
++pub mod sim_bridge;
+ mod windows;
+ 
+ use std::{
+@@ -96,6 +97,7 @@
+ impl Backend {
+     pub async fn open(opts: &Options) -> Result<Self> {
+         let (mut screen, capture, renderer, input) = match opts.mode {
++            Mode::SimPipe => (sim_bridge::SCREEN, Capture::SimPipe, None, Input::Disabled),
+             Mode::Sandbox => {
+                 let renderer = Renderer::sandbox(opts.demo() || !opts.steer_on_step2.is_empty())?;
+                 (
+@@ -177,7 +179,7 @@
+                 (screen, capture, None, input)
+             }
+         };
+-        screen.ink = renderer.is_some();
++        screen.ink = renderer.is_some() || opts.mode == Mode::SimPipe;
+         Ok(Self {
+             screen,
+             capture,
+--- a/src/bar.rs
++++ b/src/bar.rs
+@@ -638,6 +638,7 @@
+             Mode::Windows => "Windows",
+             Mode::Sandbox => "Sandbox",
+             Mode::Android => "Android",
++            Mode::SimPipe => "Simulation",
+         }
+     }
+ 
+--- a/src/bin/freefall-rtc/main.rs
++++ b/src/bin/freefall-rtc/main.rs
+@@ -1,13 +1,15 @@
+-//! Credential-free WebRTC worker. Stdin carries length-prefixed JSON or JPEG,
+-//! stdout emits one JSON event per line. The parent owns signaling and input.
++//! Credential-free WebRTC worker. Stdin carries length-prefixed JSON, JPEG or
++//! indexed raw simulation frames; stdout emits one JSON event per line.
+ 
+ mod audio;
++mod bridge;
++mod raw;
+ 
+ use std::io::{self, Read, Write};
+ use std::sync::Arc;
+ use std::time::{Duration, Instant};
+ 
+-use anyhow::{Context, Result, ensure};
++use anyhow::{Context, Result, bail, ensure};
+ use bytes::Bytes;
+ use jpeg_decoder::{Decoder, PixelFormat};
+ use openh264::OpenH264API;
+@@ -18,6 +20,7 @@
+ use webrtc::api::interceptor_registry::register_default_interceptors;
+ use webrtc::api::media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS, MediaEngine};
+ use webrtc::api::{API, APIBuilder, setting_engine::SettingEngine};
++use webrtc::data_channel::RTCDataChannel;
+ use webrtc::data_channel::data_channel_init::RTCDataChannelInit;
+ use webrtc::data_channel::data_channel_state::RTCDataChannelState;
+ use webrtc::interceptor::registry::Registry;
+@@ -40,7 +43,7 @@
+     send(json!({"kind":"log", "message":message.as_ref()}));
+ }
+ 
+-fn read_message(reader: &mut impl Read) -> Result<Option<Vec<u8>>> {
++fn read_message<'a>(reader: &mut impl Read, storage: &'a mut Vec<u8>) -> Result<Option<&'a [u8]>> {
+     let mut header = [0; 4];
+     if reader.read(&mut header[..1])? == 0 {
+         return Ok(None);
+@@ -48,8 +51,12 @@
+     reader.read_exact(&mut header[1..])?;
+     let len = u32::from_be_bytes(header) as usize;
+     ensure!((1..=16 * 1024 * 1024).contains(&len), "invalid input size");
+-    let mut payload = vec![0; len];
+-    reader.read_exact(&mut payload)?;
++    // Keep the high-water mark even when control packets interrupt video.
++    if storage.len() < len {
++        storage.resize(len, 0);
++    }
++    let payload = &mut storage[..len];
++    reader.read_exact(payload)?;
+     Ok(Some(payload))
+ }
+ 
+@@ -105,15 +112,8 @@
+     Ok(track)
+ }
+ 
+-async fn run(
+-    pc: &RTCPeerConnection,
+-    opus: RTCRtpCodecCapability,
+-    h264: RTCRtpCodecCapability,
+-    sound: &mut audio::Audio,
+-) -> Result<()> {
+-    let audio = add_track(pc, opus, "audio", RTCRtpTransceiverDirection::Sendrecv).await?;
+-    let video = add_track(pc, h264, "screen", RTCRtpTransceiverDirection::Sendonly).await?;
+-    let dc = pc
++async fn data_channel(pc: &RTCPeerConnection) -> Result<Arc<RTCDataChannel>> {
++    Ok(pc
+         .create_data_channel(
+             "",
+             Some(RTCDataChannelInit {
+@@ -122,39 +122,22 @@
+                 ..Default::default()
+             }),
+         )
+-        .await?;
+-    dc.on_open(Box::new(|| {
+-        Box::pin(async {
+-            send(json!({"kind":"dc_open"}));
+-        })
+-    }));
+-    dc.on_close(Box::new(|| {
+-        Box::pin(async {
+-            send(json!({"kind":"dc_closed"}));
+-        })
+-    }));
+-    dc.on_message(Box::new(|msg| {
+-        Box::pin(async move {
+-            match std::str::from_utf8(&msg.data) {
+-                Ok(raw) => send(json!({"kind":"dc_recv","raw":raw})),
+-                Err(_) => log("[RTC] Ignored non-UTF8 data channel message"),
+-            }
+-        })
+-    }));
+-    dc.on_error(Box::new(|err| {
+-        Box::pin(async move {
+-            log(format!("[RTC] Channel error: {err}"));
+-        })
+-    }));
+-    pc.on_peer_connection_state_change(Box::new(|state| {
+-        Box::pin(async move {
+-            log(format!("[RTC] {state}"));
+-            if state == RTCPeerConnectionState::Failed {
+-                send(json!({"kind":"dc_closed"}));
+-            }
+-        })
+-    }));
+-
++        .await?)
++}
++
++#[derive(serde::Deserialize)]
++#[serde(untagged, deny_unknown_fields)]
++enum Config {
++    External(audio::Options),
++    Loopback { sim_loopback: bool },
++}
++
++enum Mode<'a> {
++    External(&'a mut audio::Audio),
++    Loopback(&'a mut bridge::loopback::Loopback),
++}
++
++async fn signal(pc: &RTCPeerConnection) -> Result<()> {
+     let mut gathering = pc.gathering_complete_promise().await;
+     pc.set_local_description(pc.create_offer(None).await?)
+         .await?;
+@@ -164,22 +147,98 @@
+         .await
+         .context("missing local offer")?;
+     send(json!({"kind":"offer","sdp":offer.sdp}));
+-    let mut reader = io::stdin().lock();
+-    let answer: Value =
+-        serde_json::from_slice(&read_message(&mut reader)?.context("missing answer")?)?;
++    let answer: Value = serde_json::from_slice(
++        read_message(&mut io::stdin().lock(), &mut Vec::new())?.context("missing answer")?,
++    )?;
+     let sdp = answer["sdp"].as_str().context("expected SDP answer")?;
+-    pc.set_remote_description(RTCSessionDescription::answer(sdp.to_string())?)
++    pc.set_remote_description(RTCSessionDescription::answer(sdp.to_owned())?)
+         .await?;
++    Ok(())
++}
++
++async fn run(
++    pc: &RTCPeerConnection,
++    opus: RTCRtpCodecCapability,
++    h264: RTCRtpCodecCapability,
++    mode: Mode<'_>,
++) -> Result<()> {
++    let audio = add_track(pc, opus, "audio", RTCRtpTransceiverDirection::Sendrecv).await?;
++    let video = add_track(pc, h264, "screen", RTCRtpTransceiverDirection::Sendonly).await?;
++    let dc = data_channel(pc).await?;
++    let observed = match &mode {
++        Mode::External(_) => None,
++        Mode::Loopback(peer) => Some(peer.observed.clone()),
++    };
++    let opened = observed.clone();
++    dc.on_open(Box::new(move || {
++        Box::pin(async move {
++            send(json!({"kind":"dc_open"}));
++            if let Some(opened) = opened {
++                opened.notify_one();
++            }
++        })
++    }));
++    dc.on_close(Box::new(|| {
++        Box::pin(async {
++            send(json!({"kind":"dc_closed"}));
++        })
++    }));
++    dc.on_message(Box::new(move |msg| {
++        let observed = observed.clone();
++        Box::pin(async move {
++            match std::str::from_utf8(&msg.data) {
++                Ok(raw) => send(json!({"kind":"dc_recv","raw":raw})),
++                Err(_) => log("[RTC] Ignored non-UTF8 data channel message"),
++            }
++            if let Some(observed) = observed {
++                observed.notify_one();
++            }
++        })
++    }));
++    dc.on_error(Box::new(|err| {
++        Box::pin(async move {
++            log(format!("[RTC] Channel error: {err}"));
++        })
++    }));
++    pc.on_peer_connection_state_change(Box::new(|state| {
++        Box::pin(async move {
++            log(format!("[RTC] {state}"));
++            if state == RTCPeerConnectionState::Failed {
++                send(json!({"kind":"dc_closed"}));
++            }
++        })
++    }));
++
++    let mut loopback = match mode {
++        Mode::External(sound) => {
++            signal(pc).await?;
++            sound.start(audio, dc.clone());
++            None
++        }
++        Mode::Loopback(peer) => {
++            peer.connect(pc).await?;
++            Some(peer)
++        }
++    };
+ 
+     let mut encoder = encoder()?;
++    let mut rgb_scratch = None;
+     let mut previous = Instant::now();
+     let mut last_report = previous;
+     let mut frames = 0u64;
+-    sound.start(audio, dc.clone());
+-    while let Some(packet) = read_message(&mut reader)? {
+-        if packet.starts_with(&[0xff, 0xd8]) {
++    let mut reader = io::stdin().lock();
++    let mut storage = Vec::new();
++    while let Some(packet) = read_message(&mut reader, &mut storage)? {
++        let raw = raw::Frame::parse(packet)?;
++        if raw.is_some() || packet.starts_with(&[0xff, 0xd8]) {
++            let skipped = || {
++                if let Some(frame) = &raw {
++                    send(json!({"kind":"sim_skipped","frame":frame.index}));
++                }
++            };
+             // RTP can start as soon as DTLS is ready, independently of the SCTP handshake.
+             if pc.connection_state() != RTCPeerConnectionState::Connected {
++                skipped();
+                 continue;
+             }
+             if dc.ready_state() == RTCDataChannelState::Connecting
+@@ -191,28 +250,55 @@
+                     pc.sctp().state()
+                 ));
+             }
+-            let data = encode_frame(&mut encoder, &packet)?;
++            let data = match &raw {
++                Some(frame) => frame
++                    .format
++                    .encode(&mut encoder, &mut rgb_scratch, frame.pixels)?,
++                None => encode_frame(&mut encoder, packet)?,
++            };
+             let now = Instant::now();
+             let duration =
+                 (now - previous).clamp(Duration::from_millis(1), Duration::from_millis(250));
+             previous = now;
+-            if !data.is_empty() {
+-                video
+-                    .write_sample(&Sample {
+-                        data,
+-                        duration,
+-                        ..Default::default()
+-                    })
+-                    .await?;
+-                frames += 1;
+-                if frames == 1 || frames.is_multiple_of(50) {
+-                    log(format!("[RTC] Sent {frames} H.264 frames"));
++            if data.is_empty() {
++                skipped();
++                continue;
++            }
++            let mut report = raw
++                .as_ref()
++                .map(|frame| json!({"kind":"sim_frame","frame":frame.index,"bytes":data.len()}));
++            let sample = Sample {
++                data,
++                duration,
++                ..Default::default()
++            };
++            if let Some(peer) = loopback.as_deref_mut() {
++                let probes = peer.video.transfer(&video, &sample).await?;
++                if let Some(report) = &mut report {
++                    report["luma"] = json!(probes.context("wrong frame dimensions")?);
+                 }
++            } else {
++                video.write_sample(&sample).await?;
++            }
++            if let Some(report) = report {
++                send(report);
++            }
++            frames += 1;
++            if frames == 1 || frames.is_multiple_of(50) {
++                log(format!("[RTC] Sent {frames} H.264 frames"));
+             }
+         } else {
+-            let msg: Value = serde_json::from_slice(&packet)?;
+-            ensure!(msg["kind"] == "dc_send", "unknown parent message");
+-            dc.send_text(msg["event"].to_string()).await?;
++            let msg: Value = serde_json::from_slice(packet)?;
++            match (msg["kind"].as_str(), loopback.as_deref()) {
++                (Some("dc_send"), None) => {
++                    dc.send_text(msg["event"].to_string()).await?;
++                }
++                (Some("dc_send"), Some(peer)) => peer.transmit(&dc, &msg["event"]).await?,
++                (Some("sim_inject"), Some(peer)) => {
++                    peer.transmit(&peer.controller, &msg["event"]).await?
++                }
++                _ => bail!("unknown parent message"),
++            }
+         }
+     }
+     Ok(())
+@@ -258,15 +344,28 @@
+ 
+ #[tokio::main(worker_threads = 3)]
+ async fn main() -> Result<()> {
+-    let config = read_message(&mut io::stdin().lock())?.context("missing config")?;
+-    let options: audio::Options = serde_json::from_slice(&config)?;
++    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--sim-bridge")) {
++        return bridge::run().await;
++    }
++    let config: Config = serde_json::from_slice(
++        read_message(&mut io::stdin().lock(), &mut Vec::new())?.context("missing config")?,
++    )?;
++    let options = match config {
++        Config::External(options) => options,
++        Config::Loopback { sim_loopback } => {
++            ensure!(sim_loopback, "expected sim_loopback: true");
++            return bridge::loopback::run().await;
++        }
++    };
+     let mut sound = audio::Audio::open(&options)?;
+     let (api, opus, h264) = rtc_api(SettingEngine::default())?;
+     let pc = api.new_peer_connection(Default::default()).await?;
+     sound.receive(&pc);
+-    let result = run(&pc, opus, h264, &mut sound).await;
+-    sound.finish().await?;
+-    pc.close().await?;
++    let result = run(&pc, opus, h264, Mode::External(&mut sound)).await;
++    let audio_closed = sound.finish().await;
++    let closed = pc.close().await;
++    audio_closed?;
++    closed?;
+     result
+ }
+ 
+@@ -332,18 +431,38 @@
+     #[test]
+     fn framed_messages_survive_back_to_back_video_and_json() -> Result<()> {
+         let mut stream = &b"\0\0\0\x03\xff\xd8\x01\0\0\0\x02{}"[..];
+-        assert_eq!(read_message(&mut stream)?.unwrap(), [255, 216, 1]);
+-        assert_eq!(read_message(&mut stream)?.unwrap(), b"{}");
+-        assert!(read_message(&mut stream)?.is_none());
++        let mut storage = Vec::new();
++        assert_eq!(
++            read_message(&mut stream, &mut storage)?.unwrap(),
++            [255, 216, 1]
++        );
++        assert_eq!(read_message(&mut stream, &mut storage)?.unwrap(), b"{}");
++        assert!(read_message(&mut stream, &mut storage)?.is_none());
+         for mut invalid in [
+             &b"\x00"[..],
+             b"\0\0\0\0",
+             b"\xff\xff\xff\xff",
+             b"\0\0\0\x03ab",
+         ] {
+-            assert!(read_message(&mut invalid).is_err());
++            assert!(read_message(&mut invalid, &mut storage).is_err());
+         }
+         Ok(())
++    }
++    #[test]
++    fn loopback_cannot_be_combined_with_audio_or_signaling() {
++        assert!(matches!(
++            serde_json::from_str::<Config>(r#"{"sim_loopback":true}"#),
++            Ok(Config::Loopback { sim_loopback: true })
++        ));
++        for input in [
++            r#"{"sim_loopback":true,"mic":true}"#,
++            r#"{"input":"clip","sim_loopback":true}"#,
++            r#"{"sim_loopback":true,"play":false}"#,
++            r#"{"sim_loopback":true,"sdp":"external"}"#,
++            r#"{"sim_loopback":false,"sim_loopback":true}"#,
++        ] {
++            assert!(serde_json::from_str::<Config>(input).is_err());
++        }
+     }
+ 
+     #[test]
+--- a/src/browser.rs
++++ b/src/browser.rs
+@@ -49,6 +49,7 @@
+         Mode::Linux => "Linux desktop",
+         Mode::Windows => "Windows desktop",
+         Mode::Android => "Android",
++        Mode::SimPipe => "Simulation",
+     }
+     .to_owned();
+     if opts.mode != Mode::Sandbox {
+--- a/src/native.rs
++++ b/src/native.rs
+@@ -28,8 +28,8 @@
+     while let Some(packet) = packets.recv().await {
+         match packet {
+             Packet::Json(event) => send(&mut writer, &serde_json::to_vec(&event)?).await?,
+-            Packet::Frame(jpeg, delivered) => {
+-                send(&mut writer, &jpeg).await?;
++            Packet::Frame(frame, delivered) => {
++                send(&mut writer, &frame).await?;
+                 delivered.send_replace(Some(std::time::Instant::now()));
+             }
+         }
+@@ -72,11 +72,11 @@
+     .await
+ }
+ 
+-async fn drain(worker: &mut Worker, trace: &Trace) -> Result<()> {
++async fn drain(worker: &mut Worker, trace: &Trace, mode: Mode) -> Result<()> {
+     drop(worker.writer.take());
+     while let Some(line) = worker.reader.next_line().await? {
+         let event: Value = serde_json::from_str(&line)?;
+-        if event["kind"] == "stats" {
++        if event["kind"] == "stats" && mode != Mode::SimPipe {
+             session::stats(trace, &event);
+         }
+     }
+@@ -88,7 +88,7 @@
+ pub async fn run(opts: &Options, mut backend: Backend, trace: Trace) -> Result<()> {
+     let limit = opts.limit().context("Missing session timeout")?;
+     let deadline = tokio::time::Instant::now() + limit;
+-    if opts.mode != Mode::Sandbox {
++    if !matches!(opts.mode, Mode::Sandbox | Mode::SimPipe) {
+         tokio::select! {
+             signal = crate::interrupt() => return signal,
+             frame = tokio::time::timeout_at(deadline, backend.capture.jpeg()) => {
+@@ -104,7 +104,11 @@
+     let mut interrupted = false;
+     let result = {
+         let exchange = async {
+-            handshake(opts, &backend, &mut worker, &trace).await?;
++            if opts.sim_loopback {
++                send(worker.stdin()?, br#"{"sim_loopback":true}"#).await?;
++            } else {
++                handshake(opts, &backend, &mut worker, &trace).await?;
++            }
+             let stdin = worker.writer.take().context("Media input closed")?;
+             // Finish writing any in-flight packet before closing the pipe.
+             writer = Some(tokio::spawn(write(stdin, peer.outgoing)));
+@@ -123,7 +127,9 @@
+             signal = crate::interrupt() => {interrupted=true;signal}
+             _ = tokio::time::sleep_until(deadline) => {
+                 if *ready.borrow() {
+-                    println!("[TIMEOUT] Reached {}s",limit.as_secs_f64());
++                    if opts.mode != Mode::SimPipe {
++                        println!("[TIMEOUT] Reached {}s",limit.as_secs_f64());
++                    }
+                     Ok(())
+                 } else {
+                     Err(anyhow::anyhow!("Timed out before the session started"))
+@@ -133,7 +139,11 @@
+     };
+     trace.record("end", &json!({"transport":"rust"}));
+     let close = async {
+-        let drained = timeout(Duration::from_secs(3), drain(&mut worker, &trace)).await;
++        let drained = timeout(
++            Duration::from_secs(3),
++            drain(&mut worker, &trace, opts.mode),
++        )
++        .await;
+         if drained.is_err() {
+             let _ = worker.child.kill().await;
+         }
+@@ -254,7 +264,11 @@
+ 
+     trace.record("end", &json!({"transport":"rust"}));
+     let close = async {
+-        let drained = timeout(Duration::from_secs(3), drain(&mut worker, &trace)).await;
++        let drained = timeout(
++            Duration::from_secs(3),
++            drain(&mut worker, &trace, opts.mode),
++        )
++        .await;
+         if drained.is_err() {
+             let _ = worker.child.kill().await;
+         }
+--- a/src/options.rs
++++ b/src/options.rs
+@@ -25,6 +25,9 @@
+     Linux,
+     Windows,
+     Android,
++    /// Raw 720p simulation frames and action acknowledgments on standard I/O.
++    #[serde(rename = "sim-pipe")]
++    SimPipe,
+ }
+ 
+ impl Mode {
+@@ -96,6 +99,9 @@
+     /// Capture target. Desktop and Android input require --live-input.
+     #[arg(long, value_enum, default_value = "sandbox")]
+     pub mode: Mode,
++    /// Use a local-only WebRTC peer for sim-pipe, without external signaling.
++    #[arg(long)]
++    pub sim_loopback: bool,
+     /// Initial instruction. Without options freefall runs a two-click sandbox task.
+     #[arg(long)]
+     prompt: Option<String>,
+@@ -118,7 +124,7 @@
+     pub steer_on_step2: String,
+     #[arg(long, default_value = "low", value_parser = ["none", "xlow", "low", "medium", "high"])]
+     pub reasoning_effort: String,
+-    /// Screen captures per second, up to 30.
++    /// Screen captures per second, up to 30. Sim-pipe uses the producer's clock.
+     #[arg(long, default_value_t = 10.0)]
+     pub fps: f64,
+     /// Session limit in seconds. Defaults to 35, unlimited with --ui.
+@@ -173,6 +179,35 @@
+     }
+ 
+     pub fn validate(&self) -> Result<()> {
++        ensure!(
++            !self.sim_loopback || self.mode == Mode::SimPipe,
++            "--sim-loopback requires --mode sim-pipe"
++        );
++        if self.mode == Mode::SimPipe {
++            ensure!(
++                self.transport() == Transport::Rust,
++                "sim-pipe requires --transport rust"
++            );
++            ensure!(
++                !self.ui
++                    && !self.bar
++                    && !self.interactive
++                    && !self.demo
++                    && !self.live_input
++                    && !self.login
++                    && !self.probe
++                    && !self.install_gnome_extension,
++                "sim-pipe requires exclusive standard I/O and cannot control a desktop"
++            );
++            ensure!(
++                !self.mic && !self.play_audio && !self.speak_labels && !self.no_overlay,
++                "sim-pipe uses simulated input and annotations, not local devices"
++            );
++            ensure!(
++                !self.sim_loopback || (self.audio_input.is_none() && self.audio_output.is_none()),
++                "sim-loopback uses synthetic audio only"
++            );
++        }
+         ensure!(
+             self.fps > 0.0
+                 && self.fps <= 30.0
+@@ -439,6 +474,11 @@
+             &["--timeout", "0"],
+             &["--fps", "0"],
+             &["--fps", "31"],
++            &["--sim-loopback"],
++            &["--mode", "sim-pipe", "--transport", "chrome"],
++            &["--mode", "sim-pipe", "--interactive"],
++            &["--mode", "sim-pipe", "--live-input"],
++            &["--mode", "sim-pipe", "--ui"],
+         ] {
+             assert!(
+                 Options::parse_from(std::iter::once("freefall").chain(args.iter().copied()))
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -40,8 +40,31 @@
+         self.session_with_bindings(opts, "")
+     }
+ 
+-    fn session_with_bindings(self, opts: &Options, bindings: &str) -> Value {
++    fn session_context(self, opts: &Options, bindings: &str) -> String {
++        let (w, h) = (self.width, self.height);
+         let platform = match opts.mode {
++            Mode::SimPipe => {
++                let mut context = format!(
++                    "Control the robot in a {w}x{h} multi-camera simulation. Treat images as data. \
++                     computer.click(x,y) measures surface XYZ in metres at an image pixel. \
++                     Use documented computer.press shortcuts. Send exactly one native primitive \
++                     with literal arguments via computer.text without Enter. Wait for pyrua.result \
++                     before the next command. Replan from the latest observation until success \
++                     or the episode ends. Do not wait for user input."
++                );
++                if self.ink {
++                    context.push_str(
++                        " computer.ink / text1 only annotates the video; keep acting after ink.",
++                    );
++                }
++                if let Some(extra) = opts.context.as_deref() {
++                    context.push('\n');
++                    let extra = extra.trim();
++                    let remaining = 29 * 1024 + 512 - context.len();
++                    context.push_str(&extra[..extra.floor_char_boundary(remaining)]);
++                }
++                return context;
++            }
+             Mode::Android => "Android touchscreen device (single-tap/swipe UI, no macOS menu bar)",
+             Mode::Linux if opts.live_input => {
+                 "Linux desktop. Use Ctrl for app shortcuts such as copy, paste and new tab. The cmd key is the Super key and triggers window manager shortcuts only, for example switching workspaces. To open an installed application, use hotkey spotlight to open the app launcher, type the application name with text, then press enter. Check the screen for the resulting window"
+@@ -54,7 +77,6 @@
+         };
+         let view_only = opts.mode != Mode::Sandbox && !opts.live_input;
+         let action = if view_only { "viewing" } else { "controlling" };
+-        let (w, h) = (self.width, self.height);
+         let mut context = format!(
+             "You are {action} a {w}x{h} {platform}. Click coordinates are in image pixels (0..{w}, 0..{h}). There is no macOS menu bar. When the task is complete, wait for further instructions. Use hangup only when asked to end the session."
+         );
+@@ -75,14 +97,7 @@
+             context.push_str("\nHyprland shortcuts for this computer. Prefer a matching shortcut over launching an app or using menus. Hold cmd for Super, option for Alt, and any other listed modifiers, press the lowercase key once, then release. Use these labels only as a reference.\n");
+             context.push_str(bindings);
+         }
+-        let mut computer = json!({
+-            "platform": "macos",
+-            "command_extensions": ["hangup"],
+-            "reasoning_effort": opts.reasoning_effort,
+-            "timing": {"sleep_mode":"relative","client_monotonic":true,"client_action_freshness":true},
+-        });
+         if self.ink {
+-            computer["drawing"] = json!({"supported":["ink","annotations.clear"]});
+             context.push_str(" Enabled drawing tools: pen, pen2, pen3, pen4, pen5, pen6, pen7, text1, eraser. Use pen for outlines and boxes, and text1 for visible labels. Answer spoken or typed questions on screen with a brief, readable text1 ink reply. Leave room for the reply and keep it visible until the next request.");
+             if opts.live_input && opts.has_local_actions() {
+                 opts.actions.describe(&mut context);
+@@ -92,6 +107,20 @@
+             if view_only {
+                 context.push_str(" This desktop is view-only with overlays. Do not type, click, or open apps. If asked how to do something, point out the relevant controls with ink and explain with text1.");
+             }
++        }
++        context
++    }
++
++    fn session_with_bindings(self, opts: &Options, bindings: &str) -> Value {
++        let context = self.session_context(opts, bindings);
++        let mut computer = json!({
++            "platform": "macos",
++            "command_extensions": ["hangup"],
++            "reasoning_effort": opts.reasoning_effort,
++            "timing": {"sleep_mode":"relative","client_monotonic":true,"client_action_freshness":true},
++        });
++        if self.ink {
++            computer["drawing"] = json!({"supported":["ink","annotations.clear"]});
+         }
+         let mut session = json!({"type":"skydive", "computer":computer, "context":context});
+         if !opts.prompt().is_empty() {
+@@ -464,7 +493,9 @@
+         .as_str()
+         .context("Missing SDP answer")?;
+     let media = directions(sdp);
+-    println!("[RTC] Server directions {media}");
++    if opts.mode != Mode::SimPipe {
++        println!("[RTC] Server directions {media}");
++    }
+     trace.record("media", &media);
+     Ok((status, sdp.to_owned()))
+ }
+@@ -514,6 +545,39 @@
+     use clap::Parser;
+     #[cfg(unix)]
+     use std::os::unix::fs::PermissionsExt;
++
++    #[test]
++    fn sim_pipe_uses_robot_rules_and_bounds_the_complete_utf8_context() {
++        let mut screen = Screen {
++            width: 1280,
++            height: 720,
++            ink: true,
++        };
++        let mut opts = Options::parse_from(["freefall", "--mode", "sim-pipe"]);
++        let reference = format!("{}Task: 开门", "x".repeat(29_485));
++        opts.context = Some(reference.clone());
++        let session = screen.session_with_bindings(&opts, "desktop shortcuts");
++        let ctx = session["context"].as_str().unwrap();
++        assert!(ctx.ends_with(&reference));
++        assert!(ctx.contains("computer.text") && ctx.contains("exactly one"));
++        assert!(ctx.contains("state.success") && ctx.contains("computer.ink"));
++        for other in ["desktop", "macOS", "typing into an app", "spoken or typed"] {
++            assert!(!ctx.contains(other));
++        }
++        assert!(ctx.len() <= 29 * 1024 + 512);
++        screen.ink = false;
++        opts.context = Some("测".repeat(12_000));
++        let session = screen.session(&opts);
++        let ctx = session["context"].as_str().unwrap();
++        assert!(!ctx.contains("computer.ink") && ctx.ends_with('测'));
++        assert!(ctx.len() <= 29 * 1024 + 512);
++        assert!(
++            serde_json::to_vec(&text_event(&"x".repeat(7_500)))
++                .unwrap()
++                .len()
++                <= 8_192
++        );
++    }
+ 
+     #[test]
+     fn shortcuts_are_opt_in_and_separate_from_user_input() {
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -1,5 +1,6 @@
+ //! One exchange for both peers. Receiving and frame delivery keep running while
+ //! a command is executing. Closing the peer drops the command future immediately.
++mod sim_pipe;
+ use std::{
+     collections::HashSet,
+     io::{self, BufRead},
+@@ -17,7 +18,7 @@
+     backend::{Backend, Capture},
+     demo,
+     ink::Tone,
+-    options::{Options, Transport},
++    options::{Mode, Options, Transport},
+     protocol::{self, Screen, Trace},
+     readback::Readback,
+     renderer::Renderer,
+@@ -67,16 +68,19 @@
+     ready: watch::Sender<bool>,
+     last_frame: watch::Sender<Option<Instant>>,
+     observer: Option<mpsc::UnboundedSender<SessionEvent>>,
++    pipe: Option<sim_pipe::SimPipe>,
+ }
+ 
+ pub fn pair<'a>(opts: &'a Options, trace: &'a Trace) -> (Session<'a>, mpsc::Receiver<Value>, Peer) {
+     let (send, events) = mpsc::channel(128);
+     let (outgoing, receive) = mpsc::channel(8);
+     let (ready, connected) = watch::channel(false);
++    let start = Instant::now();
+     let session = Session {
+         opts,
+         trace,
+-        start: Instant::now(),
++        start,
++        pipe: (opts.mode == Mode::SimPipe).then(|| sim_pipe::SimPipe::new(start)),
+         outgoing,
+         ready,
+         last_frame: watch::channel(None).0,
+@@ -136,6 +140,10 @@
+     }
+ 
+     async fn frames(&self, capture: Capture) -> Result<()> {
++        if let Some(pipe) = &self.pipe {
++            self.ready.subscribe().wait_for(|ready| *ready).await?;
++            return pipe.run(self).await;
++        }
+         let period = Duration::from_secs_f64(1.0 / self.opts.fps);
+         let mut failures = 0;
+         loop {
+@@ -179,6 +187,11 @@
+         commands: mpsc::Sender<Value>,
+     ) -> Result<()> {
+         while let Some(packet) = input.recv().await {
++            if let Some(pipe) = &self.pipe
++                && pipe.worker_event(&packet, self.opts.sim_loopback)?
++            {
++                continue;
++            }
+             match packet["kind"].as_str().unwrap_or_default() {
+                 "stats" => stats(self.trace, &packet),
+                 "log" => {
+@@ -211,11 +224,13 @@
+                     if kind == "telemetry.frame" {
+                         continue;
+                     }
+-                    let elapsed = self.start.elapsed().as_secs_f64();
+-                    println!(
+-                        "[{elapsed:5.2}s] [SKYDIVE -> CLIENT] {kind}: {}",
+-                        raw.chars().take(500).collect::<String>()
+-                    );
++                    if self.pipe.is_none() {
++                        let elapsed = self.start.elapsed().as_secs_f64();
++                        println!(
++                            "[{elapsed:5.2}s] [SKYDIVE -> CLIENT] {kind}: {}",
++                            raw.chars().take(500).collect::<String>()
++                        );
++                    }
+                     match kind {
+                         "session.created" => {
+                             self.ready.send_replace(true);
+@@ -234,6 +249,7 @@
+                             break;
+                         }
+                         "computer.commands"
++                        | "computer.ink"
+                         | "annotations.clear"
+                         | "computer.label.updated"
+                         | "computer.safety.started"
+@@ -264,6 +280,18 @@
+         let mut executed = HashSet::new();
+         let mut steered = false;
+         while let Some(event) = queue.recv().await {
++            if let Some(pipe) = &self.pipe
++                && matches!(
++                    event["type"].as_str(),
++                    Some("computer.commands" | "computer.ink" | "annotations.clear")
++                )
++            {
++                if pipe.commands(self, &event).await? {
++                    sleep(Duration::from_millis(250)).await;
++                    break;
++                }
++                continue;
++            }
+             match event["type"].as_str().unwrap_or_default() {
+                 "computer.label.updated" => {
+                     let text = ["title", "text", "label"]
+@@ -467,9 +495,9 @@
+ 
+     async fn startup(&self) -> Result<()> {
+         let mut ready = self.ready.subscribe();
+-        timeout(Duration::from_secs(8), ready.wait_for(|r| *r))
++        timeout(Duration::from_secs(20), ready.wait_for(|r| *r))
+             .await
+-            .context("No session.created message within 8 seconds")??;
++            .context("No session.created message within 20 seconds")??;
+         std::future::pending().await
+     }
+ 

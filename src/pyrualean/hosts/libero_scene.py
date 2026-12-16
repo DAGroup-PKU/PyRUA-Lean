@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -51,6 +52,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+
+from .common import _step_callback
 
 #: The canonical frame's surface height and the base's place on it (``pyrualean.harness``).
 CANONICAL_TABLE_Z = 0.765
@@ -712,6 +715,14 @@ class LiberoScene:
                 self.first_solved_step = self.steps
             if self.end_on_success:
                 self.solved = True
+        if (callback := _step_callback.get()) is not None:
+            # As in view(), robosuite renders bottom row first. No depth or calibration needed.
+            callback(
+                {
+                    camera: self._render(camera_name=name, depth=False)[::-1]
+                    for camera, name in CAMERAS.items()
+                }
+            )
         return True
 
     def replay(self, actions: Sequence[Sequence[float]]) -> None:

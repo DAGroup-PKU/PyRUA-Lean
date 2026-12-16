@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 """Multi-robot plumbing: the registry, the base class over the fake backend, the package's modules."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from pyrualean import RobotBase, TaskCard, api_reference, get_adapter
 from pyrualean.arms import ArmToolkit
 from pyrualean.libero_xpl import LiberoDojoRobot
 from pyrualean.prompt import _public_members, constants_of
+from pyrualean.robocasa_coder import RobocasaCoderRobot
 from pyrualean.robodojo_xpl import RobodojoOfficialRobot
 from pyrualean.robolab_xpl import RobolabDojoRobot
 from pyrualean.robots import ROBOTS, RobotAdapter
@@ -58,8 +60,7 @@ class ToyRobot(RobotBase):
         return self._stateful("move_pose", {"xyz": [float(v) for v in xyz]}, lambda p: dict(p))
 
 
-def test_the_registry_knows_the_four_robots():
-    assert ROBOTS == ("libero_xpl", "robotwin_xpl", "robodojo_xpl", "robolab_xpl")
+def test_the_registry_knows_the_coder_stations():
     expected = {
         "libero_xpl": (LiberoDojoRobot, "pyrualean.hosts.libero_dojo", ("cam_head", "cam_right_wrist")),
         "robotwin_xpl": (
@@ -73,7 +74,13 @@ def test_the_registry_knows_the_four_robots():
             ("cam_head", "cam_left_wrist", "cam_right_wrist"),
         ),
         "robolab_xpl": (RobolabDojoRobot, "pyrualean.hosts.robolab_dojo", ("cam_head", "cam_right_wrist")),
+        "robocasa_coder": (
+            RobocasaCoderRobot,
+            "pyrualean.hosts.robocasa_coder",
+            ("cam_head", "cam_nav", "cam_right_wrist"),
+        ),
     }
+    assert ROBOTS == tuple(expected)
     host_interface = (
         "Cell", "add_cell_args", "add_boot_args", "cell_from_args", "boot_options", "boot",
         "make_backend", "dump_card",
@@ -89,6 +96,25 @@ def test_the_registry_knows_the_four_robots():
     for gone in ("nao", "libero", "robodojo", "robotwin", "robotwin_dojo", "robodojo_xpl_rgb"):
         with pytest.raises(ValueError, match="unknown robot"):
             get_adapter(gone)
+
+
+def test_mobile_invalid_commands_never_reach_the_actuator(backend):
+    robo = RobocasaCoderRobot(backend)
+    for call in (
+        lambda: robo.home("both"),
+        lambda: robo.move_to([0, 0, 1], arm="left"),
+        lambda: robo.move_to([0, 0, 1], gripper=True),
+        lambda: robo.set_gripper("right", 0),
+        lambda: robo.set_gripper("right", 1, opening=0.5),
+        lambda: robo.move_base(turn=float("nan")),
+        lambda: robo.navigate_to([1, 2, 3]),
+        lambda: robo.navigate_to([1, float("inf")]),
+        lambda: robo.back_project(0, 256),
+        lambda: robo.segment("kettle", camera="cam_left_wrist"),
+    ):
+        with pytest.raises(ValueError):
+            call()
+    assert not backend.calls
 
 
 def _modules() -> list[str]:

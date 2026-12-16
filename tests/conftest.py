@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 """A scripted LIBERO-shaped backend for the robot classes of the coder API (no simulator).
 
 One arm (``right``), a black bowl and a plate on a table, in the canonical frame (the table top at
@@ -36,6 +37,7 @@ class FakeLiberoBackend:
     """One arm, one bowl, one plate.  Success = the bowl let go of over the plate."""
 
     TASK = "put the black bowl on the plate"
+    IMAGE_SIZE = (COLS, ROWS)
     START = (0.0, -0.18, 1.0)
     BASE = (0.0, -0.45, 0.777)
     BOWL = (0.05, -0.05, 0.79)  # centre; 0.05 m tall, 0.12 m across
@@ -99,7 +101,7 @@ class FakeLiberoBackend:
             from PIL import Image
 
             buf = io.BytesIO()
-            Image.new("RGB", (COLS, ROWS), (10, 20, 30)).save(buf, format="PNG")
+            Image.new("RGB", self.IMAGE_SIZE, (10, 20, 30)).save(buf, format="PNG")
             return buf.getvalue()
         if name.endswith(".npz"):
             import numpy as np
@@ -342,6 +344,37 @@ class FakeLiberoBackend:
             "task_language": self.TASK,
             "log": {"command": record["command"], "result": record["result"]},
         }
+
+
+class _MobileEnvelopeBackend(FakeLiberoBackend):
+    """Same test arm and actions, recorded in the mobile station's native envelope."""
+
+    IMAGE_SIZE = (256, 256)
+
+    def _summary(self) -> dict[str, Any]:
+        pose = super()._summary()["state"]
+        x, y, z, qw, qx, qy, qz = pose["right_ee_pose"]
+        return {
+            "instruction": self.TASK,
+            "state": {
+                "tcp_pos": pose["right_tcp_pos"], "pitch": 90, "yaw": 0, "roll": 0,
+                "eef_pos": [x, y, z], "eef_quat": [qx, qy, qz, qw],
+                "gripper": self.opening, "joints": pose["right_arm_joint_state"],
+                "base_pos": [0, -0.45, 0], "base_quat": [0, 0, 0, 1],
+            },
+            "cameras": {
+                camera: {**CALIBRATION, "shape": [256, 256, 3]}
+                for camera in ("cam_head", "cam_nav", "cam_right_wrist")
+            },
+        }
+
+
+@pytest.fixture
+def station_backend():
+    def make(robot: str) -> FakeLiberoBackend:
+        return _MobileEnvelopeBackend() if robot == "robocasa_coder" else FakeLiberoBackend()
+
+    return make
 
 
 @pytest.fixture

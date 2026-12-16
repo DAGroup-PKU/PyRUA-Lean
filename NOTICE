@@ -1,10 +1,18 @@
-PyRUA-Lean (Coder branch)
+PyRUA-Skydive, based on PyRUA-Lean (Coder branch)
 Copyright 2026 PyRUA-Lean Contributors
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This product builds on and talks to third-party software that is installed separately and not
-redistributed here, except for the eight files named below:
+Skydive modifies the Coder simulation harness, hosts, prompts, CLI and tests.
+The Freefall simulation adapter in third_party/skydive-freefall/ is based on
+https://github.com/colonelpanic8/freefall at ddb6e899aea7ecb4f1964348f37c77e47e961743.
+Freefall: Copyright (c) 2026 Ivan Malison, MIT License (see third_party/skydive-freefall/LICENSE).
+The build applies Freefall's reserve-stream-zero.patch to webrtc-sctp 0.17.4 from
+https://github.com/webrtc-rs/webrtc, Copyright (c) 2021 WebRTC.rs, under the MIT option
+of its dual license (see third_party/skydive-freefall/LICENSE-webrtc-sctp).
+
+The following Coder dependencies are installed separately, except for the eight
+LIBERO-PRO files named below:
 
   - RPent (https://github.com/RLinf/RPent), Apache License 2.0: the robot classes mirror RPent's
     tool schemas (tool names, argument names and defaults), and the in-process SAM3 settings

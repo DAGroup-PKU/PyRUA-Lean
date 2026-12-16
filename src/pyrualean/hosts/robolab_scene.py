@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -54,6 +55,7 @@ from typing import Any
 
 import numpy as np
 
+from .common import _step_callback
 from .libero_scene import Frame
 from .robolab_kinematics import PANDA_LIMITS, RobolabKinematics
 
@@ -452,6 +454,12 @@ class RobolabScene:
                 self.first_solved_step = self.steps
             if self.end_on_success:
                 self.solved = True
+        if (callback := _step_callback.get()) is not None:
+            frames = {}
+            for camera, name in CAMERAS.items():
+                rgb = self.env.scene[name].data.output["rgb"]
+                frames[camera] = _np(rgb[0, ..., :3]).astype(np.uint8, copy=False)
+            callback(frames)
         return True
 
     def close(self) -> None:

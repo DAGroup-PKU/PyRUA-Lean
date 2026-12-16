@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -80,7 +81,7 @@ def _render_property(owner: str, name: str, prop: property) -> str:
     return head + ("\n" + textwrap.indent(doc, "    ") if doc else "")
 
 
-def _render_result_type(cls: type) -> str:
+def _render_result_type(cls: type, doc_override: str | None = None) -> str:
     parts = []
     for item in fields(cls):
         parts.append(f"{item.name}: {_annotation(item.type)}")
@@ -93,7 +94,7 @@ def _render_result_type(cls: type) -> str:
             ret = _annotation(inspect.signature(member.fget).return_annotation)
             doc = inspect.getdoc(member.fget) or ""
             extra.append(f"    .{name} -> {ret}: {doc}")
-    doc = inspect.getdoc(cls) or ""
+    doc = inspect.cleandoc(doc_override) if doc_override else inspect.getdoc(cls) or ""
     body = textwrap.indent(doc, "    ") if doc else ""
     return "\n".join(part for part in [head, body, *extra] if part)
 
@@ -222,21 +223,21 @@ EXCEPTIONS = (
 def api_reference(robot_cls: type, *, var: str = "robo") -> str:
     """Render the program-facing API of the coder harness from its live definition.
 
-    Every robot the coder harness drives has the same API (:func:`pyrualean.harness.check_coder_robot`:
-    member for member and field for field), so the reference is rendered once, from
-    :func:`pyrualean.harness.coder_reference_class`, and shown as ``Robot``; ``robot_cls`` is the
-    robot of the episode, checked against it.  The numbers of one robot and one scene are not in
-    it: the task card states them.
+    Fixed stations share the reference class and text. For the mobile station render the
+    live API, including the base and the meanings of the shared fields in its world frame.
     """
 
-    from .harness import CODER_CLASS_NAME, check_coder_robot, coder_reference_class
+    from .harness import CODER_CLASS_NAME, _is_robocasa, check_coder_robot, coder_reference_class
 
-    check_coder_robot(robot_cls)
-    robot_cls = coder_reference_class()
+    driven = check_coder_robot(robot_cls)
+    robot_cls = driven if _is_robocasa(driven) else coder_reference_class()
     sections: list[str] = []
     class_doc = inspect.getdoc(robot_cls) or ""
     sections.append(f"class {CODER_CLASS_NAME}\n{textwrap.indent(class_doc, '    ')}")
-    constants = [f"{var}.{name} = {value!r}" for name, value in constants_of(robot_cls).items()]
+    constants = [
+        f"{var}.{name} = {value!r}" for name, value in constants_of(robot_cls).items()
+        if name != "LEFT" or "left" in robot_cls.ARMS
+    ]
     if constants:
         sections.append("Constants:\n" + "\n".join(f"    {c}" for c in constants))
     members: list[str] = []
@@ -246,8 +247,9 @@ def api_reference(robot_cls: type, *, var: str = "robo") -> str:
         else:
             members.append(_render_callable(var, name, member))
     sections.append("Methods and attributes of `robo`:\n\n" + "\n\n".join(members))
+    result_docs = getattr(robot_cls, "_RESULT_DOCS", {})
     results = [
-        _render_result_type(cls)
+        _render_result_type(cls, result_docs.get(cls))
         for cls in getattr(robot_cls, "RESULT_TYPES", ())
         if is_dataclass(cls)
     ]

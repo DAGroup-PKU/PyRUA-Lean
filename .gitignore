@@ -5,3 +5,9 @@ __pycache__/
 build/
 dist/
 runs/
+envs/
+.venv/
+.env
+.env.*
+.ruff_cache/
+checkpoints/

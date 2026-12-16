@@ -1,3 +1,4 @@
+# Modified for PyRUA-Skydive simulation support.
 # Copyright 2026 PyRUA-Lean Contributors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -31,6 +32,7 @@ import numpy as np
 from ..robodojo import HOME_MAX_ACTIONS, HOME_TOL_RAD
 from . import robodojo_kinematics as kin
 from . import robodojo_sight as sight
+from .common import _capture_xpl
 
 ARMS = kin.ARMS
 #: Extra native actions at the end of a motion while the joints settle on the target.
@@ -198,8 +200,9 @@ def _act(
             g = _keep(primitives, state, arm)
         _remember(primitives, arm, g)
         action[f"{arm}_ee_joint_state"] = [float(g)]
-    _obs_step, _reward, _done, info = primitives.env.step(action)
+    _obs_step, _reward, done, info = primitives.env.step(action)
     obs = _obs(primitives)
+    _capture_xpl(primitives.env, obs, done)
     return obs["state"], (info.get("status") or {}) if isinstance(info, dict) else {}
 
 
