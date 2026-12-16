@@ -38,9 +38,11 @@ DEFAULT_TASKS = [
     "stack_blocks",
     "align_blocks",
     "solve_equation",
-    "stack_bowls_random",
+    "stack_bowls",
     "put_bottles_into_dustbin",
     "match_and_pick_from_conveyor",
+    "cover_blocks",
+    "fold_clothes_random",
 ]
 
 
@@ -71,7 +73,7 @@ def prepare_bench_root(
 
     policies_dir = bench_root / "XPolicyLab" / "policy"
     policies_dir.mkdir(parents=True, exist_ok=True)
-    skip = shutil.ignore_patterns("__pycache__", "*.pyc")
+    skip = shutil.ignore_patterns("__pycache__", "*.pyc", "checkpoints")
 
     for policy_name, repo in (
         ("PyRUA_Lean_Release", release_repo),
@@ -166,10 +168,16 @@ def run_task_batch(
     """
     from pyrualean.openai_runtime import estimate_api_cost_usd
 
+    # RoboDojo launches the policy from another working directory. Resolve every shared
+    # path in the caller before the subprocess can reinterpret a relative --out.
+    bench = bench.resolve()
+    out_dir = out_dir.resolve()
+    sam3_ckpt = sam3_ckpt.resolve()
+    conda_root, conda_envs_path = conda_root.resolve(), conda_envs_path.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     is_duplex = mode != "release"
     policy = "PyRUA_Lean_Skydive" if is_duplex else "PyRUA_Lean_Release"
-    repo = skydive_repo if is_duplex else release_repo
+    repo = (skydive_repo if is_duplex else release_repo).resolve()
     ckpt = model.replace("/", "_")
     info = f"ckpt_name={ckpt},action_type=joint"
     run_id = f"{mode}_{task}_batch_{int(time.time())}"
@@ -415,7 +423,7 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description="Paired official RoboDojo benchmark runner")
     parser.add_argument("--tasks", default=",".join(DEFAULT_TASKS))
-    parser.add_argument("--layouts", default="0,1,2")
+    parser.add_argument("--layouts", default="0,1,2", help="Use 0 through 9 for the ten-layout evaluation.")
     parser.add_argument("--modes", default="release,skydive_duplex")
     parser.add_argument("--base-url", default=os.environ.get("PYRUALEAN_BASE_URL", "http://127.0.0.1:30000/v1"))
     parser.add_argument("--model", default="PyRUA-Coder-1.0")
@@ -432,7 +440,7 @@ def main() -> int:
     parser.add_argument(
         "--episode-end",
         choices=("evaluator", "finish"),
-        default=os.environ.get("PYRUALEAN_EPISODE_END", "evaluator"),
+        default=os.environ.get("PYRUALEAN_EPISODE_END", "finish"),
     )
     parser.add_argument("--gpu", default="0")
     parser.add_argument("--bench-root", default=os.environ.get("ROBODOJO_BENCH_ROOT", "./runs/robodojo_bench"))
@@ -460,11 +468,11 @@ def main() -> int:
     parser.add_argument("--conda-envs", default=os.environ.get("CONDA_ENVS_DIR", os.path.expanduser("~/miniconda3/envs")))
     parser.add_argument(
         "--sam3-ckpt",
-        default=os.environ.get("SAM3_CKPT", ""),
+        default=os.environ.get("SAM3_CKPT") or os.environ.get("SAM3_CHECKPOINT_PATH", ""),
         help="Path to SAM3 checkpoint sam3.pt (or set SAM3_CKPT).",
     )
-    parser.add_argument("--policy-env", default="xpl-policy")
-    parser.add_argument("--eval-env", default="xpl-sim")
+    parser.add_argument("--policy-env", default=os.environ.get("PYRUA_ROBODOJO_POLICY_ENV", "pyrua-policy"))
+    parser.add_argument("--eval-env", default=os.environ.get("PYRUA_ROBODOJO_SIM_ENV", "pyrua-sim"))
     parser.add_argument("--transit-chunk", default="16")
     parser.add_argument("--lazy-vision", default="1")
     parser.add_argument("--kv-hi", default="")
@@ -473,12 +481,29 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    out_root = Path(args.out)
+    if not args.source_root:
+        parser.error("Set --source-root or source pyrua-robodojo.env first.")
+    source_root = Path(args.source_root).expanduser().resolve()
+    if not (source_root / "scripts" / "robodojo.sh").is_file():
+        parser.error("--source-root must point to an installed RoboDojo checkout.")
+    assets_root = Path(args.assets_root or source_root).expanduser().resolve()
+    if not ((assets_root / "Assets" / "Eval_Layout").is_dir() or (assets_root / "Eval_Layout").is_dir()):
+        parser.error("Set --assets-root to the RoboDojo Assets directory or its parent.")
+    ckpt = (
+        Path(args.sam3_ckpt).expanduser()
+        if args.sam3_ckpt
+        else source_root / "XPolicyLab/policy/PyRUA_Lean/checkpoints/sam3.pt"
+    )
+    if not ckpt.is_file():
+        parser.error("Set --sam3-ckpt or SAM3_CHECKPOINT_PATH to the SAM3 checkpoint.")
+    if Path(args.bench_root).expanduser().resolve() == source_root:
+        parser.error("--bench-root must be separate from the RoboDojo source checkout.")
+    out_root = Path(args.out).expanduser().resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     bench = prepare_bench_root(
-        Path(args.bench_root),
-        Path(args.source_root),
-        Path(args.assets_root),
+        Path(args.bench_root).expanduser().resolve(),
+        source_root,
+        assets_root,
         Path(args.release_repo),
         Path(args.skydive_repo),
     )
@@ -503,8 +528,12 @@ def main() -> int:
         for line in rows_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
+                # Keep the append-only log, but retry missing outputs and count each pair once.
+                key = (r["tag"], r["mode"])
+                if r.get("status") == "no_result" or key in existing:
+                    continue
                 rows.append(r)
-                existing.add((r["tag"], r["mode"]))
+                existing.add(key)
 
     print(
         f"RoboDojo-Bench (batched): {len(tasks)} tasks x {len(layouts)} layouts x {len(modes)} modes "
@@ -534,7 +563,7 @@ def main() -> int:
                 skydive_repo=Path(args.skydive_repo),
                 conda_root=Path(args.conda_root),
                 conda_envs_path=Path(args.conda_envs),
-                sam3_ckpt=Path(args.sam3_ckpt),
+                sam3_ckpt=ckpt,
                 policy_env=args.policy_env,
                 eval_env=args.eval_env,
                 duplex_env=duplex_env,
@@ -564,6 +593,9 @@ def main() -> int:
     (out_root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("\n=== ROBODOJO SUMMARY ===", flush=True)
     print(json.dumps(summary, indent=2), flush=True)
+    if any(r.get("status") == "no_result" for r in rows):
+        print("Missing policy results. Check robodojo.log and resume with the same --out.", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -1,6 +1,6 @@
 # PyRUA-Duplex — Architecture, Implementation & Simulation Benchmark Report
 
-> Skydive-style full-duplex simulation runtime built on top of `DAGroup-PKU/PyRUA-Lean` (`Coder` branch) for `Qwen3.8-27B` (`PyRUA-Coder-1.0`). Zero model retraining, zero privileged simulator ground truth, simulation-only release.
+> Skydive-style full-duplex simulation runtime built on top of `DAGroup-PKU/PyRUA-Lean` (`Coder` branch) for `Qwen3.8-27B` (`PyRUA-Coder-1.0`). Simulation code for a frozen PyRUA-Coder 1.0 policy. See the [observation protocol](#observations).
 
 ---
 
@@ -10,7 +10,7 @@ Standard turn-based robot coding agents suffer from five sequential bottlenecks:
 
 1. **Full-cell decode blocking**: the robot sits motionless until the entire Python cell finishes streaming, wasting `0.9–3.0 s` per turn before the first action begins.
 2. **Serial perception stalls**: `robo.locate(...)` / `robo.segment(...)` wait until execution starts, even though target strings are already visible in early tokens.
-3. **Zero mid-flight preemption**: mid-execution scene shifts, user goal overrides, or human-hand safety hazards are ignored until the current cell completes (`15–30+` wasted/unsafe steps).
+3. **Delayed redirection.** In the baseline a pending instruction is delivered when the current cell returns. An old motion may continue after the instruction changes.
 4. **Slow System-2 loop for continuous physics**: tracking a silently relocated target/receptacle or catching a mid-air grasp slip takes a full VLM round-trip when handled purely by the LLM.
 5. **Multi-turn vision context growth & per-step transport**: long-horizon episodes accumulate dozens of images and serialize full RGB-D frames on every 20 Hz transit step.
 
@@ -26,7 +26,7 @@ Standard turn-based robot coding agents suffer from five sequential bottlenecks:
 | `stream_parser.py` | Incremental AST parser splitting live SSE tool-call deltas into executable top-level Python statements + speculative `locate`/`segment` call extraction. |
 | `duplex_runtime.py` | Full-duplex SSE streaming runtime (`run_skydive_duplex_agent`): overlaps token decoding with statement execution, supports `<0.5 ms` mid-stream HTTP abort on true preemption while draining ordinary non-preempted Python errors cleanly to protect hybrid Mamba-SSM RadixCache. |
 | `perception.py` | `CachedSam3Client` (background speculative SAM3 prefetch + frame-hash deduplication), per-camera lazy vision materialization (`ensure_camera_fn`), fast image encoding, and asynchronous step PNG persistence. |
-| `reflex.py` | `SteeringChannel` (sub-ms preemption), `DuplexController`, 20 Hz `SlipMonitor`, `StallMonitor`, and non-privileged 5 Hz RGB-D `VisualTargetTracker` (zero ground truth, pure mask-template + depth re-projection + SAM3 reacquisition). |
+| `reflex.py` | `SteeringChannel` (sub-ms preemption), `DuplexController`, 20 Hz `SlipMonitor`, `StallMonitor`, and RGB-D `VisualTargetTracker` (template matching, depth reprojection and SAM3 reacquisition). |
 | `safety.py` | `ReleaseGate` (instant motion freeze & clean resume on workspace hazards) and two-tier T1/T2 pre-execution safety probes. |
 | `hooks.py` | Non-invasive hooks for LIBERO and RoboDojo/XPolicyLab (`StreamingCellSession`, step-level reflexes, carry-aware scene-change verification, descending-place anchor inheritance, and RoboDojo `step_chunk` transit/carry micro-chunking with `rem <= 2` precision tails). |
 | `kv_window.py` | `HysteresisVisionWindow` preserving append-only radix KV prefix reuse (`hi=14, lo=4` on LIBERO; `hi=48, lo=20, 110K` on RoboDojo to avoid compaction thrashing). |
@@ -37,48 +37,46 @@ Standard turn-based robot coding agents suffer from five sequential bottlenecks:
 
 ---
 
-## 3. Experimental Results (Strictly Paired Simulation Benchmarks)
+## Observations
 
-All experiments use identical `Qwen3.8-27B` (`PyRUA-Coder-1.0`) BF16+MTP weights, identical seeds/layouts, and zero privileged simulator information. Every summary JSON is archived in [`docs/benchmarks/`](benchmarks/).
+**Zero privileged state for target poses** describes the input to the target estimator. The tracker uses RGB-D, camera calibration and masks from SAM3. The policy does not receive a target's simulator position, velocity or perturbation vector.
 
-### 3.1 `LIBERO-MAX Lite-PRO` (Official 240 Pairs = 960 Episodes per Run, 8 Dynamic Events × 30 Cases)
+The LIBERO host uses the simulator for robot state and geometry. Its [robot self-mask](../src/pyrualean/hosts/libero_scene.py) identifies pixels belonging to the arm, hand and fingers via renderer segmentation. The shared `locate` tool excludes these pixels when measuring objects. Duplex can also consult the mask for occlusion and scene-change checks. LIBERO-MAX inherits this host behavior. The evaluation harness accesses simulator state separately to inject changes and score outcomes. Compare systems using matched observation pipelines.
 
-Evaluated under `--episode-end evaluator` with `0` error episodes across all 4 full 960-episode ablation runs (`3,840` total episodes). Each case runs paired **Base** (no intervention) and **Dynamic** (mid-execution intervention) arms, reporting paired dynamic decay `Δ = Dynamic − Base`.
+## 3. Experimental Results
 
-#### Full 4-Run Progression (`n = 240` Base + `n = 240` Dynamic per run)
+Comparisons pair the same model weights and task layouts. Time to first action (TTFA) measures the first call to `locate`, `segment`, `move_pose`, `grip` or `home`. A perception query may precede any physical motion. The full episode time includes retries and failed attempts.
 
-| Variant (`docs/benchmarks/`) | Base SR (Rel → **Duplex**) | Dynamic SR (Rel → **Duplex**) | Paired Decay `Δ` (Rel → **Duplex**) | Base Wall / TTFA Speedup | Dynamic Wall / TTFA Speedup |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **`v2.1`** ([JSON](benchmarks/libero_max_lite_pro_240_v21_summary.json)) | `76.67% → 78.33%` (**`+1.66 pp`**) | `63.75% → 70.83%` (**`+7.08 pp`**) | `−12.92 → −7.50 pp` (**`+5.42 pp`**) | `1.03×` / `1.23×` | `0.99×` / `1.21×` |
-| **`v3`** Dynamic-Reactive ([JSON](benchmarks/libero_max_lite_pro_240_v3_summary.json)) | `78.75% → 77.92%` (`−0.83 pp`) | `65.83% → 71.67%` (**`+5.84 pp`**) | `−12.92 → −6.25 pp` (**`+6.67 pp`**) | **`1.14×`** / **`1.46×`** | **`1.13×`** (`1.24×` med) / **`1.40×`** |
-| **`v3.2`** Carry-Safe ([JSON](benchmarks/libero_max_lite_pro_240_v32_summary.json)) | `80.83% → 78.33%` (`−2.50 pp`) | `63.33% → 69.58%` (**`+6.25 pp`**) | `−17.50 → −8.75 pp` (**`+8.75 pp`**) | **`1.14×`** / **`1.51×`** | **`1.09×`** / **`1.43×`** |
-| **`v3.3`** Base-Zero-FP ([JSON](benchmarks/libero_max_lite_pro_240_v33_summary.json)) | `76.67% → 79.58%` (**`+2.91 pp`**) | `67.92% → 68.33%` (**`+0.41 pp`**) | `−8.75 → −11.25 pp` (`−2.50 pp`) | **`1.15×`** (`32.96 → 28.58s`) / **`1.47×`** | **`1.13×`** (`37.88 → 33.55s`) / **`1.39×`** |
+### 3.1 LIBERO-MAX Lite-PRO
 
-#### Per-Event Dynamic Breakdown (`v3` Dynamic-Reactive & `v3.3` Base-Zero-FP, `n = 30` pairs/event)
+The [complete run behind the README](benchmarks/libero_max_lite_pro_240_v3_summary.json) includes 240 layouts, two conditions (base and dynamic) and both harnesses. The 960 episodes used `--episode-end evaluator`. All assigned cases count, including cases in which the event never fired. This is the run with the highest observed Duplex dynamic success among the archived evaluations.
 
-| `LIBERO-MAX` Event (`n=30` each) | `v3` Dyn SR (Rel → **Duplex**) | `v3` Dyn Wall | `v3.3` Base SR (Rel → **Duplex**) | `v3.3` Dyn SR (Rel → **Duplex**) | `v3.3` Dyn Wall |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `receptacle_relocation` | `16.7% → 46.7%` (**`+30.0 pp`**) | `46.9s → 38.9s` (`1.21×`) | `80.0% → 76.7%` | `16.7% → 43.3%` (**`+26.7 pp`**) | `50.1s → 37.4s` (**`1.34×`**) |
-| `target_relocation` | `63.3% → 73.3%` (**`+10.0 pp`**) | `46.2s → 34.6s` (**`1.33×`**) | `80.0% → 80.0%` | `76.7% → 66.7%` (`−10.0 pp`) | `46.6s → 40.0s` (`1.17×`) |
-| `distractor_burst` | `66.7% → 86.7%` (**`+20.0 pp`**) | `37.0s → 31.6s` (`1.17×`) | `93.3% → 100.0%` (**`+6.7 pp`**) | `80.0% → 73.3%` (`−6.7 pp`) | `35.6s → 32.7s` (`1.09×`) |
-| `camera_shift` | `73.3% → 76.7%` (**`+3.3 pp`**) | `36.2s → 33.1s` (`1.09×`) | `80.0% → 80.0%` | `70.0% → 80.0%` (**`+10.0 pp`**) | `33.9s → 30.6s` (`1.11×`) |
-| `illumination_switch` | `86.7% → 90.0%` (**`+3.3 pp`**) | `23.9s → 23.0s` (`1.04×`) | `90.0% → 86.7%` | `90.0% → 83.3%` (`−6.7 pp`) | `25.6s → 25.1s` (`1.02×`) |
-| `visual_theme_switch` | `83.3% → 80.0%` (`−3.3 pp`) | `29.5s → 25.2s` (`1.17×`) | `66.7% → 83.3%` (**`+16.7 pp`**) | `80.0% → 80.0%` (`+0.0 pp`) | `28.2s → 24.2s` (`1.17×`) |
-| `sensor_noise_onset` | `83.3% → 80.0%` (`−3.3 pp`) | `31.0s → 29.1s` (`1.06×`) | `76.7% → 80.0%` (**`+3.3 pp`**) | `80.0% → 76.7%` (`−3.3 pp`) | `31.2s → 31.4s` (`0.99×`) |
-| `obstacle_insertion` | `53.3% → 40.0%` (`−13.3 pp`) | `52.7s → 51.9s` (`1.01×`) | `46.7% → 50.0%` (**`+3.3 pp`**) | `50.0% → 43.3%` (`−6.7 pp`) | `51.8s → 47.1s` (`1.10×`) |
+| Condition | PyRUA Coder Harness | PyRUA-Duplex+Coder | Mean wall time | Mean TTFA |
+| --- | ---: | ---: | ---: | ---: |
+| Base | 189/240 | 187/240 | 32.99 → 28.91 s | 2.004 → 1.374 s |
+| Dynamic | 158/240 | **172/240** | 37.91 → 33.43 s | 1.914 → 1.364 s |
 
-- **Key engineering lessons verified by ablations**:
-  - Removing open-air waypoint shortcutting (`air_waypoint`) recovered `obstacle_insertion` (`v3` `−13.3 pp` → `v3.2` `+3.3 pp`).
-  - Carry-aware arm+payload dilation (`is_carrying`, `carry_dilate_cells=9`) eliminated carried-object `world_object_change` false positives (`7/37` → `1/240` on Base).
-  - Requiring SAM3 verification on projected wrist boxes & Step-0 templates plus descending-place anchor inheritance cut Base `visual_servo_adjust` false triggers `15 → 3` and lifted Base SR to **`79.58% (+2.91 pp)`**.
+Dynamic success increased by **14/240 (+5.8 percentage points)**. Destination relocation went from 5 to 14 solves in 30 trials. Target relocation went from 19 to 22 in 30. This is a separate benchmark from RT-Bench's moving-target test.
 
----
+<details>
+<summary>Other complete evaluations and selection protocol</summary>
+
+Each row uses an independent paired evaluation of the same 240 layouts. Compare both sides within a row. The project page also reports selected per-event results from the two evaluations marked below. Those rows are not summed into an overall score.
+
+| Archived summary | Base success (baseline → Duplex) | Dynamic success | Dynamic mean time |
+| --- | ---: | ---: | ---: |
+| [Initial evaluation](benchmarks/libero_max_lite_pro_240_v21_summary.json) | 184 → 188 | 153 → 170 | 54.11 → 54.90 s |
+| [Dynamic results in README and project page](benchmarks/libero_max_lite_pro_240_v3_summary.json) | 189 → 187 | 158 → 172 | 37.91 → 33.43 s |
+| [Carry-aware evaluation](benchmarks/libero_max_lite_pro_240_v32_summary.json) | 194 → 188 | 152 → 167 | 37.74 → 34.62 s |
+| [Additional project page evaluation](benchmarks/libero_max_lite_pro_240_v33_summary.json) | 184 → 191 | 163 → 164 | 37.88 → 33.55 s |
+
+</details>
 
 ### 3.2 Official Isaac Sim 5.1 RoboDojo
 
 All RoboDojo runs use the exact official protocol (`eval_seed=2`, `episode_end=finish`, `observation=rgbd`, `action_type=joint`, `env_cfg=arx_x5`), reporting both strict zero-leak `finish_success` and `solved_within_budget`.
 
-#### A. 10-Task × 10-Seed Core (`100` Pairs / `200` Episodes, `v4`, BF16+MTP — `10/10` All Tasks Faster)
+#### A. 10-Task × 10-Seed Core (`100` Pairs / `200` Episodes, BF16+MTP — `10/10` All Tasks Faster)
 
 | Official RoboDojo Task (`n=10` layouts each) | Solved-in-Budget (Rel → **Duplex**) | Finish Success (Rel → **Duplex**) | Policy Wall Mean (Rel → **Duplex**) | Policy Speedup | Total Speedup |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -96,9 +94,9 @@ All RoboDojo runs use the exact official protocol (`eval_seed=2`, `episode_end=f
 
 *(Historical 3-layout warm-cache split is archived in [`docs/benchmarks/robodojo_10task_summary.json`](benchmarks/robodojo_10task_summary.json): Finish `76.7% → 83.3% (+6.7 pp)`, warm mean `1.43×` / warm median `1.65×`.)*
 
-#### B. 54-Task × 10-Seed Full Suite (`v4`, `--episode-end finish`, In-Progress Snapshot: `25/54` Complete Paired Tasks = `500` Eps, `0` Errors)
+#### B. 54-Task × 10-Seed Full Suite (`--episode-end finish`, In-Progress Snapshot: `25/54` Complete Paired Tasks = `500` Eps, `0` Errors)
 
-RoboDojo `v4` applies three forensic regression fixes identified over long-horizon multi-turn tasks: disabling `early_stall_reflex` (`enable_stall_reflex=False`), disabling `t2_loop_guard` (`enable_t2_loop_guard=False`), and raising the vision KV window (`kv_vision_hi=48, kv_vision_lo=20, kv_max_prompt_tokens=110000`) with `transit_chunk=16, carry_chunk=12`.
+The RoboDojo configuration applies three forensic regression fixes identified over long-horizon multi-turn tasks: disabling `early_stall_reflex` (`enable_stall_reflex=False`), disabling `t2_loop_guard` (`enable_t2_loop_guard=False`), and raising the vision KV window (`kv_vision_hi=48, kv_vision_lo=20, kv_max_prompt_tokens=110000`) with `transit_chunk=16, carry_chunk=12`.
 
 - **Overall (`25` complete 10-seed tasks = `250` pairs, `0` errors)**:
   - `solved_within_budget`: Release `121/250 (48.40%)` vs PyRUA-Duplex `119/250 (47.60%, −0.80 pp)`
@@ -106,7 +104,7 @@ RoboDojo `v4` applies three forensic regression fixes identified over long-horiz
   - Policy wall-clock: **`174.67s → 132.09s` (`1.32×` mean / `1.26×` median)**; Total wall: **`213.47s → 168.87s` (`1.26×`)**; **`24/25`** tasks faster!
   - **`_random` tasks (`30` pairs)**: Release `76.67%` → **PyRUA-Duplex `83.33%` (`+6.67 pp`)**, **`1.31×`** policy wall / **`1.32×`** total wall.
   - Standout 10-seed wins: `fold_clothes` `5→7/10 (+20 pp, 1.41×)`, `align_blocks` `9→10/10 (+10 pp, 1.65×)`, `stack_blocks` `10/10 (1.72×)`, `stack_blocks_random` `9→10/10 (+10 pp, 1.65×)`, `match_and_pick_from_conveyor` `8→9/10 (+10 pp, 1.69×)`, `put_bottles_into_dustbin` `7→8/10 (+10 pp, 1.55×)`, `swap_T` `7/10 (1.76×)`, `general_pickup` `9/10 (1.60×)`.
-- Raw per-task JSON: [`docs/benchmarks/robodojo_54task_10seed_summary.json`](benchmarks/robodojo_54task_10seed_summary.json) *(auto-updated to `54/54` upon completion of the remaining long-tail tasks)*.
+- Raw per-task JSON: [`docs/benchmarks/robodojo_54task_10seed_summary.json`](benchmarks/robodojo_54task_10seed_summary.json) (snapshot at the time of release).
 
 ---
 
@@ -114,8 +112,8 @@ RoboDojo `v4` applies three forensic regression fixes identified over long-horiz
 
 | Run (`docs/benchmarks/libero_long_10seed_summary.json`) | Success Rate (Rel → **Duplex**) | Mean Wall (Rel → **Duplex**) | Median Wall (Rel → **Duplex**) | TTFA (Rel → **Duplex**) | Decode/Action Overlap Saved |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`v3`** (`100` pairs / `200` eps, `0` errs) | `80.0% → 79.0%` | `47.34s → 43.22s` (**`1.10×`**) | `40.07s → 35.05s` (**`1.14×`**) | `1.73s → 1.08s` (**`1.60×`**) | `13.05s`/ep |
-| **`v3.3`** (`100` pairs / `200` eps, `0` errs) | `79.0% → 75.0%` | `48.06s → 42.31s` (**`1.14×`**) | `40.13s → 36.67s` (**`1.09×`**) | `1.73s → 1.05s` (**`1.65×`**) | `12.72s`/ep |
+| **README evaluation** (`100` pairs / `200` eps, `0` errs) | `80.0% → 79.0%` | `47.34s → 43.22s` (**`1.10×`**) | `40.07s → 35.05s` (**`1.14×`**) | `1.73s → 1.08s` (**`1.60×`**) | `13.05s`/ep |
+| **Additional evaluation** (`100` pairs / `200` eps, `0` errs) | `79.0% → 75.0%` | `48.06s → 42.31s` (**`1.14×`**) | `40.13s → 36.67s` (**`1.09×`**) | `1.73s → 1.05s` (**`1.65×`**) | `12.72s`/ep |
 
 ### 3.4 LIBERO Full 4-Suite Evaluation (20 Tasks × 2 Modes = 40 Episodes, BF16+MTP)
 
@@ -127,38 +125,61 @@ RoboDojo `v4` applies three forensic regression fixes identified over long-horiz
 | `libero_10` (long-horizon) | `5/5` / `5/5` | `25.81s` → **`19.36s`** | **`1.33×`** |
 | **ALL 4 Suites (20 Tasks)** | **`19/20 (95%)` / `19/20 (95%)`** | **`15.58s` → `12.56s`** (med `12.92s` → **`10.10s`**) | **`1.24×` mean / `1.28×` med** (`17/20` faster · TTFA **`1.68×`**) |
 
-### Appendix A: Controlled Real-Time Micro-Benchmark (`RT-Bench`, Preemption & Reflex Telemetry)
+### RT-Bench
 
-To measure sub-millisecond preemption latency, safety-gate violation counts, and KV/prefetch hit rates in isolation, we additionally run a controlled 5-scenario stress suite (`90` pairs = `180` episodes, BF16+MTP; [`docs/benchmarks/rt_bench_3seed_summary.json`](benchmarks/rt_bench_3seed_summary.json)):
+The archived run contains 90 pairs (180 completed episodes) with seeds 40, 41 and 42. Each of the four intervention scenarios has five tasks per seed. The static condition has ten. Task success uses the final LIBERO predicate at episode end.
 
-| Scenario (18 pairs each) | Metric | PyRUA-Coder **Release** | **PyRUA-Duplex** | Gain |
-| :--- | :--- | :---: | :---: | :--- |
-| **Static LIBERO** | Wall / TTFA | `11.18s` / `0.85s` | **`9.59s` / `0.48s`** | **`1.17×` wall · `1.77×` TTFA** |
-| **Mid-Flight Redirect** | Wasted Steps / Wall | `15.6` / `15.92s` | **`0.0` / `12.50s`** | **`0.20 ms` preempt · `1.27×` wall** |
-| **Moving Target (5.7 cm, 0 notice)** | Median Wall / Success | `19.39s` / `83.3%` | **`9.04s` / `94.4%`** | **`2.14×` median · `+11.1 pp` acc** |
-| **Safety Hazard (1.5s Hand)** | Violation Steps / Safe-SR | `12.27` / `0.0%` | **`0.00` / `94.4%`** | **100% zero violations** |
-| **Mid-Carry Grasp Slip (0 notice)** | Wasted Steps / Wall | `12.8` / `18.62s` | **`6.3` / `15.33s`** | **`−51%` waste · `1.21×` wall** |
-| **OVERALL (90 Pairs / 180 Eps)** | **Safe-Success / Wall / TTFA** | **`77.8%` / `15.39s` / `0.902s`** | **`94.4%` / `12.32s` / `0.472s`** | **`+16.7 pp` · `1.25×` (`p=1.78e-11`) · TTFA `1.91×`** |
+| Scenario | Pairs | Final successes (baseline → Duplex) | Mean episode time (s) | Additional measure (baseline → Duplex) |
+| --- | ---: | ---: | ---: | --- |
+| Static | 30 | 29 → 30 | 13.12 → 10.56 | Mean TTFA 0.901 → 0.472 s |
+| Redirect | 15 | 14 → 14 | 14.87 → 13.45 | Extra steps in the old cell 15.6 → 0 |
+| Moving target | 15 | **12 → 12** | 21.50 → 12.77 | Median time **19.39 → 9.04 s (2.14×)** |
+| External pause | 15 | 15 → 15 | 11.09 → 11.22 | Action calls during the signal 12.27 → 0 |
+| Grasp slip | 15 | 15 → 14 | 18.62 → 15.33 | Extra steps in the old cell 11.47 → 5.67 |
+| Overall | 90 | **85 → 85** | 15.39 → 12.31 | Mean TTFA 0.902 → 0.472 s |
 
-- **Telemetry**: KV Prefix Hit **`93.09%`**, Speculative SAM3 Prefetch Hit **`97.8%`**, Median Preempt Latency **`0.20 ms`**.
-- **Stacking with `W4MLP-FP8Attn` (90 eps Seed 40)**: Harness saves `4.4×` more wall time than quantization alone (`3.98s` vs `0.90s`); stacking both achieves **`30/30 (100%)` Safe-Success**, **`1.41×–1.44×`** overall (`10.76–10.94s` vs `15.45s` BF16 Release), and **`2.48×`** (`8.66s`) on Moving Target (peak `309.1 tok/s`).
+The pause is an injected 1.5-second signal. Counting only successes with zero action calls during the pause gives 70/90 vs. 85/90 across the suite. The entire difference on this stricter metric comes from the pause condition. Software stream cancellation, reaction time to the next tool call and physical braking are distinct measurements.
 
----
+**Moving target.** The object shifted by 5.70–5.85 cm in all 30 episodes. Paired counts are nine joint successes, three baseline-only successes and three Duplex-only successes. Duplex was faster on all nine joint successes.
+
+| Seed | PyRUA Coder Harness | PyRUA-Duplex+Coder |
+| --- | ---: | ---: |
+| 40 | 4/5 | 5/5 |
+| 41 | 3/5 | 4/5 |
+| 42 | 5/5 | 3/5 |
+| Total | 12/15 | 12/15 |
+
+**Post-hoc retry analysis.** The baseline solved 0/15 with exactly one gripper close cycle. Duplex solved 12/15 with exactly one. We count a transition to CLOSE on native action channel 6 (zero-based). KEEP and repeated CLOSE commands leave the count unchanged until the gripper receives OPEN. This measures how often the robot completed the task without closing again. It does not establish first-grasp contact accuracy.
+
+The [per-episode metrics](benchmarks/rt_bench_3seed_pairs.jsonl) reproduce the [archived summary](benchmarks/rt_bench_3seed_summary.json). The archive uses `release` and `skydive_duplex` as the two mode keys. The audit checks the aggregate log against individual `rt_result.json` files and counts close cycles from `native_actions.jsonl`. No model prompts, images or control trajectories are included in the metrics file.
+
+```bash
+# Verify the published metrics without a simulator.
+python -m pytest -q tests/test_duplex_release.py -k archived_pairs
+# Audit a fresh, unsharded run after executing the README command.
+python benchmarks/audit_rt.py runs/rt_bench > runs/rt_audit.jsonl
+```
 
 ## 4. Environment Variables & CLI Flags
 
 - `--duplex` on `pyrualean play`: enables PyRUA-Duplex full-duplex runtime.
-- `PYRUALEAN_DUPLEX=1`: enables PyRUA-Duplex in XPolicyLab (`RoboDojo` / `RoboTwin`).
+- `PYRUALEAN_DUPLEX=1`: enables PyRUA-Duplex in the RoboDojo XPolicyLab adapter.
 - `PYRUALEAN_TRANSIT_CHUNK=16` / `PYRUALEAN_CARRY_CHUNK=12`: RoboDojo transit & carry micro-chunk sizes (`1` disables chunking).
 - `PYRUALEAN_LAZY_VISION=1`: enables per-camera lazy vision materialization during micro-chunked transit.
 - `PYRUALEAN_KV_VISION_HI=48` / `PYRUALEAN_KV_VISION_LO=20`: hysteresis vision window bounds (default `48/20` on RoboDojo `qwen`, `64/20` on `openai_tools`, `14/4` on LIBERO).
-- `PYRUALEAN_STALL_REFLEX=0` / `PYRUALEAN_T2_LOOP_GUARD=0`: optional RoboDojo stall/loop reflexes (disabled by default for zero accuracy regression).
+- `PYRUALEAN_STALL_REFLEX=0` / `PYRUALEAN_T2_LOOP_GUARD=0`: optional RoboDojo stall/loop reflexes (disabled by default).
 - `PYRUALEAN_IMAGE_FORMAT=png` (or `jpeg`): lossless PNG default or JPEG-92 transport.
 - `PYRUALEAN_HTTP_PROXY`: optional explicit HTTP proxy for non-localhost endpoints.
 
 ---
 
-## 5. S3 Pipelined Acceleration & Two-Phase Bilingual Voice Stream (Opt-In)
+## Voice
+
+Use `--duplex --steering-stdin` to submit live text or WAV clips from a trusted terminal. The CLI reads UTF-8 lines. Plain text redirects a running task. With `--duplex-continuous`, `/next TEXT` queues another task. The WAV equivalents are `/wav /absolute/path/clip.wav` and `/next-wav /absolute/path/clip.wav`. Configure an ASR endpoint or a local Whisper checkpoint first. Without an intent classifier, each active-task WAV is treated as a redirect. The release expects externally recorded clips and has no built-in microphone recorder.
+
+For a custom audio front end, pass a `VoiceDuplexStream` to `play_episode` and call `stream.submit_wav(path)` or `stream.submit_text(text)`. Set `is_idle=True` for a follow-up task. Configure the endpoints explicitly and only send audio to a service you trust.
+
+### Optional streaming configuration
 
 All extensions below are **strictly opt-in** (default `False` in `DuplexConfig`; call `DuplexConfig.from_env()` to load `PYRUALEAN_*` overrides programmatically without clobbering explicit kwargs) so existing `--duplex` simulation evaluations and Turn-0 prompts remain byte-for-byte unchanged unless enabled:
 
@@ -171,8 +192,8 @@ All extensions below are **strictly opt-in** (default `False` in `DuplexConfig`;
 4. **Cross-Turn In-Flight Pipelined Lookahead + Arrival Consistency Gate (`--duplex-lookahead`)**:
    Opt-in speculative pre-decode of Turn `k+1` while Turn `k` completes trailing upward retreat after `set_gripper(OPEN)` or upward lift after `set_gripper(CLOSE)`. Uses cache-only live frames (`render=False`, never renders off-thread), skips speculation when KV compaction is imminent, and enforces an Arrival Consistency Gate (verifying zero exceptions, blocks, unreached actions, dropped stdout/images, preemptions, or post-lift slip / unreleased open) before promoting Turn `k+1`.
 5. **Two-Phase Real-Time Bilingual Voice & Continuous Multi-Task Sessions (`--duplex-bilingual`, `--duplex-continuous`)**:
-   - **Phase 1 (`FastSys1Client`, `<50 ms`)**: classifies spoken EN/ZH audio into `STOP` (immediate `ReleaseGate` safety stop), `INTERRUPT_REDIRECT` (immediate mid-flight halt + SSE stream abort; also fail-safe fallback on service errors), and `CONTINUE_OK` / `NOISE` (**zero preemption** for background chatter).
-   - **Phase 2 (`WhisperAsrWorker`)**: dedicated single-thread auto-detect bilingual Whisper worker (local HF model or OpenAI-compatible `/v1/audio/transcriptions`) synchronized with `SteeringChannel.wait_pending_transcript(...)` so verbatim Chinese/English transcripts always land before Turn `k+1` replans.
+   - **Phase 1 (`FastSys1Client`)**: classifies spoken EN/ZH audio into `STOP` (immediate `ReleaseGate` safety stop), `INTERRUPT_REDIRECT` (immediate mid-flight halt + SSE stream abort; also fail-safe fallback on service errors), and `CONTINUE_OK` / `NOISE` (**zero preemption** for background chatter).
+   - **Phase 2 (`WhisperAsrWorker`)**: dedicated single-thread auto-detect bilingual Whisper worker (local HF model or OpenAI-compatible `/v1/audio/transcriptions`) synchronized with `SteeringChannel.wait_pending_transcript(...)` so the next turn can wait for the transcript up to the configured timeout.
    - **Continuous Multi-Task Chaining**: keeps the warm KV cache alive across sequential voice/text follow-up tasks via an interruptible idle poll loop (`continuous_idle_wait_s`) that responds immediately to new voice/text tasks, operator `STOP`, or budget expiration.
 
 ### Quickstart Flags

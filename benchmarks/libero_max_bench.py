@@ -816,9 +816,17 @@ def main() -> int:
     parser.add_argument("--worker-out", default="")
     args = parser.parse_args()
 
-    manifest_path = Path(args.manifest)
-    pro_repo = Path(args.pro_repo)
-    pro_data = Path(args.pro_data)
+    manifest_path = Path(args.manifest).expanduser().resolve()
+    pro_repo = Path(args.pro_repo).expanduser().resolve()
+    pro_data = Path(args.pro_data).expanduser().resolve()
+    if not manifest_path.is_file():
+        parser.error("Set --manifest to the LIBERO-MAX Lite JSON manifest.")
+    if not args.pro_repo or not (pro_repo / "libero/libero/envs/perturbation_config.py").is_file():
+        parser.error("Set --pro-repo to the LIBERO-PRO checkout with robustness helpers.")
+    if not args.pro_data or not all((pro_data / part).is_dir() for part in ("bddl_files", "init_files")):
+        parser.error("Set --pro-data to the LIBERO-PRO data root with bddl_files and init_files.")
+    if not args.worker_case and not args.out:
+        parser.error("--out is required for a benchmark run.")
 
     if args.worker_case:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -827,7 +835,7 @@ def main() -> int:
             case,
             arm=args.worker_arm,
             mode=args.worker_mode,
-            out_dir=Path(args.worker_out),
+            out_dir=Path(args.worker_out).expanduser().resolve(),
             base_url=args.base_url,
             model=args.model,
             sam3_endpoint=args.sam3_endpoint,
@@ -844,7 +852,7 @@ def main() -> int:
         )
         return 0
 
-    out_dir = Path(args.out)
+    out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     events = [e.strip() for e in args.events.split(",") if e.strip()]
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
@@ -854,6 +862,8 @@ def main() -> int:
     cases = select_cases(
         manifest_path, source=args.source, events=events, per_event=args.per_event, case_ids=case_ids
     )
+    if not cases:
+        parser.error("No matching cases. Check the manifest, source, events and case IDs.")
     if args.num_shards > 1:
         cases = [c for idx, c in enumerate(cases) if idx % args.num_shards == args.shard_index]
     rows_path = out_dir / "rows.jsonl"
@@ -915,7 +925,7 @@ def main() -> int:
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("\n=== LIBERO-MAX SUMMARY ===", flush=True)
     print(json.dumps(summary, indent=2), flush=True)
-    return 0
+    return int(any(r.get("errors") or str(r.get("status", "")).startswith(("worker_error", "error")) for r in rows))
 
 
 if __name__ == "__main__":

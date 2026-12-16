@@ -603,6 +603,11 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
         action="store_true",
         help="explicitly disable voice stream even if PYRUALEAN_VOICE_* env vars are set",
     )
+    dgroup.add_argument(
+        "--steering-stdin",
+        action="store_true",
+        help="read live redirects from stdin, /next TEXT to queue, or /wav PATH with an ASR service",
+    )
     return parser, host
 
 
@@ -660,6 +665,7 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
             enable_slip_reflex=not no_reflex,
             enable_stall_reflex=not no_reflex,
             enable_visual_servo_reflex=not no_reflex,
+            enable_scene_change_preempt=not no_reflex,
             transit_chunk_size=int(getattr(args, "transit_chunk", 3)),
             kv_vision_hi=int(getattr(args, "kv_vision_hi", 14)),
             kv_vision_lo=int(getattr(args, "kv_vision_lo", 4)),
@@ -670,7 +676,7 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
         sys1_url = None if no_voice else getattr(args, "voice_sys1_url", None)
         asr_url = None if no_voice else getattr(args, "voice_asr_url", None)
         whisper_dir = None if no_voice else getattr(args, "voice_whisper_dir", None)
-        if sys1_url or asr_url or whisper_dir:
+        if sys1_url or asr_url or whisper_dir or getattr(args, "steering_stdin", False):
             from .skydive.reflex import SteeringChannel
             from .skydive.voice import FastSys1Client, VoiceDuplexStream, WhisperAsrWorker
 
@@ -707,11 +713,19 @@ def main(argv: list[str] | None = None) -> int:
     known, _ = pre.parse_known_args(argv)
     parser, host = build_parser(known.robot)
     args = parser.parse_args(argv)
+    if args.steering_stdin and (not args.duplex or args.no_voice):
+        parser.error("--steering-stdin requires --duplex and is incompatible with --no-voice")
     cell = host.cell_from_args(args)
     opts = episode_options(args, known.robot, host)
     vs = opts.get("voice_stream")
     try:
-        result = play_episode(cell, args.out.resolve(), **opts)
+        if args.steering_stdin:
+            from .skydive.stdin_control import listen
+
+            with listen(vs, continuous=opts["duplex_config"].enable_continuous_session):
+                result = play_episode(cell, args.out.resolve(), **opts)
+        else:
+            result = play_episode(cell, args.out.resolve(), **opts)
     finally:
         if vs is not None:
             vs.close()
