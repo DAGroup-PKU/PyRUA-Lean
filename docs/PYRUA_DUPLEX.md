@@ -152,7 +152,7 @@ To measure sub-millisecond preemption latency, safety-gate violation counts, and
 - `PYRUALEAN_TRANSIT_CHUNK=16` / `PYRUALEAN_CARRY_CHUNK=12`: RoboDojo transit & carry micro-chunk sizes (`1` disables chunking).
 - `PYRUALEAN_LAZY_VISION=1`: enables per-camera lazy vision materialization during micro-chunked transit.
 - `PYRUALEAN_KV_VISION_HI=48` / `PYRUALEAN_KV_VISION_LO=20`: hysteresis vision window bounds (default `48/20` on RoboDojo `qwen`, `64/20` on `openai_tools`, `14/4` on LIBERO).
-- `PYRUALEAN_STALL_REFLEX=0` / `PYRUALEAN_T2_LOOP_GUARD=0`: optional RoboDojo stall/loop reflexes (disabled by default in v4 for zero accuracy regression).
+- `PYRUALEAN_STALL_REFLEX=0` / `PYRUALEAN_T2_LOOP_GUARD=0`: optional RoboDojo stall/loop reflexes (disabled by default for zero accuracy regression).
 - `PYRUALEAN_IMAGE_FORMAT=png` (or `jpeg`): lossless PNG default or JPEG-92 transport.
 - `PYRUALEAN_HTTP_PROXY`: optional explicit HTTP proxy for non-localhost endpoints.
 

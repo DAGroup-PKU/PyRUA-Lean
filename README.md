@@ -130,6 +130,7 @@ flowchart LR
 | **Speculative Perception** | `perception.py` | Extracts `robo.locate(...)` / `robo.segment(...)` prompts mid-stream and prefetches SAM3 asynchronously (`97.8%` LIBERO hit rate), with per-camera lazy vision and async PNG persistence. |
 | **Tier-0 Reflexes** | `reflex.py`, `hooks.py`, `frame_diff.py` | 5 Hz non-privileged RGB-D visual servo (`VisualTargetTracker`), carry-aware `SceneChangeMonitor`, 20 Hz `SlipMonitor`, and RoboDojo `step_chunk` micro-chunking. |
 | **Preemption & Safety** | `safety.py`, `reflex.py` | `< 0.5 ms` `SteeringChannel` interrupts (clean SSE stream + motion abort) and `ReleaseGate` + T1/T2 safety probes. |
+| **Pipelined Streaming & Voice (Opt-In)** | `streaming_prompts.py`, `voice.py` | 1-cell Move-First streaming, assistant prefill, motion-boundary coalescing, opt-in cross-turn lookahead with Arrival Consistency Gate (`--duplex-s3`), and two-phase EN/ZH voice steering + continuous sessions (`--duplex-bilingual`, `--duplex-continuous`). |
 | **Hysteresis KV Cache** | `kv_window.py` | Append-only prefix preservation with hysteresis vision windowing to prevent multi-turn KV cache thrashing. |
 
 ---
@@ -164,6 +165,11 @@ pyrualean play --robot libero --suite libero_goal --task 0 --seed 40 \
   --sam3 127.0.0.1:8455 \
   --duplex
 
+# Opt-in S3 pipelined streaming + bilingual voice / continuous multi-task mode
+pyrualean play --robot libero --suite libero_goal --task 0 --seed 40 \
+  --model PyRUA-Coder-1.0 --base-url http://127.0.0.1:30000/v1 \
+  --sam3 127.0.0.1:8455 --duplex --duplex-s3 --duplex-bilingual --duplex-continuous
+
 # Enable PyRUA-Duplex in RoboDojo XPolicyLab deploy.py
 export PYRUALEAN_DUPLEX=1
 export PYRUALEAN_TRANSIT_CHUNK=16
@@ -173,7 +179,7 @@ export PYRUALEAN_KV_VISION_HI=48
 export PYRUALEAN_KV_VISION_LO=20
 ```
 
-### 2. Run the unit test suite (`466 passed`)
+### 2. Run the unit test suite (`492 passed`)
 
 ```bash
 PYTHONPATH=src python3 -m pytest tests/ -q
@@ -238,7 +244,7 @@ serve/                   Server verification & SGLang serving scripts
 eval/                    Official simulation benchmark protocols, runner and summary
 install/                 Environment scripts for SAM3 and simulators
 integrations/            XPolicyLab simulation policies for RoboDojo and RoboTwin (PYRUALEAN_DUPLEX=1)
-tests/                   466 unit & integration tests (including tests/test_skydive_duplex.py)
+tests/                   492 unit & integration tests (test_skydive_duplex.py, test_skydive_s3_voice.py)
 ```
 
 ## Acknowledgment
