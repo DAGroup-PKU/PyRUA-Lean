@@ -76,26 +76,23 @@ Evaluated under `--episode-end evaluator` with `0` error episodes across all 4 f
 
 All RoboDojo runs use the exact official protocol (`eval_seed=2`, `episode_end=finish`, `observation=rgbd`, `action_type=joint`, `env_cfg=arx_x5`), reporting both strict zero-leak `finish_success` and `solved_within_budget`.
 
-#### A. 10-Task × 3-Layout Official Core (`30` Pairs / `60` Episodes, BF16+MTP)
+#### A. 10-Task × 10-Seed Core (`100` Pairs / `200` Episodes, `v4`, BF16+MTP — `10/10` All Tasks Faster)
 
-Layout 0 includes one-time `sam3_local` compilation; Layouts 1 & 2 (`20` warm pairs) measure steady-state policy speed.
-
-| Official RoboDojo Task | Finish Success (Rel → **Duplex**) | All-3 Total Wall (Rel → **Duplex**) | All-3 Speedup | Warm-2 Mean Wall (Rel → **Duplex**) | Warm-2 Speedup |
+| Official RoboDojo Task (`n=10` layouts each) | Solved-in-Budget (Rel → **Duplex**) | Finish Success (Rel → **Duplex**) | Policy Wall Mean (Rel → **Duplex**) | Policy Speedup | Total Speedup |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `general_pickup` | `2/3` → **`3/3` (100%)** | `221.8s` → **`155.3s`** | **`1.43×`** | `77.9s` → **`46.7s`** | **`1.67×`** |
-| `swap_T` | `2/3` → `2/3` | `248.5s` → **`143.0s`** | **`1.74×`** | `77.2s` → **`31.7s`** | **`2.43×`** |
-| `stack_blocks` | `3/3` → **`3/3` (100%)** | `239.6s` → **`179.2s`** | **`1.34×`** | `63.9s` → **`42.8s`** | **`1.49×`** |
-| `align_blocks` | `3/3` → `2/3` | `219.4s` → **`150.1s`** | **`1.46×`** | `53.0s` → **`37.9s`** | **`1.40×`** |
-| `solve_equation` | `1/3` → `1/3` | `197.7s` → `229.7s` | `0.86×` | `51.8s` → `65.0s` | `0.80×` |
-| `stack_bowls` | `2/3` → **`3/3` (100%)** | `570.7s` → **`371.8s`** | **`1.53×`** | `201.7s` → **`136.2s`** | **`1.48×`** |
-| `put_bottles_into_dustbin` | `2/3` → **`3/3` (100%)** | `551.0s` → **`375.8s`** | **`1.47×`** | `134.5s` → **`110.5s`** | **`1.22×`** |
-| `match_and_pick_from_conveyor` | `3/3` → **`3/3` (100%)** | `521.9s` → **`357.4s`** | **`1.46×`** | `131.9s` → **`65.2s`** | **`2.02×`** |
-| `cover_blocks` | `3/3` → **`3/3` (100%)** | `410.3s` → **`256.2s`** | **`1.60×`** | `114.6s` → **`68.8s`** | **`1.67×`** |
-| `fold_clothes_random` | `2/3` → `2/3` | `415.7s` → **`365.4s`** | **`1.14×`** | `117.5s` → **`112.4s`** | **`1.05×`** |
-| **FULL 10-Task (30 Pairs / 60 Eps)** | **`23/30 (76.7%)` → `25/30 (83.3%)` (`+6.7 pp`)** | **`3596.5s` → `2583.9s`** (`119.88s` → **`86.13s`**) | **`1.39×`** (`28/30` = **`93.3%`**, `p=4.34e-7`) | **`102.40s` → `71.73s`** (med `108.38s` → **`65.81s`**) | **`1.43×` mean / `1.65×` med** (`19/20` = **`95.0%`**) |
+| `general_pickup` | `9/10 → 9/10` | `8/10 → 8/10` | `59.9s → 37.5s` | **`1.60×`** | `1.32×` |
+| `swap_T` | `7/10 → 7/10` | `7/10 → 7/10` | `63.9s → 36.4s` | **`1.76×`** | `1.42×` |
+| `stack_blocks` | `10/10 → 10/10` | `10/10 → 10/10` | `78.7s → 45.8s` | **`1.72×`** | `1.46×` |
+| `align_blocks` | `9/10 → 10/10` | `9/10 → 10/10` | `62.3s → 37.8s` | **`1.65×`** | `1.38×` |
+| `solve_equation` | `3/10 → 2/10` | `3/10 → 2/10` | `76.0s → 58.9s` | **`1.29×`** | `1.25×` |
+| `stack_bowls` | `9/10 → 9/10` | `9/10 → 8/10` | `170.6s → 128.9s` | **`1.32×`** | `1.27×` |
+| `put_bottles_into_dustbin` | `7/10 → 8/10` | `7/10 → 8/10` | `214.1s → 138.4s` | **`1.55×`** | `1.46×` |
+| `match_and_pick_from_conveyor` | `8/10 → 9/10` | `8/10 → 9/10` | `157.8s → 93.5s` | **`1.69×`** | `1.55×` |
+| `cover_blocks` | `10/10 → 10/10` | `10/10 → 10/10` | `131.0s → 90.4s` | **`1.45×`** | `1.35×` |
+| `fold_clothes_random` | `7/10 → 7/10` | `7/10 → 7/10` | `205.0s → 167.9s` | **`1.22×`** | `1.24×` |
+| **ALL 10 Tasks (`100` Pairs / `200` Eps)** | **`79.0% → 81.0% (+2.0 pp)`** | **`78.0% → 79.0% (+1.0 pp)`** | **`121.9s → 83.6s`** | **`1.46×` (`10/10` faster)** | **`1.36×`** |
 
-- Controlled Both-Solved Warm Speedup (`n = 14` warm pairs): **`89.21s → 62.00s` (`1.44×`)**.
-- Raw summary JSON: [`docs/benchmarks/robodojo_10task_summary.json`](benchmarks/robodojo_10task_summary.json).
+*(Historical 3-layout warm-cache split is archived in [`docs/benchmarks/robodojo_10task_summary.json`](benchmarks/robodojo_10task_summary.json): Finish `76.7% → 83.3% (+6.7 pp)`, warm mean `1.43×` / warm median `1.65×`.)*
 
 #### B. 54-Task × 10-Seed Full Suite (`v4`, `--episode-end finish`, In-Progress Snapshot: `25/54` Complete Paired Tasks = `500` Eps, `0` Errors)
 

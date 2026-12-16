@@ -466,7 +466,7 @@ def run_and_capture_libero(
         pl = sk.get("preempt_latency_s_median")
         return RecordedLiberoRun(
             mode=mode,
-            label="PyRUA-Duplex (Ours)" if is_duplex else "PyRUA-Coder 1.0 Release",
+            label="PyRUA-Duplex" if is_duplex else "PyRUA-Coder 1.0 Release",
             spec=spec,
             real_goal=real_goal,
             wall_s=wall_s,

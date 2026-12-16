@@ -217,7 +217,7 @@ def load_robodojo_track(
     ending = res.get("ending") or {}
     return EpisodeTrack(
         mode=mode,
-        label="PyRUA-Duplex (Ours)" if is_sky else "PyRUA-Coder 1.0 Release",
+        label="PyRUA-Duplex" if is_sky else "PyRUA-Coder 1.0 Release",
         task=task,
         layout=layout,
         policy_wall_s=wall,

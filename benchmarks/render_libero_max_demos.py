@@ -161,7 +161,7 @@ def render_pair(
         # Left (Release) & Right (PyRUA-Duplex)
         panels = [
             ("PyRUA-Coder Release (Turn-Based)", rel_res, rel_t, rel_s, rel_f, rel_trig_t, pad, (255, 130, 95)),
-            ("PyRUA-Duplex (Ours — Full-Duplex)", dup_res, dup_t, dup_s, dup_f, dup_trig_t, pad * 2 + pw, (70, 230, 165)),
+            ("PyRUA-Duplex (Full-Duplex)", dup_res, dup_t, dup_s, dup_f, dup_trig_t, pad * 2 + pw, (70, 230, 165)),
         ]
         for label, res, ts, ss, fs, trig_t, x0, accent in panels:
             done_t = float(res["wall_s"])
