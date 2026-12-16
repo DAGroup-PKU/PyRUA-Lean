@@ -1916,7 +1916,7 @@ def _hook_robodojo_toolkit(
             batch = [({arm: ways[idx + k]}, {arm: grip}) for k in range(chunk_n)]
             state, status, used = _step_actions(state, batch, state_only=chunk_so)
             steps += used
-            idx += chunk_n
+            idx += used
             if tools._spent(status):
                 break
 
@@ -2156,7 +2156,7 @@ def _hook_robodojo_toolkit(
                             state, [({name: fways[idx + k]}, {}) for k in range(cn)], state_only=True
                         )
                         steps_used += used
-                        idx += cn
+                        idx += used
                     lifted[name] = round(dz, 3)
                     break
             if tools._spent(status):

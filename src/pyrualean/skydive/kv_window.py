@@ -124,22 +124,26 @@ class HysteresisVisionWindow:
         self.compactions = 0
         self.total_demoted = 0
 
-    def maybe_compact(
+    def would_compact(
         self, messages: list[dict[str, Any]], *, last_prompt_tokens: int = 0
-    ) -> tuple[list[dict[str, Any]], bool]:
-        """Compact ``messages`` iff hysteresis threshold is exceeded."""
+    ) -> bool:
+        """Read-only predicate matching :meth:`maybe_compact` without mutating state."""
         if not self.enabled or len(messages) < 4:
-            return messages, False
+            return False
         n_imgs = count_images_in_messages(messages)
-        # Count intermediate (non-Turn-0) images separately so pinned Turn-0 card images
-        # NEVER cause per-turn KV thrashing once text tokens grow above max_prompt_tokens!
         n_inter = count_images_in_messages(messages[1:])
         over_imgs = n_imgs > self.hi_images and n_inter > self.lo_images
         over_toks = (
             last_prompt_tokens > self.max_prompt_tokens
             and n_inter >= self.lo_images + 4
         )
-        if not (over_imgs or over_toks):
+        return over_imgs or over_toks
+
+    def maybe_compact(
+        self, messages: list[dict[str, Any]], *, last_prompt_tokens: int = 0
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Compact ``messages`` iff hysteresis threshold is exceeded."""
+        if not self.would_compact(messages, last_prompt_tokens=last_prompt_tokens):
             return messages, False
         new_msgs, demoted = compact_old_vision_images(
             messages, keep_recent_images=self.lo_images, keep_turn0_images=True

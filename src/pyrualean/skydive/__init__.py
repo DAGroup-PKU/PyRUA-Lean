@@ -47,15 +47,30 @@ from .reflex import (
 )
 from .safety import ReleaseGate, SafetyStack, SafetyVerdict
 from .stream_parser import IncrementalPythonSplitter, StreamingToolCallParser
+from .streaming_prompts import (
+    BILINGUAL_INTERACTIVE_HEADER,
+    ONE_CELL_STREAMING_HEADER,
+    build_turn_prefill,
+)
 from .telemetry import SixClockTelemetry
+from .voice import (
+    FastSys1Client,
+    VoiceDuplexStream,
+    VoiceEvent,
+    VoiceIntentResult,
+    WhisperAsrWorker,
+)
 
 __all__ = [
+    "BILINGUAL_INTERACTIVE_HEADER",
     "CachedSam3Client",
     "DuplexConfig",
     "DuplexController",
+    "FastSys1Client",
     "FrameDiffGate",
     "FrameDiffResult",
     "IncrementalPythonSplitter",
+    "ONE_CELL_STREAMING_HEADER",
     "PreemptionEvent",
     "ReflexConfig",
     "ReleaseGate",
@@ -66,5 +81,10 @@ __all__ = [
     "StreamingToolCallParser",
     "TurnPreempted",
     "VisualTargetTracker",
+    "VoiceDuplexStream",
+    "VoiceEvent",
+    "VoiceIntentResult",
+    "WhisperAsrWorker",
+    "build_turn_prefill",
     "run_skydive_duplex_agent",
 ]

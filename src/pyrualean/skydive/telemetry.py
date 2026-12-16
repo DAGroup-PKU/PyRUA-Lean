@@ -44,6 +44,8 @@ class TurnClock:
     frame_diff_pct: float | None = None
     t2_stagnation_hint: bool = False
     kv_compacted: bool = False
+    used_lookahead: bool = False
+    used_prefill: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -68,6 +70,8 @@ class TurnClock:
             "frame_diff_pct": _r(self.frame_diff_pct, 4),
             "t2_stagnation_hint": self.t2_stagnation_hint,
             "kv_compacted": self.kv_compacted,
+            "used_lookahead": self.used_lookahead,
+            "used_prefill": self.used_prefill,
         }
 
 
@@ -103,6 +107,12 @@ class SixClockTelemetry:
     chunks_dispatched: int = 0
     steps_in_chunks: int = 0
     async_png_writes: int = 0
+    lookahead_hits: int = 0
+    lookahead_revokes: int = 0
+    lookahead_revoke_reasons: list[str] = field(default_factory=list)
+    lookahead_overlap_saved_s: float = 0.0
+    continuous_tasks_completed: int = 0
+    voice_summary: dict[str, Any] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def mark_first_action(self) -> float:
@@ -212,6 +222,12 @@ class SixClockTelemetry:
                 "preempt_latency_s_median": _median(preempt_lats),
                 "replan_action_latency_s_median": _median(replan_lats),
                 "safety_events_count": len(self.safety_events),
+                "lookahead_hits": self.lookahead_hits,
+                "lookahead_revokes": self.lookahead_revokes,
+                "lookahead_revoke_reasons": list(self.lookahead_revoke_reasons),
+                "lookahead_overlap_saved_s": round(self.lookahead_overlap_saved_s, 3),
+                "continuous_tasks_completed": self.continuous_tasks_completed,
+                **({"voice": self.voice_summary} if self.voice_summary is not None else {}),
                 "per_turn": [t.to_dict() for t in self.turns],
                 "reflex_events": list(self.reflex_events),
                 "reaction_latencies": list(self.reaction_latencies_s),

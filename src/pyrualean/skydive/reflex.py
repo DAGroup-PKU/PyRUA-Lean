@@ -97,6 +97,7 @@ class SteeringChannel:
         text: str | None = None,
         *,
         replace_event: PreemptionEvent | None = None,
+        is_fallback: bool = False,
     ) -> None:
         """Attach a finished Phase-2 ASR transcript to the queued event and release the barrier."""
         with self._lock:
@@ -130,7 +131,9 @@ class SteeringChannel:
                                 data=new_data,
                             )
                             break
-                if not updated:
+                # Only enqueue a late follow-up redirect if ASR produced a real (non-fallback)
+                # transcript after the barrier already timed out — never double-preempt on error!
+                if not updated and not is_fallback:
                     ev = PreemptionEvent(
                         kind="user_steer",
                         message=str(text),

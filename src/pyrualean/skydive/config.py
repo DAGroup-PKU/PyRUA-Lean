@@ -22,6 +22,25 @@ class DuplexConfig:
     enable_stream_abort: bool = True
     enable_speculative_prefetch: bool = True
 
+    # --- S3 Pipelined Acceleration (opt-in; defaults keep exact Turn-0 behavior) ---
+    enable_1cell_streaming: bool = False
+    enable_bilingual_steering: bool = False
+    enable_assistant_prefill: bool = False
+    prefill_turn0_locate: bool = True
+    coalesce_pure_python_stmts: bool = False
+    enable_cross_turn_lookahead: bool = False
+    lookahead_settle_s: float = 0.15
+    lookahead_min_grasp_opening: float = 0.01
+    lookahead_image_max_side: int = 448
+    # Keep already-completed assistant text verbatim when preemption occurs post-decode so
+    # hybrid GDN/Mamba RadixCache checkpoints stay aligned; unexecuted lines are reported in tool_response.
+    preserve_completed_prefix_on_preempt: bool = False
+
+    # --- Continuous multi-task & two-phase bilingual voice session (opt-in) ---
+    enable_continuous_session: bool = False
+    continuous_idle_wait_s: float = 0.0
+    voice_asr_wait_timeout_s: float = 2.0
+
     # --- Fast perception & async I/O ---
     enable_sam3_cache: bool = True
     sam3_cache_size: int = 64
@@ -93,3 +112,61 @@ class DuplexConfig:
     # Optional extra tags recorded in result.json
     profile_name: str = "skydive_duplex_v1"
     extra: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_env(cls, **overrides: object) -> DuplexConfig:
+        """Build a ``DuplexConfig`` from ``PYRUALEAN_*`` env vars; explicit ``overrides`` win."""
+        import os as _os
+
+        def _env_on(name: str) -> bool:
+            return _os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+        def _env_off(name: str) -> bool:
+            return _os.environ.get(name, "").strip().lower() in ("0", "false", "no")
+
+        kwargs: dict[str, object] = {}
+        if _env_on("PYRUALEAN_DUPLEX_S3"):
+            kwargs["enable_1cell_streaming"] = True
+            kwargs["enable_assistant_prefill"] = True
+            kwargs["coalesce_pure_python_stmts"] = True
+            kwargs["preserve_completed_prefix_on_preempt"] = True
+            # Cross-turn speculative lookahead branches hybrid GDN/Mamba RadixCache
+            # (--mamba-max-states-per-path 2), causing full re-prefill on live redirect revoke.
+            # Keep opt-in via PYRUALEAN_DUPLEX_LOOKAHEAD=1 for non-interactive/pure-Transformer runs.
+            if _env_on("PYRUALEAN_DUPLEX_LOOKAHEAD"):
+                kwargs["enable_cross_turn_lookahead"] = True
+        if _env_on("PYRUALEAN_DUPLEX_1CELL"):
+            kwargs["enable_1cell_streaming"] = True
+        if _env_on("PYRUALEAN_DUPLEX_PREFILL"):
+            kwargs["enable_assistant_prefill"] = True
+        if _env_on("PYRUALEAN_DUPLEX_COALESCE"):
+            kwargs["coalesce_pure_python_stmts"] = True
+        if _env_on("PYRUALEAN_DUPLEX_LOOKAHEAD"):
+            kwargs["enable_cross_turn_lookahead"] = True
+        if _env_off("PYRUALEAN_DUPLEX_LOOKAHEAD"):
+            kwargs["enable_cross_turn_lookahead"] = False
+        if _env_on("PYRUALEAN_DUPLEX_BILINGUAL"):
+            kwargs["enable_bilingual_steering"] = True
+        if _env_on("PYRUALEAN_DUPLEX_CONTINUOUS"):
+            kwargs["enable_continuous_session"] = True
+            raw_wait = _os.environ.get("PYRUALEAN_CONTINUOUS_IDLE_WAIT_S", "").strip()
+            if raw_wait:
+                try:
+                    kwargs["continuous_idle_wait_s"] = max(0.0, float(raw_wait))
+                except ValueError:
+                    kwargs["continuous_idle_wait_s"] = 120.0
+            else:
+                kwargs["continuous_idle_wait_s"] = 120.0
+        for env_key, attr in (
+            ("PYRUALEAN_KV_VISION_HI", "kv_vision_hi"),
+            ("PYRUALEAN_KV_VISION_LO", "kv_vision_lo"),
+            ("PYRUALEAN_KV_MAX_PROMPT_TOKENS", "kv_max_prompt_tokens"),
+        ):
+            raw_val = _os.environ.get(env_key, "").strip()
+            if raw_val:
+                try:
+                    kwargs[attr] = int(raw_val)
+                except ValueError:
+                    pass
+        kwargs.update(overrides)
+        return cls(**kwargs)  # type: ignore[arg-type]

@@ -31,7 +31,9 @@ Standard turn-based robot coding agents suffer from five sequential bottlenecks:
 | `hooks.py` | Non-invasive hooks for LIBERO and RoboDojo/XPolicyLab (`StreamingCellSession`, step-level reflexes, carry-aware scene-change verification, descending-place anchor inheritance, and RoboDojo `step_chunk` transit/carry micro-chunking with `rem <= 2` precision tails). |
 | `kv_window.py` | `HysteresisVisionWindow` preserving append-only radix KV prefix reuse (`hi=14, lo=4` on LIBERO; `hi=48, lo=20, 110K` on RoboDojo to avoid compaction thrashing). |
 | `frame_diff.py` | Patch-level RGB/depth `SceneChangeMonitor` (with `is_carrying` arm+payload dilation and global shift/noise classification) and template-based visual drift estimation (`VisualTargetTracker`). |
-| `telemetry.py` | Per-turn TTFT, TTFA, decode/action overlap, KV hit rate, prefetch hit rate, preemption latency, and reflex counters. |
+| `streaming_prompts.py` | Opt-in S3 zero-comment 1-Cell Move-First prompt, flat proprioceptive grasp guard, bilingual handover rules, assistant prefill builder, and AST-backed motion/gripper classifiers. |
+| `voice.py` | Two-phase bilingual voice & live-text full-duplex controller (`FastSys1Client` `<50 ms` intent gate with fail-safe redirect & `CONTINUE_OK` chatter resilience + dedicated single-thread auto-detect EN/ZH `WhisperAsrWorker` + `VoiceDuplexStream`). |
+| `telemetry.py` | Per-turn TTFT, TTFA, decode/action overlap, KV hit rate, prefetch hit rate, preemption latency, cross-turn lookahead hit/revoke stats, voice stats, and reflex counters. |
 
 ---
 
@@ -153,3 +155,29 @@ To measure sub-millisecond preemption latency, safety-gate violation counts, and
 - `PYRUALEAN_STALL_REFLEX=0` / `PYRUALEAN_T2_LOOP_GUARD=0`: optional RoboDojo stall/loop reflexes (disabled by default in v4 for zero accuracy regression).
 - `PYRUALEAN_IMAGE_FORMAT=png` (or `jpeg`): lossless PNG default or JPEG-92 transport.
 - `PYRUALEAN_HTTP_PROXY`: optional explicit HTTP proxy for non-localhost endpoints.
+
+---
+
+## 5. S3 Pipelined Acceleration & Two-Phase Bilingual Voice Stream (Opt-In)
+
+All extensions below are **strictly opt-in** (default `False` in `DuplexConfig`; call `DuplexConfig.from_env()` to load `PYRUALEAN_*` overrides programmatically without clobbering explicit kwargs) so existing `--duplex` simulation evaluations and Turn-0 prompts remain byte-for-byte unchanged unless enabled:
+
+1. **Zero-Comment 1-Cell Move-First Streaming + Flat Proprioceptive Guard (`--duplex-1cell`)**:
+   Eliminates the Turn-0 locate barrier by chaining locate -> move-first grasp -> top-level proprioceptive grasp check -> carry -> place -> retreat in one streamed cell, collapsing turn count and output tokens while preserving automatic visual recovery on grasp failure.
+2. **Turn-1 & Post-Preempt Assistant Prefill (`--duplex-prefill`)**:
+   Sends `continue_final_message=True, add_generation_prompt=False` with `<tool_call><function=python><parameter=code>\na = robo.locate(` on Turn 1 (or the Python cell opening tag right after a mid-flight preemption; automatically disabled when `thinking=True`) and seeds `StreamingToolCallParser.seed_prefix(...)` so Line-1 perception starts immediately without comments or prose.
+3. **Motion-Boundary Pure-Python Statement Coalescing (`--duplex-coalesce`)**:
+   Batches consecutive pure-Python arithmetic/setup lines and dispatches them together at the next robot motion, perception, or observation call.
+4. **Cross-Turn In-Flight Pipelined Lookahead + Arrival Consistency Gate (`--duplex-lookahead`)**:
+   Opt-in speculative pre-decode of Turn `k+1` while Turn `k` completes trailing upward retreat after `set_gripper(OPEN)` or upward lift after `set_gripper(CLOSE)`. Uses cache-only live frames (`render=False`, never renders off-thread), skips speculation when KV compaction is imminent, and enforces an Arrival Consistency Gate (verifying zero exceptions, blocks, unreached actions, dropped stdout/images, preemptions, or post-lift slip / unreleased open) before promoting Turn `k+1`.
+5. **Two-Phase Real-Time Bilingual Voice & Continuous Multi-Task Sessions (`--duplex-bilingual`, `--duplex-continuous`)**:
+   - **Phase 1 (`FastSys1Client`, `<50 ms`)**: classifies spoken EN/ZH audio into `STOP` (immediate `ReleaseGate` safety stop), `INTERRUPT_REDIRECT` (immediate mid-flight halt + SSE stream abort; also fail-safe fallback on service errors), and `CONTINUE_OK` / `NOISE` (**zero preemption** for background chatter).
+   - **Phase 2 (`WhisperAsrWorker`)**: dedicated single-thread auto-detect bilingual Whisper worker (local HF model or OpenAI-compatible `/v1/audio/transcriptions`) synchronized with `SteeringChannel.wait_pending_transcript(...)` so verbatim Chinese/English transcripts always land before Turn `k+1` replans.
+   - **Continuous Multi-Task Chaining**: keeps the warm KV cache alive across sequential voice/text follow-up tasks via an interruptible idle poll loop (`continuous_idle_wait_s`) that responds immediately to new voice/text tasks, operator `STOP`, or budget expiration.
+
+### Quickstart Flags
+
+- `--duplex --duplex-s3`: enables the S3 pipelined preset (`--duplex-1cell` + `--duplex-prefill` + `--duplex-coalesce` + prefix-preserving post-decode preemption). Cross-turn lookahead remains opt-in via `--duplex-lookahead` / `PYRUALEAN_DUPLEX_LOOKAHEAD=1` to protect hybrid GDN / MambaRadixCache reuse during interactive redirects.
+- `--duplex-bilingual` / `--duplex-continuous`: enables bilingual EN/ZH steering + human-handover rules and continuous multi-task chaining (default idle wait `120 s` when `--duplex-continuous` is passed; configurable via `PYRUALEAN_CONTINUOUS_IDLE_WAIT_S`).
+- `PYRUALEAN_KV_VISION_HI` / `PYRUALEAN_KV_VISION_LO` / `PYRUALEAN_KV_MAX_PROMPT_TOKENS`: override hysteresis vision compaction thresholds via environment variables for long multi-redirect sessions.
+- `--voice-sys1-url <URL>` / `--voice-asr-url <URL>` / `--voice-whisper-dir <DIR>`: attaches `VoiceDuplexStream` to `pyrualean play` (supports both local `wav_path` and cross-machine `audio_b64` LAN payloads; off by default; pass `--no-voice` to force-disable even when `PYRUALEAN_VOICE_*` env vars are set).

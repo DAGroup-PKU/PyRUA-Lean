@@ -41,6 +41,7 @@ import random
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -94,7 +95,18 @@ from .stream_parser import (
     StreamingToolCallParser,
     ToolCallEvent,
 )
+from .streaming_prompts import (
+    BILINGUAL_INTERACTIVE_HEADER,
+    ONE_CELL_STREAMING_HEADER,
+    build_turn_prefill,
+    extract_gripper_arm,
+    has_grasp_close,
+    has_grasp_open,
+    has_motion_call,
+    is_dispatch_trigger,
+)
 from .telemetry import SixClockTelemetry, TurnClock
+from .voice import VoiceDuplexStream
 
 # Stream chunk format yielded by StreamTransport:
 # {"delta": str, "finish_reason": str | None, "usage": dict | None, "pyrua_timing": dict | None}
@@ -113,6 +125,74 @@ def _image_part_mime(data: bytes, mime: str = "image/png") -> dict[str, Any]:
 
 def _mime_of(data: bytes) -> str:
     return "image/jpeg" if data.startswith(b"\xff\xd8\xff") else "image/png"
+
+
+@dataclass
+class _SpeculativeTurn:
+    """In-flight cross-turn lookahead stream launched while Turn k completes trailing motion."""
+
+    parser: StreamingToolCallParser
+    ev_q: queue.Queue[Any]
+    stream_meta: dict[str, Any]
+    abort_stream: threading.Event
+    prod_thread: threading.Thread
+    prod_done: threading.Event
+    req_t0: float
+    obs_results: list[tuple[str, list[tuple[str, bytes]]]]
+    phase: str  # "post_open" | "post_close"
+    close_arm: str | None = None
+    open_arm: str | None = None
+
+
+def _read_gripper_opening(robo: Any, arm: str | None = None) -> float | None:
+    """Read normalized gripper opening from ``robo._last_state`` without touching the ledger."""
+    if robo is None:
+        return None
+    st = getattr(robo, "_last_state", None)
+    if st is None:
+        return None
+    if arm:
+        arm_st = getattr(st, arm, None)
+        if arm_st is not None and getattr(arm_st, "gripper", None) is not None:
+            return float(arm_st.gripper)
+    vals: list[float] = []
+    for arm_name in getattr(robo, "ARMS", ("right", "left")):
+        arm_st = getattr(st, arm_name, None)
+        if arm_st is not None and getattr(arm_st, "gripper", None) is not None:
+            vals.append(float(arm_st.gripper))
+    return min(vals) if vals else None
+
+
+def _capture_lookahead_image(
+    robo: Any, sim_lock: threading.Lock, cfg: DuplexConfig
+) -> tuple[str, bytes] | None:
+    """Capture a live head camera frame safely during trailing motion (cache-only, never renders off-thread)."""
+    if robo is None:
+        return None
+    # Never trigger OpenGL/MuJoCo rendering or ledger-mutating robo.artifact() from a background thread.
+    rgb = get_live_camera_rgb(robo, "cam_head", render=False)
+    if rgb is not None:
+        img_obj: Any = rgb
+        max_side = int(cfg.lookahead_image_max_side)
+        if max_side > 0:
+            from PIL import Image
+
+            pil = Image.fromarray(rgb[..., :3])
+            if max(pil.size) > max_side:
+                scale = max_side / float(max(pil.size))
+                pil = pil.resize(
+                    (max(1, int(pil.width * scale)), max(1, int(pil.height * scale))),
+                    Image.BICUBIC,
+                )
+            img_obj = pil
+        data, _ = encode_image_fast(
+            img_obj,
+            fmt=cfg.image_transport_format,
+            png_compress_level=cfg.png_compress_level,
+            jpeg_quality=cfg.jpeg_quality,
+        )
+        return ("cam_head_live.png", data)
+    return None
 
 
 class _DuplexTranscript:
@@ -330,6 +410,8 @@ def run_skydive_duplex_agent(
     prompt_cache_key: str | None = None,
     safety_stack: SafetyStack | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    voice_stream: VoiceDuplexStream | None = None,
+    on_task_finished: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> dict[str, Any]:
     """Run one episode with the Skydive-style full-duplex harness.
 
@@ -361,10 +443,15 @@ def run_skydive_duplex_agent(
         api_key, pool_connections=cfg.http_pool_connections
     )
 
-    gate = release_gate or (steering_channel.gate if steering_channel and steering_channel.gate else ReleaseGate())
-    steering = steering_channel or SteeringChannel(gate=gate)
+    voice_steering = voice_stream.steering if voice_stream is not None else None
+    base_steering = steering_channel or voice_steering
+    gate = release_gate or (base_steering.gate if base_steering and base_steering.gate else ReleaseGate())
+    steering = base_steering or SteeringChannel(gate=gate)
     if steering.gate is None:
         steering.gate = gate
+    if voice_stream is not None and voice_stream.steering is not steering:
+        # Ensure voice STOP/redirect always lands on the active SteeringChannel monitored by runtime.
+        voice_stream.steering = steering
 
     telemetry = SixClockTelemetry()
     frame_diff = FrameDiffGate()
@@ -465,13 +552,19 @@ def run_skydive_duplex_agent(
             except Exception:
                 pass
 
-    # 1. Turn 0: Exact trained prompt + step-0 card images (pinned for ~100% KV prefix cache!)
+    # 1. Turn 0: Exact trained prompt + optional opt-in S3 / bilingual directives + step-0 card images
+    effective_prompt = prompt_text
+    if cfg.enable_1cell_streaming:
+        effective_prompt += ONE_CELL_STREAMING_HEADER
+    if cfg.enable_bilingual_steering:
+        effective_prompt += BILINGUAL_INTERACTIVE_HEADER
     card_images: list[tuple[str, bytes]] = []
     for path in image_paths:
         raw = Path(path).read_bytes()
         if cfg.image_transport_format.lower() in ("jpg", "jpeg"):
-            from PIL import Image
             import io as _io
+
+            from PIL import Image
 
             raw, _ = encode_image_fast(
                 Image.open(_io.BytesIO(raw)),
@@ -479,7 +572,7 @@ def run_skydive_duplex_agent(
                 jpeg_quality=cfg.jpeg_quality,
             )
         card_images.append((Path(path).name, raw))
-    transcript.add({"role": "user", "content": prompt_text}, card_images)
+    transcript.add({"role": "user", "content": effective_prompt}, card_images)
 
     totals = {"prompt": 0, "completion": 0, "cached": 0, "reasoning": 0}
     last_prompt_tokens = 0
@@ -554,12 +647,20 @@ def run_skydive_duplex_agent(
                 break
             sleep(min(1.0, left))
 
-    def _build_request_body(temp_override: float | None = None) -> dict[str, Any]:
+    def _build_request_body(
+        temp_override: float | None = None,
+        *,
+        messages_override: list[dict[str, Any]] | None = None,
+        assistant_prefix: str = "",
+    ) -> dict[str, Any]:
         eff_temp = temp_override if temp_override is not None else temperature
+        req_messages = (
+            list(messages_override) if messages_override is not None else transcript.messages
+        )
         if is_openai_tools:
             return build_openai_tools_body(
                 model=model,
-                messages=transcript.messages,
+                messages=req_messages,
                 tools=tools,
                 temperature=eff_temp,
                 max_tokens=max_tokens,
@@ -567,11 +668,16 @@ def run_skydive_duplex_agent(
                 reasoning_effort=effort,
                 prompt_cache_key=eff_cache_key,
             )
+        if assistant_prefix:
+            req_messages = list(req_messages) + [{"role": "assistant", "content": assistant_prefix}]
         body: dict[str, Any] = {
             "model": model,
-            "messages": transcript.messages,
+            "messages": req_messages,
             "tools": tools,
         }
+        if assistant_prefix:
+            body["continue_final_message"] = True
+            body["add_generation_prompt"] = False
         if eff_temp is not None:
             body["temperature"] = eff_temp
         if max_tokens:
@@ -585,8 +691,13 @@ def run_skydive_duplex_agent(
             body["chat_template_kwargs"] = kwargs
         return body
 
+    req_lock = threading.Lock()
+
     def _open_stream(
-        body: dict[str, Any], abort_event: threading.Event
+        body: dict[str, Any],
+        abort_event: threading.Event,
+        *,
+        is_speculative: bool = False,
     ) -> tuple[Iterator[dict[str, Any]] | None, float]:
         """Open a streaming chat request with retries; returns ``(chunk_iter, t0)``."""
         nonlocal requests
@@ -595,16 +706,20 @@ def run_skydive_duplex_agent(
         while True:
             attempt += 1
             left = remaining()
-            if left <= 0 or over():
+            if left <= 0 or over() or (is_speculative and abort_event.is_set()):
                 return None, time.perf_counter()
             t0 = time.perf_counter()
             try:
                 code, stream_or_err = post_stream(url, body, min(request_timeout_s, left), abort_event)
             except Exception as exc:  # noqa: BLE001
                 code, stream_or_err = 0, f"{type(exc).__name__}: {exc}"
-            requests += 1
+            with req_lock:
+                requests += 1
+                req_num = requests
             if code == 200 and stream_or_err is not None:
                 return stream_or_err, t0
+            if is_speculative:
+                return None, t0
             latency = time.perf_counter() - t0
             event(
                 "request",
@@ -615,7 +730,7 @@ def run_skydive_duplex_agent(
                 ok=False,
                 error=str(stream_or_err)[:2000],
             )
-            message = f"request {requests} attempt {attempt}: HTTP {code}: {str(stream_or_err)[:500]}"
+            message = f"request {req_num} attempt {attempt}: HTTP {code}: {str(stream_or_err)[:500]}"
             if code == 429:
                 kind = _error_code(stream_or_err)
                 if kind in FATAL_RATE_LIMIT_CODES:
@@ -659,6 +774,395 @@ def run_skydive_duplex_agent(
         if rgb is not None:
             sam3.prefetch(rgb, text_prompt=hint.text_prompt)
 
+    def _start_producer(
+        stream_iter: Iterator[dict[str, Any]],
+        abort_ev: threading.Event,
+        stream_parser: StreamingToolCallParser | None,
+        out_q: queue.Queue[Any],
+        meta: dict[str, Any],
+        done_ev: threading.Event,
+        *,
+        thread_name: str,
+        allow_prefetch: bool,
+        openai_parser: OpenAIToolCallStreamParser | None = None,
+    ) -> threading.Thread:
+        def _producer() -> None:
+            try:
+                for chunk in stream_iter:
+                    if abort_ev.is_set():
+                        break
+                    if openai_parser is not None:
+                        has_payload = bool(
+                            chunk.get("content")
+                            or chunk.get("reasoning")
+                            or chunk.get("tool_calls")
+                            or chunk.get("delta")
+                        )
+                        if has_payload and meta["ttft_t"] is None:
+                            meta["ttft_t"] = time.perf_counter()
+                        parsed_events = openai_parser.feed_chunk(chunk)
+                        if cfg.enable_streaming_exec:
+                            for pev in parsed_events:
+                                if isinstance(pev, PrefetchHint):
+                                    if allow_prefetch:
+                                        try:
+                                            _dispatch_prefetch(pev)
+                                        except Exception as exc:  # noqa: BLE001
+                                            meta["prefetch_errors"].append(
+                                                f"{type(exc).__name__}: {exc}"
+                                            )
+                                else:
+                                    out_q.put(pev)
+                    else:
+                        assert stream_parser is not None
+                        delta = chunk.get("delta") or ""
+                        if delta:
+                            if meta["ttft_t"] is None:
+                                meta["ttft_t"] = time.perf_counter()
+                            if cfg.enable_streaming_exec:
+                                parsed_events = stream_parser.feed(delta)
+                                for pev in parsed_events:
+                                    if isinstance(pev, PrefetchHint):
+                                        if allow_prefetch:
+                                            # Speculative: failed prefetch is logged, never ends stream
+                                            try:
+                                                _dispatch_prefetch(pev)
+                                            except Exception as exc:  # noqa: BLE001
+                                                meta["prefetch_errors"].append(
+                                                    f"{type(exc).__name__}: {exc}"
+                                                )
+                                    else:
+                                        out_q.put(pev)
+                            else:
+                                stream_parser.raw_chunks.append(delta)
+                    if chunk.get("finish_reason") is not None:
+                        meta["finish_reason"] = chunk["finish_reason"]
+                    if chunk.get("usage") is not None:
+                        meta["usage"] = chunk["usage"]
+                    if chunk.get("pyrua_timing") is not None:
+                        meta["pyrua_timing"] = chunk["pyrua_timing"]
+                if not abort_ev.is_set():
+                    if openai_parser is not None:
+                        for pev in openai_parser.finalize(
+                            finish_reason=meta["finish_reason"]
+                        ):
+                            out_q.put(pev)
+                    elif cfg.enable_streaming_exec and stream_parser is not None:
+                        for pev in stream_parser.finalize():
+                            out_q.put(pev)
+            except Exception as exc:  # noqa: BLE001
+                if not abort_ev.is_set():
+                    meta["error"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                meta["stream_done_t"] = time.perf_counter()
+                done_ev.set()
+                out_q.put(None)  # sentinel
+
+        th = threading.Thread(target=_producer, name=thread_name, daemon=True)
+        th.start()
+        return th
+
+    def _start_lookahead_watcher(
+        *,
+        turn_idx: int,
+        replies_now: int,
+        prod_done: threading.Event,
+        consumer_done: threading.Event,
+        turn_failed_evt: threading.Event,
+        abort_ev: threading.Event,
+        stream_meta_cur: dict[str, Any],
+        parser_cur: StreamingToolCallParser,
+        post_open_evt: threading.Event,
+        post_close_evt: threading.Event,
+        lookahead_state: dict[str, Any],
+    ) -> threading.Thread:
+        def _lookahead_watcher() -> None:
+            # Wait for Turn k's SSE stream to finish while consumer is still executing motion
+            while not prod_done.is_set():
+                if consumer_done.is_set() or turn_failed_evt.is_set() or steering.has_pending():
+                    return
+                prod_done.wait(timeout=0.02)
+            if (
+                consumer_done.is_set()
+                or turn_failed_evt.is_set()
+                or abort_ev.is_set()
+                or stream_meta_cur["error"] is not None
+                or parser_cur.truncated
+                or steering.has_pending()
+            ):
+                return
+            if any(tc.name == "finish" for tc in parser_cur.tool_calls):
+                return
+            if max_replies is not None and (replies_now + 1) >= max_replies:
+                return
+
+            full_raw = parser_cur.raw_text
+            py_code = "\n".join(
+                str(tc.arguments.get("code") or "")
+                for tc in parser_cur.tool_calls
+                if tc.name == "python"
+            ) or full_raw
+            if not has_motion_call(py_code):
+                return
+            cell_has_open = has_grasp_open(py_code)
+            cell_has_close = has_grasp_close(py_code)
+            if not (cell_has_open or cell_has_close):
+                return
+
+            la_phase = ""
+            close_arm: str | None = None
+            open_arm: str | None = None
+            if cell_has_open:
+                while not post_open_evt.is_set():
+                    if (
+                        consumer_done.is_set()
+                        or turn_failed_evt.is_set()
+                        or steering.has_pending()
+                    ):
+                        return
+                    post_open_evt.wait(timeout=0.02)
+                # Let released object settle briefly while arm retreats upward
+                settle_end = time.perf_counter() + max(0.0, float(cfg.lookahead_settle_s))
+                while time.perf_counter() < settle_end:
+                    if (
+                        consumer_done.is_set()
+                        or turn_failed_evt.is_set()
+                        or steering.has_pending()
+                    ):
+                        return
+                    time.sleep(min(0.02, max(0.0, settle_end - time.perf_counter())))
+                open_arm = lookahead_state.get("open_arm")
+                la_phase = "post_open"
+            else:
+                while not post_close_evt.is_set():
+                    if (
+                        consumer_done.is_set()
+                        or turn_failed_evt.is_set()
+                        or steering.has_pending()
+                    ):
+                        return
+                    post_close_evt.wait(timeout=0.02)
+                close_opening = lookahead_state.get("close_opening")
+                if (
+                    close_opening is None
+                    or float(close_opening) < float(cfg.lookahead_min_grasp_opening)
+                ):
+                    return
+                close_arm = lookahead_state.get("close_arm")
+                la_phase = "post_close"
+
+            if (
+                consumer_done.is_set()
+                or turn_failed_evt.is_set()
+                or steering.has_pending()
+                or remaining() <= 0
+                or over()
+            ):
+                return
+
+            live_img = _capture_lookahead_image(robo, sim_lock, cfg)
+            fg_now = _read_gripper_opening(robo, close_arm if la_phase == "post_close" else open_arm)
+            fg_txt = f"{fg_now:.3f}" if fg_now is not None else "n/a"
+            if la_phase == "post_open":
+                phase_hint = (
+                    f"Object released (gripper={fg_txt}) and arm retreating upward cleanly."
+                )
+            else:
+                phase_hint = (
+                    f"Grasp closed on object (gripper={fg_txt}) and arm lifting cleanly."
+                )
+            spec_note = (
+                f"[IN-FLIGHT LIVE OBS t={time.perf_counter() - started:.2f}s] {phase_hint} "
+                "Inspect the live head image: if the task instruction is completely satisfied, "
+                "call `finish(status='success')`; otherwise execute the next required step concisely."
+            )
+            spec_imgs = [live_img] if live_img is not None else []
+            spec_obs_results: list[tuple[str, list[tuple[str, bytes]]]] = [
+                (spec_note, spec_imgs)
+            ]
+            spec_assistant = history_fields(full_raw, thinking=thinking)
+            spec_user_content = observation_parts(
+                spec_obs_results,
+                lambda img: _image_part_mime(img[1], _mime_of(img[1])),
+            )
+            spec_messages = list(transcript.messages) + [
+                spec_assistant,
+                {"role": "user", "content": spec_user_content},
+            ]
+            if kv_window.would_compact(spec_messages, last_prompt_tokens=last_prompt_tokens):
+                return
+            spec_body = _build_request_body(None, messages_override=spec_messages)
+            spec_abort = threading.Event()
+            spec_iter, spec_req_t0 = _open_stream(
+                spec_body, spec_abort, is_speculative=True
+            )
+            if spec_iter is None:
+                return
+            if (
+                consumer_done.is_set()
+                or turn_failed_evt.is_set()
+                or steering.has_pending()
+                or over()
+            ):
+                spec_abort.set()
+                try:
+                    close_fn = getattr(spec_iter, "close", None)
+                    if callable(close_fn):
+                        close_fn()
+                    else:
+                        next(spec_iter, None)
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+            spec_parser = StreamingToolCallParser(thinking=thinking)
+            spec_ev_q: queue.Queue[Any] = queue.Queue()
+            spec_meta: dict[str, Any] = {
+                "usage": None,
+                "finish_reason": None,
+                "pyrua_timing": None,
+                "error": None,
+                "stream_done_t": None,
+                "ttft_t": None,
+                "prefetch_errors": [],
+            }
+            spec_prod_done = threading.Event()
+            spec_prod_thread = _start_producer(
+                spec_iter,
+                spec_abort,
+                spec_parser,
+                spec_ev_q,
+                spec_meta,
+                spec_prod_done,
+                thread_name=f"skydive-sse-spec-{turn_idx + 1}",
+                allow_prefetch=False,
+            )
+            lookahead_state["spec"] = _SpeculativeTurn(
+                parser=spec_parser,
+                ev_q=spec_ev_q,
+                stream_meta=spec_meta,
+                abort_stream=spec_abort,
+                prod_thread=spec_prod_thread,
+                prod_done=spec_prod_done,
+                req_t0=spec_req_t0,
+                obs_results=spec_obs_results,
+                phase=la_phase,
+                close_arm=close_arm,
+                open_arm=open_arm,
+            )
+
+        th = threading.Thread(
+            target=_lookahead_watcher,
+            name=f"skydive-lookahead-{turn_idx}",
+            daemon=True,
+        )
+        th.start()
+        return th
+
+    def _exec_chunk(
+        session: Any,
+        code_block: str,
+        n_stmts: int,
+        *,
+        clock: TurnClock,
+        failed_ev: threading.Event,
+        abort_ev: threading.Event,
+        la_state: dict[str, Any],
+        open_ev: threading.Event,
+        close_ev: threading.Event,
+    ) -> tuple[bool, bool, bool, str, bool]:
+        """Execute one statement/coalesced block; returns (ok, had_exc, did_abort, aborted_code, should_break)."""
+        with sim_lock:
+            ok_continue = session.execute_statement(code_block)
+        clock.statements_executed += n_stmts
+        if not ok_continue:
+            failed_ev.set()
+            exc_hit = bool(session.exception_text)
+            if session.preempted_event is not None:
+                clock.preempted_reason = session.preempted_event.kind
+            aborted_code = "".join(session.executed_chunks)
+            # Always hard-abort HTTP stream on true preemption / steering / stop;
+            # for ordinary single-turn Python exceptions (e.g. NameError), let the
+            # remaining tail of the short stream drain cleanly without executing
+            # further statements so hybrid Mamba-SSM RadixCache commits cleanly!
+            is_real_preempt = (
+                session.preempted_event is not None
+                or steering.has_pending()
+                or over()
+            )
+            did_abort = False
+            if cfg.enable_stream_abort and is_real_preempt:
+                did_abort = True
+                abort_ev.set()
+                return False, exc_hit, did_abort, aborted_code, True
+            if not is_real_preempt:
+                return False, exc_hit, False, aborted_code, False
+            return False, exc_hit, did_abort, aborted_code, True
+        if cfg.enable_cross_turn_lookahead:
+            if has_grasp_open(code_block):
+                la_state["open_arm"] = extract_gripper_arm(code_block)
+                open_ev.set()
+            if has_grasp_close(code_block):
+                c_arm = extract_gripper_arm(code_block)
+                la_state["close_arm"] = c_arm
+                la_state["close_opening"] = _read_gripper_opening(robo, c_arm)
+                close_ev.set()
+        return True, False, False, "", False
+
+    promoted_lookahead: _SpeculativeTurn | None = None
+    just_preempted = False
+
+    def _cancel_spec(spec: _SpeculativeTurn | None, reason: str | None = None) -> None:
+        if spec is None:
+            return
+        spec.abort_stream.set()
+        spec.prod_thread.join(timeout=1.5)
+        if reason is not None:
+            telemetry.lookahead_revokes += 1
+            telemetry.lookahead_revoke_reasons.append(reason)
+            event("lookahead_revoke", phase=spec.phase, reasons=[reason])
+
+    def _append_notice_to_last_user(
+        notice_text: str, extra_imgs: list[tuple[str, bytes]]
+    ) -> None:
+        """Append text (+ optional images) to the latest user message, preserving role alternation."""
+        if is_openai_tools:
+            transcript.add({"role": "user", "content": notice_text}, extra_imgs)
+            return
+        if transcript.messages and transcript.messages[-1].get("role") == "user":
+            last_content = transcript.messages[-1]["content"]
+            if isinstance(last_content, list):
+                last_content.append({"type": "text", "text": "\n" + notice_text})
+                for _name, img_bytes in extra_imgs:
+                    last_content.append(_image_part_mime(img_bytes, _mime_of(img_bytes)))
+            elif extra_imgs:
+                parts = [{"type": "text", "text": str(last_content) + "\n" + notice_text}]
+                for _name, img_bytes in extra_imgs:
+                    parts.append(_image_part_mime(img_bytes, _mime_of(img_bytes)))
+                transcript.messages[-1]["content"] = parts
+            else:
+                transcript.messages[-1]["content"] = str(last_content) + "\n" + notice_text
+
+            last_rec = transcript.recorded[-1]["content"]
+            if isinstance(last_rec, list):
+                last_rec.append({"type": "text", "text": "\n" + notice_text})
+                for name, img_bytes in extra_imgs:
+                    last_rec.append(
+                        {"type": "image_ref", "image_ref": transcript._save_image(img_bytes, name)}
+                    )
+            elif extra_imgs:
+                rec_parts: list[dict[str, Any]] = [
+                    {"type": "text", "text": str(last_rec) + "\n" + notice_text}
+                ]
+                for name, img_bytes in extra_imgs:
+                    rec_parts.append(
+                        {"type": "image_ref", "image_ref": transcript._save_image(img_bytes, name)}
+                    )
+                transcript.recorded[-1]["content"] = rec_parts
+            else:
+                transcript.recorded[-1]["content"] = str(last_rec) + "\n" + notice_text
+        else:
+            transcript.add_observation([(notice_text, extra_imgs)])
+
     try:
         while True:
             if remaining() <= 0:
@@ -687,20 +1191,16 @@ def run_skydive_duplex_agent(
                         "Safety ReleaseGate cleared: workspace is now safe; resume the task.",
                     )
 
-            # Hysteresis KV vision compaction (ONLY at high-water mark, preserving Turn 0!)
-            compacted_this_turn = transcript.maybe_compact(last_prompt_tokens)
-            if compacted_this_turn:
-                telemetry.kv_compactions += 1
-                event("kv_compaction", messages=len(transcript.messages))
-
-            turn_idx = replies + 1
-            turn_clock = TurnClock(turn=turn_idx, started_t=time.perf_counter())
-            turn_clock.kv_compacted = compacted_this_turn
-
-            # Clear any stale steering flags right before requesting the new replanned turn
-            # (Wait: if a steering message arrived BETWEEN turns, fold it into the prompt first!)
+            # Wait for any in-flight Phase-2 bilingual voice ASR transcript before draining
+            steering.wait_pending_transcript(timeout_s=cfg.voice_asr_wait_timeout_s)
             pending_between = steering.drain()
             if pending_between:
+                if promoted_lookahead is not None:
+                    _cancel_spec(promoted_lookahead, "between_turn_interrupt")
+                    promoted_lookahead = None
+                if any(ev.kind in ("user_steer", "safety_stop") for ev in pending_between):
+                    controller.tracker.clear()
+                just_preempted = True
                 steer_lines = [f"[{ev.kind}] {ev.message}" for ev in pending_between]
                 extra_imgs: list[tuple[str, bytes]] = []
                 if robo is not None and cfg.auto_attach_head_on_preempt:
@@ -715,55 +1215,21 @@ def run_skydive_duplex_agent(
                     },
                     ensure_ascii=False,
                 )
-                if is_openai_tools:
-                    transcript.add({"role": "user", "content": notice}, extra_imgs)
-                elif transcript.messages and transcript.messages[-1].get("role") == "user":
-                    last_content = transcript.messages[-1]["content"]
-                    if isinstance(last_content, list):
-                        last_content.append({"type": "text", "text": "\n" + notice})
-                    else:
-                        transcript.messages[-1]["content"] = str(last_content) + "\n" + notice
-                    last_rec = transcript.recorded[-1]["content"]
-                    if isinstance(last_rec, list):
-                        last_rec.append({"type": "text", "text": "\n" + notice})
-                    else:
-                        transcript.recorded[-1]["content"] = str(last_rec) + "\n" + notice
-                else:
-                    transcript.add_observation([(notice, extra_imgs)])
+                _append_notice_to_last_user(notice, extra_imgs)
                 event("between_turn_interrupt", events=steer_lines)
 
-            temp_override = safety.pop_temperature_override()
-            body = _build_request_body(temp_override)
-            abort_stream = threading.Event()
-            stream_iter, req_t0 = _open_stream(body, abort_stream)
-            if stream_iter is None:
-                if over():
-                    pass
-                elif remaining() <= 0:
-                    status, returncode = "timeout", None
-                else:
-                    status, returncode = "error", 2
-                break
+            # Hysteresis KV vision compaction (defer when consuming an already-promoted lookahead
+            # stream so its conditioned prefix stays byte-exact)
+            compacted_this_turn = False
+            if promoted_lookahead is None:
+                compacted_this_turn = transcript.maybe_compact(last_prompt_tokens)
+                if compacted_this_turn:
+                    telemetry.kv_compactions += 1
+                    event("kv_compaction", messages=len(transcript.messages))
 
-            # Producer-Consumer streaming execution!
-            parser = StreamingToolCallParser(thinking=thinking) if not is_openai_tools else None
-            openai_parser = (
-                OpenAIToolCallStreamParser(
-                    request_id=requests, enable_streaming=cfg.enable_streaming_exec
-                )
-                if is_openai_tools
-                else None
-            )
-            ev_q: queue.Queue[Any] = queue.Queue()
-            stream_meta: dict[str, Any] = {
-                "usage": None,
-                "finish_reason": None,
-                "pyrua_timing": None,
-                "error": None,
-                "stream_done_t": None,
-                "ttft_t": None,
-                "prefetch_errors": [],
-            }
+            turn_idx = replies + 1
+            turn_clock = TurnClock(turn=turn_idx, started_t=time.perf_counter())
+            turn_clock.kv_compacted = compacted_this_turn
 
             sam3_before = (
                 installed_hooks.sam3_wrapper.stats()
@@ -771,79 +1237,89 @@ def run_skydive_duplex_agent(
                 else {"calls": 0, "cache_hits": 0, "prefetch_issued": 0, "prefetch_hits": 0}
             )
 
-            def _producer() -> None:
-                try:
-                    for chunk in stream_iter:
-                        if abort_stream.is_set():
-                            break
-                        if openai_parser is not None:
-                            has_payload = bool(
-                                chunk.get("content")
-                                or chunk.get("reasoning")
-                                or chunk.get("tool_calls")
-                                or chunk.get("delta")
-                            )
-                            if has_payload and stream_meta["ttft_t"] is None:
-                                stream_meta["ttft_t"] = time.perf_counter()
-                            parsed_events = openai_parser.feed_chunk(chunk)
-                            if cfg.enable_streaming_exec:
-                                for pev in parsed_events:
-                                    if isinstance(pev, PrefetchHint):
-                                        try:
-                                            _dispatch_prefetch(pev)
-                                        except Exception as exc:  # noqa: BLE001
-                                            stream_meta["prefetch_errors"].append(
-                                                f"{type(exc).__name__}: {exc}"
-                                            )
-                                    else:
-                                        ev_q.put(pev)
-                        else:
-                            assert parser is not None
-                            delta = chunk.get("delta") or ""
-                            if delta:
-                                if stream_meta["ttft_t"] is None:
-                                    stream_meta["ttft_t"] = time.perf_counter()
-                                if cfg.enable_streaming_exec:
-                                    parsed_events = parser.feed(delta)
-                                    for pev in parsed_events:
-                                        if isinstance(pev, PrefetchHint):
-                                            # Speculative: a failed prefetch is logged, never ends the stream
-                                            try:
-                                                _dispatch_prefetch(pev)
-                                            except Exception as exc:  # noqa: BLE001
-                                                stream_meta["prefetch_errors"].append(
-                                                    f"{type(exc).__name__}: {exc}"
-                                                )
-                                        else:
-                                            ev_q.put(pev)
-                                else:
-                                    parser.raw_chunks.append(delta)
-                        if chunk.get("finish_reason") is not None:
-                            stream_meta["finish_reason"] = chunk["finish_reason"]
-                        if chunk.get("usage") is not None:
-                            stream_meta["usage"] = chunk["usage"]
-                        if chunk.get("pyrua_timing") is not None:
-                            stream_meta["pyrua_timing"] = chunk["pyrua_timing"]
-                    if not abort_stream.is_set():
-                        if openai_parser is not None:
-                            for pev in openai_parser.finalize(
-                                finish_reason=stream_meta["finish_reason"]
-                            ):
-                                ev_q.put(pev)
-                        elif cfg.enable_streaming_exec and parser is not None:
-                            for pev in parser.finalize():
-                                ev_q.put(pev)
-                except Exception as exc:  # noqa: BLE001
-                    if not abort_stream.is_set():
-                        stream_meta["error"] = f"{type(exc).__name__}: {exc}"
-                finally:
-                    stream_meta["stream_done_t"] = time.perf_counter()
-                    ev_q.put(None)  # sentinel
+            openai_parser: OpenAIToolCallStreamParser | None = None
+            if promoted_lookahead is not None:
+                spec_now = promoted_lookahead
+                promoted_lookahead = None
+                parser = spec_now.parser
+                ev_q = spec_now.ev_q
+                stream_meta = spec_now.stream_meta
+                abort_stream = spec_now.abort_stream
+                prod_thread = spec_now.prod_thread
+                prod_done = spec_now.prod_done
+                req_t0 = spec_now.req_t0
+                turn_clock.used_lookahead = True
+                just_preempted = False
+            else:
+                temp_override = safety.pop_temperature_override()
+                assistant_prefix = (
+                    ""
+                    if (is_openai_tools or thinking)
+                    else build_turn_prefill(
+                        turn_idx,
+                        just_preempted=just_preempted,
+                        enable_assistant_prefill=cfg.enable_assistant_prefill,
+                        prefill_turn0_locate=cfg.prefill_turn0_locate,
+                    )
+                )
+                just_preempted = False
+                turn_clock.used_prefill = bool(assistant_prefix)
+                body = _build_request_body(temp_override, assistant_prefix=assistant_prefix)
+                abort_stream = threading.Event()
+                stream_iter, req_t0 = _open_stream(body, abort_stream)
+                if stream_iter is None:
+                    if over():
+                        pass
+                    elif remaining() <= 0:
+                        status, returncode = "timeout", None
+                    else:
+                        status, returncode = "error", 2
+                    break
 
-            prod_thread = threading.Thread(
-                target=_producer, name=f"skydive-sse-{turn_idx}", daemon=True
-            )
-            prod_thread.start()
+                # Producer-Consumer streaming execution!
+                parser = StreamingToolCallParser(thinking=thinking) if not is_openai_tools else None
+                openai_parser = (
+                    OpenAIToolCallStreamParser(
+                        request_id=requests, enable_streaming=cfg.enable_streaming_exec
+                    )
+                    if is_openai_tools
+                    else None
+                )
+                ev_q = queue.Queue()
+                stream_meta = {
+                    "usage": None,
+                    "finish_reason": None,
+                    "pyrua_timing": None,
+                    "error": None,
+                    "stream_done_t": None,
+                    "ttft_t": None,
+                    "prefetch_errors": [],
+                }
+                if assistant_prefix and parser is not None:
+                    seeded = parser.seed_prefix(assistant_prefix)
+                    if cfg.enable_streaming_exec:
+                        for pev in seeded:
+                            if isinstance(pev, PrefetchHint):
+                                try:
+                                    _dispatch_prefetch(pev)
+                                except Exception as exc:  # noqa: BLE001
+                                    stream_meta["prefetch_errors"].append(
+                                        f"{type(exc).__name__}: {exc}"
+                                    )
+                            else:
+                                ev_q.put(pev)
+                prod_done = threading.Event()
+                prod_thread = _start_producer(
+                    stream_iter,
+                    abort_stream,
+                    parser,
+                    ev_q,
+                    stream_meta,
+                    prod_done,
+                    thread_name=f"skydive-sse-{turn_idx}",
+                    allow_prefetch=True,
+                    openai_parser=openai_parser,
+                )
 
             # Consumer (Robot) Loop: executes statements live as they arrive!
             active_session: Any = None
@@ -857,7 +1333,9 @@ def run_skydive_duplex_agent(
             had_blocked = False
             had_motion_before = len(robo._ledger.records) if robo is not None else 0
             stream_aborted = False
+            reply_halted = False
             aborted_executed_code = ""
+            executed_only_code = ""
             # the python call left open when the reply was cut short, and how many calls ran whole
             aborted_call: int | None = None
             done_calls = 0
@@ -871,6 +1349,42 @@ def run_skydive_duplex_agent(
                 if openai_parser is not None:
                     return openai_parser.call_id_for(ci)
                 return f"call_{requests}_{ci}"
+
+            # Cross-turn in-flight pipelined lookahead synchronization primitives
+            consumer_done = threading.Event()
+            turn_failed_evt = threading.Event()
+            post_open_evt = threading.Event()
+            post_close_evt = threading.Event()
+            lookahead_state: dict[str, Any] = {
+                "open_arm": None,
+                "close_arm": None,
+                "close_opening": None,
+                "spec": None,
+            }
+            lookahead_thread: threading.Thread | None = None
+
+            if (
+                cfg.enable_cross_turn_lookahead
+                and cfg.enable_streaming_exec
+                and not is_openai_tools
+                and parser is not None
+                and not over()
+            ):
+                lookahead_thread = _start_lookahead_watcher(
+                    turn_idx=turn_idx,
+                    replies_now=replies,
+                    prod_done=prod_done,
+                    consumer_done=consumer_done,
+                    turn_failed_evt=turn_failed_evt,
+                    abort_ev=abort_stream,
+                    stream_meta_cur=stream_meta,
+                    parser_cur=parser,
+                    post_open_evt=post_open_evt,
+                    post_close_evt=post_close_evt,
+                    lookahead_state=lookahead_state,
+                )
+
+            coalesce_buf: list[StatementChunk] = []
 
             # Deadline watchdog timer for the whole turn
             turn_timer: threading.Timer | None = None
@@ -889,26 +1403,84 @@ def run_skydive_duplex_agent(
                         # Live steering preemption DURING LLM decoding (before any tool runs!)
                         if cfg.enable_steering_preemption and steering.has_pending() and cfg.enable_stream_abort:
                             stream_aborted = True
+                            reply_halted = True
+                            turn_failed_evt.set()
                             abort_stream.set()
+                            controller.tracker.clear()
                             if active_session is not None and not active_session.aborted:
                                 active_session.preempted_event = steering.peek()
                                 active_session.aborted = True
                             break
                         if remaining() <= 0 or over():
+                            reply_halted = True
+                            turn_failed_evt.set()
                             abort_stream.set()
                             break
                         continue
 
                     if item is None:
+                        if (
+                            not reply_halted
+                            and coalesce_buf
+                            and active_session is not None
+                            and active_call_index not in refused_calls
+                        ):
+                            merged = "".join(c.code for c in coalesce_buf)
+                            n_stmts = len(coalesce_buf)
+                            coalesce_buf.clear()
+                            executed_any_python = True
+                            ok_c, exc_c, ab_c, ab_code, _brk = _exec_chunk(
+                                active_session,
+                                merged,
+                                n_stmts,
+                                clock=turn_clock,
+                                failed_ev=turn_failed_evt,
+                                abort_ev=abort_stream,
+                                la_state=lookahead_state,
+                                open_ev=post_open_evt,
+                                close_ev=post_close_evt,
+                            )
+                            if not ok_c:
+                                reply_halted = True
+                                had_exception = had_exception or exc_c
+                                stream_aborted = stream_aborted or ab_c
+                                aborted_executed_code = ab_code
+                        coalesce_buf.clear()
                         break
 
                     if isinstance(item, StatementChunk):
-                        if item.call_index in refused_calls:
-                            continue  # the rest of a cell the call budget refused
+                        if reply_halted or item.call_index in refused_calls:
+                            continue  # reply halted or rest of a cell the call budget refused
                         turn_clock.statements_streamed += 1
                         if first_stmt_t is None:
                             first_stmt_t = time.perf_counter()
                         if active_session is None or active_call_index != item.call_index:
+                            if coalesce_buf and active_session is not None and active_call_index not in refused_calls:
+                                merged = "".join(c.code for c in coalesce_buf)
+                                n_stmts = len(coalesce_buf)
+                                coalesce_buf.clear()
+                                executed_any_python = True
+                                ok_c, exc_c, ab_c, ab_code, should_break = _exec_chunk(
+                                    active_session,
+                                    merged,
+                                    n_stmts,
+                                    clock=turn_clock,
+                                    failed_ev=turn_failed_evt,
+                                    abort_ev=abort_stream,
+                                    la_state=lookahead_state,
+                                    open_ev=post_open_evt,
+                                    close_ev=post_close_evt,
+                                )
+                                if not ok_c:
+                                    reply_halted = True
+                                    had_exception = had_exception or exc_c
+                                    stream_aborted = stream_aborted or ab_c
+                                    aborted_executed_code = ab_code
+                                    if should_break:
+                                        break
+                                    if active_call_index is not None:
+                                        refused_calls.add(active_call_index)
+                                    continue
                             # Finalize previous streamed python call if there were multiple in one reply
                             if active_session is not None:
                                 prev_ci = active_call_index if active_call_index is not None else 0
@@ -931,6 +1503,8 @@ def run_skydive_duplex_agent(
                                 refused_calls.add(item.call_index)
                                 # the transcript keeps the refused call (closed after this statement)
                                 aborted_call, aborted_executed_code = item.call_index, item.code
+                                reply_halted = True
+                                turn_failed_evt.set()
                                 if cfg.enable_stream_abort:
                                     stream_aborted = True
                                     abort_stream.set()
@@ -941,39 +1515,91 @@ def run_skydive_duplex_agent(
                                 telemetry.mark_first_action()
                                 turn_clock.first_action_s = exec_started_t - req_t0
 
-                        executed_any_python = True
-                        with sim_lock:
-                            ok_continue = active_session.execute_statement(item.code)
-                        turn_clock.statements_executed += 1
-                        if not ok_continue:
-                            # Statement raised exception, hit T1 block, EpisodeFinished, or TurnPreempted!
-                            if active_session.exception_text:
-                                had_exception = True
-                            if active_session.preempted_event is not None:
-                                turn_clock.preempted_reason = active_session.preempted_event.kind
-                            aborted_executed_code = "".join(active_session.executed_chunks)
-                            # Always hard-abort HTTP stream on true preemption / steering / stop
-                            # or when the stream still has pending output; for ordinary single-turn
-                            # Python exceptions (e.g. NameError), only abort if preemption fired or
-                            # steering is pending so hybrid Mamba-SSM RadixCache commits cleanly!
-                            is_real_preempt = (
-                                active_session.preempted_event is not None
+                        if cfg.coalesce_pure_python_stmts:
+                            coalesce_buf.append(item)
+                            if (
+                                is_dispatch_trigger(item.code)
+                                or item.is_final
                                 or steering.has_pending()
-                                or over()
+                            ):
+                                merged = "".join(c.code for c in coalesce_buf)
+                                n_stmts = len(coalesce_buf)
+                                coalesce_buf.clear()
+                                executed_any_python = True
+                                ok_c, exc_c, ab_c, ab_code, should_break = _exec_chunk(
+                                    active_session,
+                                    merged,
+                                    n_stmts,
+                                    clock=turn_clock,
+                                    failed_ev=turn_failed_evt,
+                                    abort_ev=abort_stream,
+                                    la_state=lookahead_state,
+                                    open_ev=post_open_evt,
+                                    close_ev=post_close_evt,
+                                )
+                                if not ok_c:
+                                    reply_halted = True
+                                    had_exception = had_exception or exc_c
+                                    stream_aborted = stream_aborted or ab_c
+                                    aborted_executed_code = ab_code
+                                    if should_break:
+                                        break
+                                    refused_calls.add(item.call_index)
+                                    continue
+                        else:
+                            executed_any_python = True
+                            ok_c, exc_c, ab_c, ab_code, should_break = _exec_chunk(
+                                active_session,
+                                item.code,
+                                1,
+                                clock=turn_clock,
+                                failed_ev=turn_failed_evt,
+                                abort_ev=abort_stream,
+                                la_state=lookahead_state,
+                                open_ev=post_open_evt,
+                                close_ev=post_close_evt,
                             )
-                            if cfg.enable_stream_abort and is_real_preempt:
-                                stream_aborted = True
-                                abort_stream.set()
-                                break
-                            if not is_real_preempt:
-                                # Let the remaining tail of the current short stream drain cleanly
-                                # without executing further statements from this failed cell.
+                            if not ok_c:
+                                reply_halted = True
+                                had_exception = had_exception or exc_c
+                                stream_aborted = stream_aborted or ab_c
+                                aborted_executed_code = ab_code
+                                if should_break:
+                                    break
                                 refused_calls.add(item.call_index)
                                 continue
-                            break
 
                     elif isinstance(item, ToolCallEvent):
+                        if reply_halted:
+                            continue  # earlier cell failed/halted; suppress all trailing calls in this reply
                         if item.streamed and active_session is not None and item.call_index == active_call_index:
+                            if coalesce_buf and item.call_index not in refused_calls:
+                                merged = "".join(c.code for c in coalesce_buf)
+                                n_stmts = len(coalesce_buf)
+                                coalesce_buf.clear()
+                                executed_any_python = True
+                                ok_c, exc_c, ab_c, ab_code, should_break = _exec_chunk(
+                                    active_session,
+                                    merged,
+                                    n_stmts,
+                                    clock=turn_clock,
+                                    failed_ev=turn_failed_evt,
+                                    abort_ev=abort_stream,
+                                    la_state=lookahead_state,
+                                    open_ev=post_open_evt,
+                                    close_ev=post_close_evt,
+                                )
+                                if not ok_c:
+                                    reply_halted = True
+                                    had_exception = had_exception or exc_c
+                                    stream_aborted = stream_aborted or ab_c
+                                    aborted_executed_code = ab_code
+                                    if should_break:
+                                        break
+                                    refused_calls.add(item.call_index)
+                                    continue
+                            else:
+                                coalesce_buf.clear()
                             # Clean finish of streamed python cell!
                             full_code = item.arguments.get("code", "")
                             executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + full_code
@@ -1014,16 +1640,18 @@ def run_skydive_duplex_agent(
                 # Wait briefly for producer thread to close HTTP cleanly
                 prod_thread.join(timeout=2.0)
 
-                # Finalize any still-open streamed python session (e.g. aborted mid-stream!)
+                # Finalize any still-open streamed python session (e.g. aborted or halted mid-stream!)
                 parser_truncated = bool(
                     openai_parser.truncated if openai_parser is not None else (parser.truncated if parser is not None else False)
                 )
                 if active_session is not None:
                     exec_code = "".join(active_session.executed_chunks)
                     aborted_call = active_call_index
+                    executed_only_code = exec_code
                     aborted_executed_code = exec_code + active_session.failed_chunk
                     executed_code_for_t2 += ("\n" if executed_code_for_t2 else "") + exec_code
-                    res = active_session.finalize(exec_code)
+                    with sim_lock:
+                        res = active_session.finalize(exec_code)
                     if parser_truncated:
                         res.result["truncated"] = (
                             "the reply ended inside this cell (max_tokens): only the statements "
@@ -1058,12 +1686,20 @@ def run_skydive_duplex_agent(
                     )
                     active_session = None
             finally:
+                consumer_done.set()
+                if lookahead_thread is not None:
+                    lookahead_thread.join(timeout=2.0)
                 if turn_timer is not None:
                     turn_timer.cancel()
+
+            spec_candidate: _SpeculativeTurn | None = lookahead_state.get("spec")
 
             for problem in stream_meta["prefetch_errors"]:
                 event("prefetch_error", error=problem)
             if stream_meta["error"] is not None:
+                if spec_candidate is not None:
+                    _cancel_spec(spec_candidate, "parent_stream_error")
+                    spec_candidate = None
                 message = f"request {requests}: the stream broke: {stream_meta['error']}"
                 if not executed_any_python and not streamed_results:
                     # Nothing ran: retry the request, as a failed request is retried
@@ -1106,6 +1742,8 @@ def run_skydive_duplex_agent(
                 messages=len(transcript.messages),
                 ok=True,
                 stream_aborted=stream_aborted,
+                used_lookahead=turn_clock.used_lookahead,
+                used_prefill=turn_clock.used_prefill,
                 error=stream_meta["error"],
                 **({"timing": timing} if timing else {}),
             )
@@ -1119,7 +1757,7 @@ def run_skydive_duplex_agent(
                 assert openai_parser is not None
                 # Execute non-streamed calls (e.g. `finish`, empty python cells, or all calls when
                 # enable_streaming_exec=False ablation is active)
-                if not stream_aborted:
+                if not stream_aborted and not reply_halted:
                     for ev_call in non_streamed_calls:
                         name = ev_call.name
                         cid = _cid_for(ev_call.call_index, ev_call.call_id)
@@ -1174,9 +1812,15 @@ def run_skydive_duplex_agent(
                             terminated=arm_toolkit.robo._reported_success(),
                         )
 
-                # Drain live steering events (before committing assistant message so mid-thinking
-                # preemption never emits an empty assistant message or orphan tool message!)
+                # Wait for any in-flight Phase-2 bilingual voice ASR transcript before draining
+                # (before committing assistant message so mid-thinking preemption never emits
+                # an empty assistant message or orphan tool message!)
+                steering.wait_pending_transcript(timeout_s=cfg.voice_asr_wait_timeout_s)
                 drained_events = steering.drain()
+                if drained_events:
+                    if any(ev.kind in ("user_steer", "safety_stop") for ev in drained_events):
+                        controller.tracker.clear()
+                    just_preempted = True
                 if drained_events and all_results:
                     last_txt, last_imgs = all_results[-1]
                     try:
@@ -1189,11 +1833,17 @@ def run_skydive_duplex_agent(
                             ]
                             if steer_msgs:
                                 parsed_json["steering_update"] = steer_msgs
+                            resolved_voice = next(
+                                (ev for ev in drained_events if ev.data.get("transcript_resolved")),
+                                None,
+                            )
                             if "preempted" not in parsed_json:
                                 parsed_json["preempted"] = {
                                     "kind": drained_events[0].kind,
                                     "message": drained_events[0].message,
                                 }
+                            elif resolved_voice is not None and isinstance(parsed_json["preempted"], dict):
+                                parsed_json["preempted"]["message"] = resolved_voice.message
                             all_results[-1] = (
                                 json.dumps(parsed_json, indent=2, ensure_ascii=False, default=str),
                                 last_imgs,
@@ -1260,14 +1910,31 @@ def run_skydive_duplex_agent(
                 )
             else:
                 assert parser is not None
-                # Reconstruct exact assistant transcript entry (transactional!)
+                # Reconstruct exact assistant transcript entry (transactional!).
+                # If the stream already completed cleanly (`finish_reason == "stop"`) and
+                # preemption happened post-decode during physical motion, preserving `raw_text`
+                # verbatim keeps hybrid GDN/Mamba RadixCache checkpoints aligned while reporting
+                # the exact executed vs skipped statements in `<tool_response>`.
                 raw_text = parser.raw_text
-                if (
+                stream_completed_cleanly = (
+                    stream_meta["finish_reason"] == "stop"
+                    and not parser.truncated
+                    and stream_meta["error"] is None
+                    and bool(raw_text)
+                )
+                need_truncation = (
                     stream_aborted
                     or parser.truncated
                     or stream_meta["error"] is not None
                     or aborted_call is not None
-                ):
+                )
+                preserved_completed_prefix = (
+                    cfg.preserve_completed_prefix_on_preempt
+                    and need_truncation
+                    and stream_completed_cleanly
+                    and (stream_aborted or aborted_call is not None)
+                )
+                if need_truncation and not preserved_completed_prefix:
                     # Only what ran goes into the history: the open cell closed after its executed
                     # statements, calls that never started cut off
                     committed_text = parser.committed_text(aborted_call, aborted_executed_code, done_calls)
@@ -1288,6 +1955,8 @@ def run_skydive_duplex_agent(
                     recorded["think_closed"] = False
                 if stream_aborted:
                     recorded["stream_aborted"] = True
+                if preserved_completed_prefix:
+                    recorded["preserved_completed_prefix"] = True
 
                 transcript.messages.append(assistant)
                 transcript.recorded.append(recorded)
@@ -1301,6 +1970,7 @@ def run_skydive_duplex_agent(
                     reasoning_chars=len(parts.reasoning.strip()) if thinking else 0,
                     finish_reason=stream_meta["finish_reason"],
                     stream_aborted=stream_aborted,
+                    preserved_completed_prefix=preserved_completed_prefix,
                     usage=usage,
                 )
 
@@ -1343,7 +2013,13 @@ def run_skydive_duplex_agent(
                         all_results.append(_pack_result(res))
                 else:
                     # Execute any non-streamed calls (e.g., `finish`, or fallback Hermes JSON calls)
-                    if not executed_any_python and not non_streamed_calls and parsed_calls:
+                    if (
+                        not stream_aborted
+                        and not reply_halted
+                        and not executed_any_python
+                        and not non_streamed_calls
+                        and parsed_calls
+                    ):
                         # Model emitted JSON-format tool call instead of XML: execute cleanly!
                         for call in parsed_calls:
                             fn = call.get("function") or {}
@@ -1362,7 +2038,7 @@ def run_skydive_duplex_agent(
                                 {"request": requests, "tool": name, "elapsed_s": round(time.perf_counter() - t0, 3)}
                             )
                             all_results.append(_pack_result(res))
-                    elif not stream_aborted:
+                    elif not stream_aborted and not reply_halted:
                         for ev_call in non_streamed_calls:
                             name = ev_call.name
                             args = dict(ev_call.arguments)
@@ -1386,8 +2062,32 @@ def run_skydive_duplex_agent(
                                 terminated=arm_toolkit.robo._reported_success(),
                             )
 
-                # Drain any live steering events that fired during this turn (if not already embedded)
+                # Wait for any in-flight Phase-2 bilingual voice ASR transcript before draining
+                steering.wait_pending_transcript(timeout_s=cfg.voice_asr_wait_timeout_s)
                 drained_events = steering.drain()
+                if any(ev.kind in ("user_steer", "safety_stop") for ev in drained_events):
+                    controller.tracker.clear()
+                if drained_events or preserved_completed_prefix:
+                    just_preempted = True
+                if preserved_completed_prefix and all_results:
+                    last_txt, last_imgs = all_results[-1]
+                    try:
+                        parsed_json = json.loads(last_txt)
+                        if isinstance(parsed_json, dict):
+                            parsed_json["preempted_mid_cell"] = {
+                                "executed_code": executed_only_code.strip(),
+                                "unexecuted_tail_skipped": True,
+                                "note": (
+                                    "Preemption halted execution mid-cell. Only executed_code above ran; "
+                                    "any remaining statements in the previous python block were NOT executed."
+                                ),
+                            }
+                            all_results[-1] = (
+                                json.dumps(parsed_json, indent=2, ensure_ascii=False, default=str),
+                                last_imgs,
+                            )
+                    except ValueError:
+                        pass
                 if drained_events and all_results:
                     # Inject live steering/preemption info cleanly into the last tool response JSON
                     last_txt, last_imgs = all_results[-1]
@@ -1401,11 +2101,18 @@ def run_skydive_duplex_agent(
                             ]
                             if steer_msgs:
                                 parsed_json["steering_update"] = steer_msgs
+                            resolved_voice = next(
+                                (ev for ev in drained_events if ev.data.get("transcript_resolved")),
+                                None,
+                            )
                             if "preempted" not in parsed_json:
                                 parsed_json["preempted"] = {
                                     "kind": drained_events[0].kind,
                                     "message": drained_events[0].message,
                                 }
+                            elif resolved_voice is not None and isinstance(parsed_json["preempted"], dict):
+                                # Replace Phase-1 placeholder with exact Phase-2 bilingual ASR text
+                                parsed_json["preempted"]["message"] = resolved_voice.message
                             all_results[-1] = (
                                 json.dumps(parsed_json, indent=2, ensure_ascii=False, default=str),
                                 last_imgs,
@@ -1538,6 +2245,8 @@ def run_skydive_duplex_agent(
                             "sam3_cache_hits": turn_clock.sam3_cache_hits,
                             "preempted_reason": turn_clock.preempted_reason,
                             "stream_aborted": turn_clock.stream_aborted,
+                            "used_lookahead": turn_clock.used_lookahead,
+                            "used_prefill": turn_clock.used_prefill,
                             "prompt_tokens": turn_clock.prompt_tokens,
                             "cached_tokens": turn_clock.cached_tokens,
                             "completion_tokens": turn_clock.completion_tokens,
@@ -1548,46 +2257,205 @@ def run_skydive_duplex_agent(
                 except Exception:
                     pass
 
-            if not all_results:
-                if is_openai_tools and preempt_user_notice is not None:
-                    transcript.add(
-                        {"role": "user", "content": preempt_user_notice[0]},
-                        preempt_user_notice[1],
-                    )
-                    continue
-                done = (
-                    arm_toolkit.finish is not None
-                    or (robot_over is None and arm_toolkit.robo._reported_success())
-                    or arm_toolkit.turn_budget_exhausted
-                    or (robot_over is not None and robot_over())
-                )
-                if done or nudges_left == 0:
-                    break
-                nudges_left -= 1
-                if is_openai_tools:
-                    nudge_msg = (
-                        "Your previous response hit the token limit before calling a tool. "
-                        "Please issue a concise `python` or `finish` tool call."
-                        if (stream_meta["finish_reason"] == "length" or parser_truncated)
-                        else CODER_NUDGE_TEXT
-                    )
-                    transcript.add({"role": "user", "content": nudge_msg})
-                else:
-                    transcript.add({"role": "user", "content": wrap(CODER_NUDGE_TEXT)})
-                event("nudge", left=nudges_left)
-                continue
+            # Arrival Consistency Gate for cross-turn in-flight pipelined lookahead
+            committed_spec_obs = False
+            if spec_candidate is not None:
+                gate_reasons: list[str] = []
+                if had_exception:
+                    gate_reasons.append("python_exception")
+                if had_blocked:
+                    gate_reasons.append("action_blocked")
+                if stream_aborted or reply_halted or parser_truncated or aborted_call is not None:
+                    gate_reasons.append("stream_aborted")
+                if drained_events or steering.has_pending():
+                    gate_reasons.append("live_preempt")
+                if arm_toolkit.finish is not None or over():
+                    gate_reasons.append("episode_ended")
+                if spec_candidate.stream_meta["error"] is not None:
+                    gate_reasons.append("spec_stream_error")
+                # Never silently drop real errors, unreached motions, show() images, or stdout
+                for res_txt, res_imgs in all_results:
+                    if res_imgs:
+                        gate_reasons.append("result_has_images")
+                        break
+                    try:
+                        res_obj = json.loads(res_txt)
+                    except ValueError:
+                        continue
+                    if not isinstance(res_obj, dict):
+                        continue
+                    if "error" in res_obj:
+                        gate_reasons.append("result_error")
+                        break
+                    if str(res_obj.get("stdout") or "").strip():
+                        gate_reasons.append("result_has_stdout")
+                        break
+                    actions_list = res_obj.get("actions")
+                    if isinstance(actions_list, list) and any(
+                        isinstance(a, dict) and a.get("reached") is False
+                        for a in actions_list
+                    ):
+                        gate_reasons.append("action_unreached")
+                        break
+                if spec_candidate.phase == "post_close":
+                    final_open = _read_gripper_opening(robo, spec_candidate.close_arm)
+                    if (
+                        final_open is not None
+                        and final_open < float(cfg.lookahead_min_grasp_opening)
+                    ):
+                        gate_reasons.append(f"post_lift_slip_opening={final_open:.4f}")
+                elif spec_candidate.phase == "post_open":
+                    final_open = _read_gripper_opening(robo, spec_candidate.open_arm)
+                    if final_open is not None and final_open < 0.50:
+                        gate_reasons.append(f"post_open_not_released_opening={final_open:.4f}")
 
-            if is_openai_tools:
-                transcript.add_openai_tool_results(
-                    [
-                        (all_call_meta[i][1], all_results[i][0], all_results[i][1])
-                        for i in range(len(all_results))
-                    ]
-                )
-            else:
-                transcript.add_observation(all_results)
+                if not gate_reasons:
+                    telemetry.lookahead_hits += 1
+                    spec_done_or_now = spec_candidate.stream_meta["stream_done_t"] or turn_end_t
+                    ov_spec = max(0.0, min(turn_end_t, spec_done_or_now) - spec_candidate.req_t0)
+                    telemetry.lookahead_overlap_saved_s += ov_spec
+                    transcript.add_observation(spec_candidate.obs_results)
+                    promoted_lookahead = spec_candidate
+                    committed_spec_obs = True
+                    event(
+                        "lookahead_hit",
+                        phase=spec_candidate.phase,
+                        overlap_saved_s=round(ov_spec, 4),
+                    )
+                else:
+                    telemetry.lookahead_revokes += 1
+                    telemetry.lookahead_revoke_reasons.extend(gate_reasons)
+                    spec_candidate.abort_stream.set()
+                    spec_candidate.prod_thread.join(timeout=1.5)
+                    event(
+                        "lookahead_revoke",
+                        phase=spec_candidate.phase,
+                        reasons=gate_reasons,
+                    )
+
+            if not committed_spec_obs:
+                if not all_results:
+                    if is_openai_tools and preempt_user_notice is not None:
+                        transcript.add(
+                            {"role": "user", "content": preempt_user_notice[0]},
+                            preempt_user_notice[1],
+                        )
+                        continue
+                    done = (
+                        arm_toolkit.finish is not None
+                        or (robot_over is None and arm_toolkit.robo._reported_success())
+                        or arm_toolkit.turn_budget_exhausted
+                        or (robot_over is not None and robot_over())
+                    )
+                    if done or nudges_left == 0:
+                        break
+                    nudges_left -= 1
+                    if is_openai_tools:
+                        nudge_msg = (
+                            "Your previous response hit the token limit before calling a tool. "
+                            "Please issue a concise `python` or `finish` tool call."
+                            if (stream_meta["finish_reason"] == "length" or parser_truncated)
+                            else CODER_NUDGE_TEXT
+                        )
+                        transcript.add({"role": "user", "content": nudge_msg})
+                    else:
+                        transcript.add({"role": "user", "content": wrap(CODER_NUDGE_TEXT)})
+                    event("nudge", left=nudges_left)
+                    continue
+
+                if is_openai_tools:
+                    transcript.add_openai_tool_results(
+                        [
+                            (all_call_meta[i][1], all_results[i][0], all_results[i][1])
+                            for i in range(len(all_results))
+                        ]
+                    )
+                else:
+                    transcript.add_observation(all_results)
 
             if arm_toolkit.finish is not None:
+                if cfg.enable_continuous_session:
+                    next_task: str | None = None
+                    if on_task_finished is not None:
+                        next_task = on_task_finished(dict(arm_toolkit.finish))
+                    else:
+                        if voice_stream is not None:
+                            next_task = voice_stream.pop_next_task(timeout_s=0.0)
+                        if not next_task and cfg.continuous_idle_wait_s > 0.0:
+                            wait_s = min(
+                                float(cfg.continuous_idle_wait_s),
+                                max(0.0, remaining() - 2.0),
+                            )
+                            if (
+                                wait_s > 0.05
+                                and not over()
+                                and not (robot_over is not None and robot_over())
+                            ):
+                                event(
+                                    "continuous_waiting",
+                                    completed=dict(arm_toolkit.finish),
+                                    wait_s=round(wait_s, 1),
+                                )
+                                deadline_wait = time.perf_counter() + wait_s
+                                while time.perf_counter() < deadline_wait:
+                                    if (
+                                        over()
+                                        or (robot_over is not None and robot_over())
+                                        or remaining() <= 2.0
+                                    ):
+                                        break
+                                    if voice_stream is not None:
+                                        next_task = voice_stream.pop_next_task(timeout_s=0.0)
+                                        if next_task:
+                                            break
+                                    if steering.has_pending():
+                                        asr_left = max(0.0, deadline_wait - time.perf_counter())
+                                        steering.wait_pending_transcript(
+                                            timeout_s=min(cfg.voice_asr_wait_timeout_s, asr_left)
+                                        )
+                                        evs_wait = steering.drain()
+                                        if any(ev.kind == "safety_stop" for ev in evs_wait):
+                                            break
+                                        steers_wait = [
+                                            ev.message.strip()
+                                            for ev in evs_wait
+                                            if ev.kind == "user_steer" and (ev.message or "").strip()
+                                        ]
+                                        if steers_wait:
+                                            next_task = "；".join(steers_wait)
+                                            break
+                                    time.sleep(0.05)
+                    if next_task and str(next_task).strip():
+                        telemetry.continuous_tasks_completed += 1
+                        completed_finish = dict(arm_toolkit.finish)
+                        arm_toolkit.finish = None
+                        just_preempted = False
+                        controller.tracker.clear()
+                        next_imgs: list[tuple[str, bytes]] = []
+                        if robo is not None:
+                            try:
+                                next_imgs.append(("cam_head_next.png", robo.artifact("cam_head.png")))
+                            except Exception:
+                                pass
+                        next_notice = json.dumps(
+                            {
+                                "continuous_session": True,
+                                "previous_task_completed": completed_finish,
+                                "next_instruction": str(next_task).strip(),
+                                "note": (
+                                    "Previous task completed. Execute the new follow-up "
+                                    "instruction immediately on the warm workspace."
+                                ),
+                            },
+                            ensure_ascii=False,
+                        )
+                        _append_notice_to_last_user(next_notice, next_imgs)
+                        event(
+                            "continuous_next_task",
+                            completed=completed_finish,
+                            instruction=str(next_task).strip(),
+                        )
+                        continue
                 break
             if malformed and malformed == len(parsed_calls):
                 malformed_streak += 1
@@ -1600,6 +2468,11 @@ def run_skydive_duplex_agent(
             else:
                 malformed_streak = 0
     finally:
+        if promoted_lookahead is not None:
+            _cancel_spec(promoted_lookahead)
+            promoted_lookahead = None
+        if voice_stream is not None:
+            telemetry.voice_summary = voice_stream.summary()
         if status == "timeout":
             stop_once()
         if installed_hooks is not None:
@@ -1656,6 +2529,12 @@ def run_skydive_duplex_agent(
             "profile": cfg.profile_name,
             "streaming_exec": cfg.enable_streaming_exec,
             "transit_chunk_size": cfg.transit_chunk_size,
+            "enable_1cell_streaming": cfg.enable_1cell_streaming,
+            "enable_assistant_prefill": cfg.enable_assistant_prefill,
+            "coalesce_pure_python_stmts": cfg.coalesce_pure_python_stmts,
+            "enable_cross_turn_lookahead": cfg.enable_cross_turn_lookahead,
+            "enable_bilingual_steering": cfg.enable_bilingual_steering,
+            "enable_continuous_session": cfg.enable_continuous_session,
         },
     }
 

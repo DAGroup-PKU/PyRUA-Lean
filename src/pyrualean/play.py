@@ -137,6 +137,8 @@ def play_episode(
     duplex_config: Any = None,
     steering_channel: Any = None,
     controller: Any = None,
+    voice_stream: Any = None,
+    on_task_finished: Any = None,
 ) -> dict[str, Any]:
     """Run one episode on ``cell`` and write ``result.json`` (and the transcript files) to ``out_dir``.
 
@@ -294,6 +296,8 @@ def play_episode(
                     duplex_config=duplex_config,
                     steering_channel=steering_channel,
                     controller=controller,
+                    voice_stream=voice_stream,
+                    on_task_finished=on_task_finished,
                     **options,
                 )
             else:
@@ -507,14 +511,98 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
         default=os.environ.get("PYRUALEAN_DUPLEX", "0") in ("1", "true", "yes"),
         help="run with the Skydive-style full-duplex harness (streaming exec + reflexes + KV window)",
     )
+    def _env_int(name: str, default: int) -> int:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            return int(raw)
+        except ValueError:
+            return default
+
     dgroup.add_argument("--transit-chunk", type=int, default=3, help="RoboDojo 5 Hz transit chunk size")
-    dgroup.add_argument("--kv-vision-hi", type=int, default=14, help="vision window compaction trigger")
-    dgroup.add_argument("--kv-vision-lo", type=int, default=4, help="images kept after compaction")
+    dgroup.add_argument(
+        "--kv-vision-hi",
+        type=int,
+        default=_env_int("PYRUALEAN_KV_VISION_HI", 14),
+        help="vision window compaction trigger",
+    )
+    dgroup.add_argument(
+        "--kv-vision-lo",
+        type=int,
+        default=_env_int("PYRUALEAN_KV_VISION_LO", 4),
+        help="images kept after compaction",
+    )
     dgroup.add_argument("--image-format", choices=("png", "jpeg"), default="png")
     dgroup.add_argument("--no-stream-exec", action="store_true", help="ablation: disable streaming exec")
     dgroup.add_argument("--no-prefetch", action="store_true", help="ablation: disable SAM3 prefetch")
     dgroup.add_argument("--no-reflex", action="store_true", help="ablation: disable Tier-0 reflexes")
     dgroup.add_argument("--inject-state", action="store_true", help="attach compact state_proj per turn")
+    dgroup.add_argument(
+        "--duplex-s3",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_S3", "0") in ("1", "true", "yes"),
+        help=(
+            "enable full S3 pipelined preset (1-cell prompt + assistant prefill + coalescing + "
+            "prefix-preserving preempt; pass --duplex-lookahead to also opt in to cross-turn lookahead)"
+        ),
+    )
+    dgroup.add_argument(
+        "--duplex-1cell",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_1CELL", "0") in ("1", "true", "yes"),
+        help="append zero-comment 1-cell Move-First streaming prompt and flat grasp guard",
+    )
+    dgroup.add_argument(
+        "--duplex-prefill",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_PREFILL", "0") in ("1", "true", "yes"),
+        help="enable Turn-1 & post-preempt assistant prefill (continue_final_message)",
+    )
+    dgroup.add_argument(
+        "--duplex-coalesce",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_COALESCE", "0") in ("1", "true", "yes"),
+        help="coalesce consecutive pure-Python statements at motion/perception boundaries",
+    )
+    dgroup.add_argument(
+        "--duplex-lookahead",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_LOOKAHEAD", "0") in ("1", "true", "yes"),
+        help="enable cross-turn in-flight pipelined lookahead with Arrival Consistency Gate",
+    )
+    dgroup.add_argument(
+        "--duplex-bilingual",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_BILINGUAL", "0") in ("1", "true", "yes"),
+        help="enable bilingual (EN/ZH) live steering and human-handover prompt rules",
+    )
+    dgroup.add_argument(
+        "--duplex-continuous",
+        action="store_true",
+        default=os.environ.get("PYRUALEAN_DUPLEX_CONTINUOUS", "0") in ("1", "true", "yes"),
+        help="keep episode open across sequential follow-up voice/text tasks on warm KV cache",
+    )
+    dgroup.add_argument(
+        "--voice-sys1-url",
+        default=os.environ.get("PYRUALEAN_VOICE_SYS1_URL"),
+        help="FastSys1 sub-50ms audio intent service URL (e.g. http://127.0.0.1:8100)",
+    )
+    dgroup.add_argument(
+        "--voice-asr-url",
+        default=os.environ.get("PYRUALEAN_VOICE_ASR_URL"),
+        help="OpenAI-compatible bilingual Whisper ASR service URL",
+    )
+    dgroup.add_argument(
+        "--voice-whisper-dir",
+        default=os.environ.get("PYRUALEAN_VOICE_WHISPER_DIR"),
+        help="local HuggingFace Whisper model directory for dedicated single-thread bilingual ASR",
+    )
+    dgroup.add_argument(
+        "--no-voice",
+        action="store_true",
+        help="explicitly disable voice stream even if PYRUALEAN_VOICE_* env vars are set",
+    )
     return parser, host
 
 
@@ -544,13 +632,31 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
 
     duplex = bool(getattr(args, "duplex", False))
     dcfg = None
+    voice_stream = None
     if duplex:
         from .skydive.config import DuplexConfig
 
         no_reflex = bool(getattr(args, "no_reflex", False))
-        dcfg = DuplexConfig(
+        s3_preset = bool(getattr(args, "duplex_s3", False))
+        continuous = bool(getattr(args, "duplex_continuous", False))
+        raw_cont_wait = os.environ.get("PYRUALEAN_CONTINUOUS_IDLE_WAIT_S", "").strip()
+        try:
+            cont_wait_s = (
+                max(0.0, float(raw_cont_wait)) if raw_cont_wait else 120.0
+            ) if continuous else 0.0
+        except ValueError:
+            cont_wait_s = 120.0 if continuous else 0.0
+        dcfg = DuplexConfig.from_env(
             enable_streaming_exec=not bool(getattr(args, "no_stream_exec", False)),
             enable_speculative_prefetch=not bool(getattr(args, "no_prefetch", False)),
+            enable_1cell_streaming=s3_preset or bool(getattr(args, "duplex_1cell", False)),
+            enable_assistant_prefill=s3_preset or bool(getattr(args, "duplex_prefill", False)),
+            coalesce_pure_python_stmts=s3_preset or bool(getattr(args, "duplex_coalesce", False)),
+            enable_cross_turn_lookahead=bool(getattr(args, "duplex_lookahead", False)),
+            preserve_completed_prefix_on_preempt=s3_preset,
+            enable_bilingual_steering=bool(getattr(args, "duplex_bilingual", False)),
+            enable_continuous_session=continuous,
+            continuous_idle_wait_s=cont_wait_s,
             enable_slip_reflex=not no_reflex,
             enable_stall_reflex=not no_reflex,
             enable_visual_servo_reflex=not no_reflex,
@@ -560,6 +666,25 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
             image_transport_format=str(getattr(args, "image_format", "png")),
             inject_state_projection=bool(getattr(args, "inject_state", False)),
         )
+        no_voice = bool(getattr(args, "no_voice", False))
+        sys1_url = None if no_voice else getattr(args, "voice_sys1_url", None)
+        asr_url = None if no_voice else getattr(args, "voice_asr_url", None)
+        whisper_dir = None if no_voice else getattr(args, "voice_whisper_dir", None)
+        if sys1_url or asr_url or whisper_dir:
+            from .skydive.reflex import SteeringChannel
+            from .skydive.voice import FastSys1Client, VoiceDuplexStream, WhisperAsrWorker
+
+            sys1_client = FastSys1Client(sys1_url) if sys1_url else None
+            asr_worker = (
+                WhisperAsrWorker(model_dir=whisper_dir, asr_url=asr_url)
+                if (asr_url or whisper_dir)
+                else None
+            )
+            voice_stream = VoiceDuplexStream(
+                SteeringChannel(),
+                sys1_client=sys1_client,
+                asr_worker=asr_worker,
+            )
     return dict(
         model=args.model,
         base_url=args.base_url,
@@ -572,6 +697,7 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
         episode_end=args.episode_end,
         duplex=duplex,
         duplex_config=dcfg,
+        voice_stream=voice_stream,
     )
 
 
@@ -582,7 +708,13 @@ def main(argv: list[str] | None = None) -> int:
     parser, host = build_parser(known.robot)
     args = parser.parse_args(argv)
     cell = host.cell_from_args(args)
-    result = play_episode(cell, args.out.resolve(), **episode_options(args, known.robot, host))
+    opts = episode_options(args, known.robot, host)
+    vs = opts.get("voice_stream")
+    try:
+        result = play_episode(cell, args.out.resolve(), **opts)
+    finally:
+        if vs is not None:
+            vs.close()
     ending = result.get("ending") or {}
     print(
         json.dumps(

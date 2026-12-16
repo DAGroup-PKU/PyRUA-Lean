@@ -703,7 +703,7 @@ class VisualTargetTracker:
                 float(target_xyz[1]) - anchor.center_xyz[1],
             )
             dxy = min(d_last, d_orig)
-            if dxy <= best_dist:
+            if dxy < best_dist or (best is None and dxy <= best_dist):
                 best_dist = dxy
                 best = anchor
         return best

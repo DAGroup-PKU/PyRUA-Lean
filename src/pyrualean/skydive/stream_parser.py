@@ -349,6 +349,18 @@ class StreamingToolCallParser:
     def tool_calls(self) -> list[ToolCallEvent]:
         return list(self._all_tool_calls)
 
+    def seed_prefix(self, prefix: str) -> list[StatementChunk | PrefetchHint | ToolCallEvent]:
+        """Pre-seed the parser with an assistant prefix sent via ``continue_final_message``.
+
+        Advances the XML / Python-splitter state machine identically to receiving those
+        characters over SSE so ``raw_text`` and ``committed_text`` stay byte-accurate.
+        """
+        if not prefix:
+            return []
+        if not self._think_closed and "<think>" not in prefix and "<tool_call>" in prefix:
+            self._think_closed = True
+        return self.feed(prefix)
+
     def partial_closed_raw_text(self, executed_code: str) -> str:
         """Build a cleanly closed raw assistant text when a stream was aborted mid-code.
 
