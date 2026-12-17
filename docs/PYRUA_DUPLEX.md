@@ -129,31 +129,30 @@ The RoboDojo configuration applies three forensic regression fixes identified ov
 
 ### RT-Bench
 
-The archived run contains 90 pairs (180 completed episodes) with seeds 40, 41 and 42. Each of the four intervention scenarios has five tasks per seed. The static condition has ten. Task success uses the final LIBERO predicate at episode end.
+The archived run contains 60 pairs (120 completed episodes) across the four intervention scenarios with seeds 40, 41 and 42 (five tasks per scenario per seed). Task success uses the final LIBERO predicate at episode end.
 
 | Scenario | Pairs | Final successes (baseline → Duplex) | Mean episode time (s) | Additional measure (baseline → Duplex) |
 | --- | ---: | ---: | ---: | --- |
-| Static | 30 | 29 → 30 | 13.12 → 10.56 | Mean TTFA 0.901 → 0.472 s |
-| Redirect | 15 | 14 → 14 | 14.87 → 13.45 | Extra steps in the old cell 15.6 → 0 |
-| Moving target | 15 | **12 → 12** | 21.50 → 12.77 | Median time **19.39 → 9.04 s (2.14×)** |
-| External pause | 15 | 15 → 15 | 11.09 → 11.22 | Action calls during the signal 12.27 → 0 |
-| Grasp slip | 15 | 15 → 14 | 18.62 → 15.33 | Extra steps in the old cell 11.47 → 5.67 |
-| Overall | 90 | **85 → 85** | 15.39 → 12.31 | Mean TTFA 0.902 → 0.472 s |
+| Redirect | 15 | **15 → 15** | 40.91 → 36.11 | Extra steps in the old cell **17.53 → 0** · median time 21.31 → 13.45 s |
+| Moving target | 15 | **7 → 13** | 26.96 → 11.88 | Median time **23.53 → 9.71 s (2.42×)** |
+| External pause | 15 | **15 → 15** | 12.02 → 11.51 | Action calls during the signal **14.60 → 0** |
+| Grasp slip | 15 | 14 → 12 | 21.64 → 15.86 | Extra steps in the old cell 10.47 → 7.40 |
+| Overall | 60 | **51 → 55** | 25.38 → 18.84 | Median time **19.97 → 12.35 s** · mean TTFA 2.127 → 1.869 s |
 
-The pause is an injected 1.5-second signal. Counting only successes with zero action calls during the pause gives 70/90 vs. 85/90 across the suite. The entire difference on this stricter metric comes from the pause condition. Software stream cancellation, reaction time to the next tool call and physical braking are distinct measurements.
+The first five concurrent redirect episodes in both harnesses include cold-start initialization (~80–89 s total, ~15–16 s TTFA); the remaining ten redirect pairs average 19.82 → 12.92 s. Mean time to the next tool call after a redirect fell from 2.303 s to 0.567 s (1.74 s sooner on average). The pause is an injected 1.5-second signal. Counting only successes with zero action calls during the pause gives 36/60 vs. 55/60 across the suite. The entire difference on this stricter metric comes from the pause condition. Software stream cancellation, reaction time to the next tool call and physical braking are distinct measurements.
 
-**Moving target.** The object shifted by 5.70–5.85 cm in all 30 episodes. Paired counts are nine joint successes, three baseline-only successes and three Duplex-only successes. Duplex was faster on all nine joint successes.
+**Moving target.** The object shifted by 5.70–5.85 cm in all 30 episodes. Paired counts are seven joint successes, zero baseline-only successes, six Duplex-only successes and two joint failures. Duplex was faster on all seven joint successes.
 
 | Seed | PyRUA Coder Harness | PyRUA-Duplex+Coder |
 | --- | ---: | ---: |
-| 40 | 4/5 | 5/5 |
-| 41 | 3/5 | 4/5 |
-| 42 | 5/5 | 3/5 |
-| Total | 12/15 | 12/15 |
+| 40 | 3/5 | 5/5 |
+| 41 | 1/5 | 4/5 |
+| 42 | 3/5 | 4/5 |
+| Total | 7/15 | 13/15 |
 
-**Post-hoc retry analysis.** The baseline solved 0/15 with exactly one gripper close cycle. Duplex solved 12/15 with exactly one. We count a transition to CLOSE on native action channel 6 (zero-based). KEEP and repeated CLOSE commands leave the count unchanged until the gripper receives OPEN. This measures how often the robot completed the task without closing again. It does not establish first-grasp contact accuracy.
+**Post-hoc retry analysis.** The baseline solved 0/15 with exactly one gripper close cycle. Duplex solved 11/15 with exactly one. We count a transition to CLOSE on native action channel 6 (zero-based). KEEP and repeated CLOSE commands leave the count unchanged until the gripper receives OPEN. This measures how often the robot completed the task without closing again. It does not establish first-grasp contact accuracy.
 
-The [per-episode metrics](benchmarks/rt_bench_3seed_pairs.jsonl) reproduce the [archived summary](benchmarks/rt_bench_3seed_summary.json). The archive uses `release` and `skydive_duplex` as the two mode keys. The audit checks the aggregate log against individual `rt_result.json` files and counts close cycles from `native_actions.jsonl`. No model prompts, images or control trajectories are included in the metrics file.
+The [per-episode metrics](benchmarks/rt_bench_3seed_pairs.jsonl) reproduce the [archived summary](benchmarks/rt_bench_3seed_summary.json). The archive uses `release` and `pyrua_duplex` as the two mode keys. The audit checks the aggregate log against individual `rt_result.json` files and counts close cycles from `native_actions.jsonl`. No model prompts, images or control trajectories are included in the metrics file.
 
 ```bash
 # Verify the published metrics without a simulator.

@@ -94,17 +94,17 @@ def test_archived_pairs(monkeypatch):
     archive = data / "rt_bench_3seed_pairs.jsonl"
     rows = [json.loads(line) for line in archive.read_text().splitlines()]
     assert rt_bench.summarize(rows) == json.loads((data / "rt_bench_3seed_summary.json").read_text())
-    cases = rt_bench.build_scenarios(["all"], [40, 41, 42])
-    assert Counter(s.scenario for s in cases) == audit_rt.SCENARIOS
+    interventions = ["rt_redirect", "rt_moving_target", "rt_safety_hazard", "rt_grasp_slip"]
+    cases = rt_bench.build_scenarios(interventions, [40, 41, 42])
     assert Counter((x["case_id"], x["mode"]) for x in rows) == Counter(
-        (s.case_id, m) for s in cases for m in ("release", "skydive_duplex")
+        (s.case_id, m) for s in cases for m in ("release", "pyrua_duplex")
     )
     moving = [r for r in rows if r["scenario"] == "rt_moving_target"]
     assert all(r["trigger_fired"] for r in moving)
-    for mode, expected in [("release", 0), ("skydive_duplex", 12)]:
+    for mode, expected_solved, expected_one_close in [("release", 7, 0), ("pyrua_duplex", 13, 11)]:
         part = [r for r in moving if r["mode"] == mode]
-        assert sum(r["solved"] for r in part) == 12
-        assert sum(r["solved"] and r["close_cycles"] == 1 for r in part) == expected
+        assert sum(r["solved"] for r in part) == expected_solved
+        assert sum(r["solved"] and r["close_cycles"] == 1 for r in part) == expected_one_close
     assert audit_rt.close_cycles([[0] * 6 + [x] for x in (-1, 1, 0, 1, -1, 0, 1, 1)]) == 2
 
 
