@@ -961,3 +961,34 @@ table.paper-table thead tr:last-child th { border-bottom: 1px solid #1e293b !imp
   .paper-table th.left, .paper-table td.left { position: sticky; left: 0; z-index: 1; background: #fff; }
   .paper-table tr.ours td.left { background: #FBF2F3; }
 }
+
+/* Related project */
+.duplex-news {
+  text-align: center;
+  background: #fbf9f8;
+  border-bottom: 1px solid #f1e9e7;
+}
+.duplex-news .duplex-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px;
+  color: var(--primary-color);
+  font-size: 14px;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+.duplex-name { font-weight: 700; }
+.duplex-desc { color: var(--text-secondary); }
+.duplex-desc::before { content: "·"; margin-right: 8px; }
+.duplex-link:hover .duplex-name,
+.duplex-link:focus-visible .duplex-name { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 420px) {
+  .duplex-news .duplex-link { font-size: 12px; gap: 5px; }
+  .duplex-desc::before { margin-right: 5px; }
+}
+@media (max-width: 345px) {
+  .duplex-arrow { display: none; }
+}
