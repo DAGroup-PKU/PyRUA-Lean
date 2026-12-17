@@ -200,6 +200,12 @@ def load_episode_result(path: str | Path) -> EpisodeMetrics:
     if location.is_dir():
         location = location / "result.json"
     data = json.loads(location.read_text(encoding="utf-8"))
+    return parse_episode_result(data, source=str(location))
+
+
+def parse_episode_result(data: dict[str, Any], *, source: str) -> EpisodeMetrics:
+    """Convert a decoded v2 episode and retain its location in the input."""
+
     notes = [str(n) for n in data.get("notes", [])]
     if data.get("error"):
         err = data["error"]
@@ -234,7 +240,7 @@ def load_episode_result(path: str | Path) -> EpisodeMetrics:
         output_tokens=_int(generation.get("output_tokens")),
         reasoning_output_tokens=_int(generation.get("reasoning_output_tokens")),
         total_tokens=_int(generation.get("total_tokens")),
-        source=str(location),
+        source=source,
         notes=tuple(notes),
     )
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from pyrualean.evaluation import (
     EpisodeMetrics,
     compare_metric_files,
@@ -199,6 +201,52 @@ def test_compare_pairs_strictly_by_backend_task_seed(tmp_path):
     assert pair["delta"]["native_success_delta"] == 1
     assert pair["delta"]["env_steps"] == 180 - 300
     assert report["pairing"]["unmatched_keys"][0]["seed"] == 7
+
+
+@pytest.mark.parametrize("wrapper", [None, "metrics", "runs", "episodes"])
+def test_compare_bundled_v2_results_matches_separate_files(tmp_path, wrapper):
+    left_file = (
+        _result(
+            tmp_path,
+            "left",
+            system="rpent",
+            environment_success=False,
+            env_steps=300,
+            error={"type": "RuntimeError", "message": "example"},
+        )
+        / "result.json"
+    )
+    right_file = (
+        _result(
+            tmp_path,
+            "right",
+            arm="cells",
+            tool_turns=4,
+            env_steps=180,
+            generation={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
+        )
+        / "result.json"
+    )
+    records = [json.loads(path.read_text()) for path in (left_file, right_file)]
+    bundle = tmp_path / "bundle[trial].json"
+    bundle.write_text(json.dumps(records if wrapper is None else {wrapper: records}))
+
+    systems = ("rpent", "pyrualean:cells")
+    separate = compare_metric_files([left_file, right_file], systems=systems)
+    bundled = compare_metric_files([bundle], systems=systems)
+    assert separate["pairing"]["valid"]
+    pair = bundled["pairs"][0]
+    assert pair["task"] == "libero_object_swap:2"
+    assert pair["seed"] == 0
+    assert pair["delta"]["native_success_delta"] == 1
+    assert pair["delta"]["env_steps"] == -120
+    assert pair["pyrualean:cells"]["total_tokens"] == 150
+    assert "RuntimeError: example" in pair["rpent"]["notes"]
+    prefix = str(bundle) if wrapper is None else f"{bundle}.{wrapper}"
+    for index, (system, path) in enumerate(zip(systems, (left_file, right_file), strict=True)):
+        assert separate["pairs"][0][system].pop("source") == str(path)
+        assert pair[system].pop("source") == f"{prefix}[{index}]"
+    assert bundled == separate
 
 
 def test_env_steps_from_states_trusts_a_native_action_counter():
