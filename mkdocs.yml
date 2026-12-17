@@ -83,6 +83,7 @@ nav:
       - PyRUA-REAL: papers/real.md
       - PyRUA-RSIJudge: papers/rsijudge.md
       - PyRUA-Dex: papers/pyrua-dex.md
+      - PyRUA-Duplex: papers/pyrua-duplex.md
   - Get Started:
       - Quick Start: getting-started/quickstart.md
       - How It Works: getting-started/how-it-works.md

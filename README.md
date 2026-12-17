@@ -17,7 +17,8 @@
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/"><b>🌐 PyRUA-DataFarm</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/real/"><b>🌐 PyRUA-REAL</b></a> |
 <a href="https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/"><b>🌐 PyRUA-RSIJudge</b></a> |
-<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a>
+<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a> |
+<a href="https://dagroup-pku.github.io/pyrua-duplex/"><b>🌐 PyRUA-Duplex</b></a>
 </h4>
 
 <p align="center">
@@ -47,6 +48,15 @@
 
 <!-- Newest first. An entry of another PyRUA project names the project in bold and links its page and paper. -->
 
+- [2026/12/16] ⚡ **PyRUA-Duplex: blog, project page and code are out.** A Skydive-style full-duplex and streaming
+  harness for PyRUA-Coder 1.0 that executes complete Python statements while the model is still writing code, tracks
+  moving objects without privileged target poses and interrupts motions on mid-flight goal changes. With identical
+  model weights and robot tools, it speeds up mean policy time on ten core RoboDojo tasks from 121.9 s to **83.6 s
+  (1.46×)**, cuts median RT-Bench moving-target episode time from 19.39 s to **9.04 s (2.14×)**, and lifts dynamic
+  LIBERO-MAX success from 158/240 to **172/240 (+5.8 pp)**.
+  [[Page]](https://dagroup-pku.github.io/pyrua-duplex/)
+  [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex)
+  [[Docs]](https://github.com/DAGroup-PKU/PyRUA-Lean/blob/Duplex/docs/PYRUA_DUPLEX.md)
 - [2026/12/12] 🤖 **PyRUA-Coder 1.0: API and harness are out.** A 27B robot-use agent built on Qwen3.8-27B and
   trained only in simulation: it acts by writing Python against a single Robot API, takes about 1 s per turn on a
   single 48 GB RTX 4090, and works zero-shot on unseen tasks, environments, objects and embodiments, including an
@@ -201,6 +211,20 @@ Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/C
   - **Real world.** On two Franka FR3 arms with two 22-DoF Sharpa Wave SE hands, frozen programs put cubes into a
     basket, stack cubes, write "Dex" with a brush and play piano with both hands; with the piano skill, a new piece
     from sheet music takes as little as 30 minutes.
+- **[PyRUA-Duplex](https://dagroup-pku.github.io/pyrua-duplex/)**: a Skydive-style full-duplex and streaming harness
+  for [PyRUA-Coder 1.0](https://dagroup-pku.github.io/PyRUA-Lean/coder/) that executes complete Python statements
+  while the model is still writing code, tracks moving objects and interrupts an action when the goal changes, using
+  identical model weights and robot tools. Code on the
+  [`Duplex` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex).
+  - **Streaming & reflexes.** Incremental AST statement dispatch overlaps token decoding with robot execution
+    (**1.40×–1.72×** faster TTFA on LIBERO), mid-stream speculative SAM3 prefetch hides perception latency,
+    non-privileged RGB-D tracking adapts to moving targets, and sub-millisecond preemption interrupts a motion on
+    goal changes with zero extra simulator steps (against a mean of 15.6 for the turn-based harness).
+  - **RoboDojo core.** Across 10 core tasks (100 layouts), mean policy time falls from 121.9 s to **83.6 s (1.46×)**
+    with **81/100** solved in budget (vs. 79/100), improving all ten task means.
+  - **Moving targets & dynamic interventions.** On RT-Bench, median episode time drops from 19.39 s to **9.04 s
+    (2.14×)** with 12/15 single-grasp successes (vs. 0/15 for baseline); on dynamic LIBERO-MAX Lite-PRO (240 cases),
+    success rises from 158/240 to **172/240 (+5.8 pp)** with **1.40×** faster TTFA.
 
 ## 🚀 Quick start
 
@@ -362,6 +386,27 @@ Thanks to the following open-source projects:
              Zhang, Jiankun and Wang, Duomin and Xie, Enze and Zhou, Daquan},
   journal = {arXiv preprint arXiv:2611.33144},
   year    = {2026}
+}
+```
+```bibtex
+@misc{zhang2026pyruaduplex,
+  title  = {{PyRUA-Duplex}},
+  author = {Zhang, Yintianrun and
+            Zhang, Kewei and
+            Huang, Wenbo and
+            Lv, Guodong and
+            Si, Ruiyang and
+            Huang, Ye and
+            Gong, Shukai and
+            Ruan, Feixiang and
+            Huang, Jiayu and
+            Chen, Hao and
+            Liu, Yichen and
+            Deng, Yufan and
+            Zhou, Daquan},
+  year   = {2026},
+  note   = {Research preview, DAGroup, Peking University},
+  url    = {https://dagroup-pku.github.io/pyrua-duplex/}
 }
 ```
 
