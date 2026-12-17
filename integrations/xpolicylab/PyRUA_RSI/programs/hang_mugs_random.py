@@ -1,3 +1,43 @@
+# v56: tilt-settle-reobserve in execute_planned_hang when planned gravity_angle_deg > 12 deg (eliminating 41.7% high-tilt
+#      carry-slip fall rate by tilting at the observation station and re-measuring settled 6D pose before approaching);
+#      also verify peg_occupied < 60 before freeing last_done on newly-seen mug near rack (fixing L00 false-positive fall).
+# v55: restore m=8 (+6.3mm) and m=2..5 GRASP7 fwd (eliminating m=8 nohold; m=8 relies on v54 CAD outward aims) and
+#      calibrate m=6/7/9 fwd (0/+1.5/-1.5mm) to the 16-20mm sweet spot; require two-view CAD fit on attempt 0 when steps>=220.
+# v54: back off body-grasp fwd offset away from handle on models 2-9 (eliminating link7/link8 finger-vs-peg plan_rej);
+#      add CAD-verified outward handle-aperture fallback aim points and 0.585m reach pre-filter in hang_planner.
+# v53: pass only free pegs into cand_pegs & fix PLANNED_PEG_USED free-peg bookkeeping (preventing occupied-peg collisions);
+#      prefer low-gravity-tilt (<=12 deg) deep supports (22/18/15 mm) first in hang_planner to prevent carry slip, with 12/10 mm Tier 2 fallback.
+# v52: deep-support-first two-tier hang_planner (22/18/15 mm across all orientations/pegs before 12 mm fallback),
+#      raise micro-retreat support floor to 10 mm, and exclude colliding mid:1 peg for standard mugs.
+# v51: align hang_planner line/joint path validation & execution buffer (fixing -0.0 mm insert-blocked),
+#      broaden radial approach waypoints (fixing path_pass=0), and add radial-retreat + fallback drop in recover_held_to_table.
+# v50: restrict 0.18 rad/step travel speedup to empty-arm motions only; retain 0.15 rad/step and line-first
+#      approach_tcps while holding a mug to prevent carry slip, keeping all v49 observation & home speedups.
+# v49: step-budget optimization (#1 streamlined fresh_held_pose with merged station+tilt, <=3 views, strict
+#      attempt-0 single-view gate; #2 clearance-adaptive home step, parallel dual-arm home, relaxed travel settle).
+# v48: gravity-directed release check allowing pole rest, pre-observation wrist tilt to prevent carry slip,
+#      head+wrist held-pose fitting with fallback, 12/13/14 disambiguation, and unified 6D hang planning.
+# v47: search guarded release poses around the support axis after fixed shifts fail.
+# v46: retry shallower threading along the peg while retaining at least 6 mm support.
+# v44: aim through the CAD aperture's clear axis, align it to the peg, and require a reached entry pose.
+# v43: reserve compliant-grasp clearance and cover release swings up to 60 degrees.
+# v42: guard release drop/swing and try outward support positions before opening.
+# v41: update the allowed support peg when changing hanging levels.
+# v40: bound rack-guarded home joint increments to avoid asynchronous large swings.
+# v39: bounded guarded seating and reverse-entry retreat.
+# v38: visual mesh occlusion with measured holding-finger calibration.
+# v37: semantic held-cup masks and multiple opposing-wrist RGB views.
+# v30: post-grasp RGB six-axis CAD fitting from the opposite wrist and head before every hang.
+# v29: estimated rack + full robot/attached CAD path checks, guarded route recovery.
+# v28: paired alternate views allow broad-handle directional support; strict first view retained.
+# v27: cache reliable same-frame mask geometry and skip empty-mask locate calls.
+# v26: source-mask containment and conservative cross-camera duplicate association.
+# v25: use one selected model geometry after quality recovery; retain classification confidence.
+# v24: preserve wrist-camera orientation on reobservation and validate handle support.
+# v23: check mug-view quality and recover immediately with consistent alternate views.
+# v22: use the public ObjectSight.centroid field for v21's weak-rack-fit recovery.
+# v21: recover weak rack fits from SAM3 image centroids projected at each rack model's mid-height.
+#   Retain 2D evidence when locate's single-view 3D estimate is outside the accepted workspace; strong fits are unchanged.
 # v20 (round 13): v12 + model 14 on the front y-peg (rim pinch on the wall facing the robot, heading psi+15, pitch 40; the
 #   mouth ends towards -x': passes the identity-frame check), random half only: a non-14 mug on R-low first, then the 14, then
 #   L-high (mesh overlaps); round 12's SAM3 colour prompts (14 vs 12/13), 'notmug' for weak candidates and the body put-down.
@@ -194,11 +234,14 @@ def fit_holder(im_rgb, K, E, H, init_xy, span=0.036):
 
 def find_holder(im, K, E):
     inits = []
+    image_centres = []
     for prompt in ('the wooden mug rack', 'wooden mug tree', 'mug rack'):
         try:
             s = robo.locate(prompt)
         except Exception as e:
             continue
+        if s.found and s.centroid is not None:
+            image_centres.append(s.centroid)
         if s.found and s.center_xyz is not None:
             x, y = s.center_xyz[0], s.center_xyz[1]
             if -0.4 < x < 0.4 and -0.15 < y < 0.2:
@@ -217,6 +260,24 @@ def find_holder(im, K, E):
             p, v = fit_holder(im, K, E, HOLDERS[var], ini)
             if best is None or v > best[1]:
                 best = (p, v, var)
+    if best[1] < 0.3:
+        # locate may fall back to a table-plane 3D estimate when only one view sees
+        # the rack. Its image centroid is still useful: test both known rack
+        # heights independently instead of discarding this evidence with bad XY.
+        for var in ('std', 'rnd'):
+            H = HOLDERS[var]
+            seeds = []
+            for row, col in image_centres:
+                xy = on_plane(K, E, [col], [row], 0.5 * (TABLE_Z + H['pole_top']))[0]
+                if not np.isfinite(xy).all() or not (-0.4 < xy[0] < 0.4 and -0.15 < xy[1] < 0.2):
+                    continue
+                if any(np.linalg.norm(xy - q) < 0.01 for q in seeds):
+                    continue
+                seeds.append(xy)
+                p, v = fit_holder(im, K, E, H, xy)
+                say('rack centroid recovery', var, 'seed', f3([xy[0], xy[1], 0]), 'iou', round(v, 4))
+                if v > best[1]:
+                    best = (p, v, var)
     if best[1] < 0.3:   # weak fit: widen the search around the first estimate
         for dx in (-0.06, 0.0, 0.06):
             for dy in (-0.05, 0.05):
@@ -263,10 +324,10 @@ GRASP = {0: (0.016, (30, 45, 15), 0.0), 1: (0.052, (0, 15), 0.006), 2: (0.016, (
          6: (0.016, (30, 45, 15), 0.0), 7: (0.016, (30, 45, 15), 0.0), 8: (0.036, (0, 15, 30), 0.008),
          9: (0.016, (30, 45, 15), 0.0), 10: (0.016, (30, 45, 15), 0.0), 11: (0.016, (30, 45, 15), 0.0),
          12: (0.009, (30, 45, 15), 0.0), 13: (0.009, (30, 45, 15), 0.0), 14: (0.007, (30, 45, 15), 0.0)}
-# round 7: (grasp depth below the rim, shift towards the handle) = the centre of mass (mesh) +5 mm, raised until the
-# body is <= 8.6 cm wide there
+# round 7: (grasp depth below the rim, shift towards the handle); v55: keep m=8 (+6.3mm) & m=2..5 stable GRASP7 fwd,
+# gently back off only deep-grasping m=6/7/9 (0.0/+1.5/-1.5mm) to land in the 16-20mm t.x sweet spot.
 GRASP7 = {0: (0.0104, 0.0028), 1: (0.0115, 0.0033), 2: (0.0328, 0.0028), 3: (0.0286, 0.0014), 4: (0.0372, 0.0023),
-          5: (0.0315, 0.0025), 6: (0.0278, 0.0039), 7: (0.0312, 0.0081), 8: (0.0275, 0.0063), 9: (0.0377, 0.0023),
+          5: (0.0315, 0.0025), 6: (0.0278, 0.0), 7: (0.0312, 0.0015), 8: (0.0275, 0.0063), 9: (0.0377, -0.0015),
           10: (0.0369, 0.0046), 11: (0.041, 0.0033), 12: (0.0202, 0.0018), 13: (0.0202, 0.0018), 14: (0.0108, 0.0039)}
 SETS = {'std': list(range(10)), 'rnd': [10, 11, 12, 13, 14]}
 FORCE_MODE = [None]
@@ -303,9 +364,13 @@ def identify(tv, var):
         pk = cs.get('pink', 0.0)
         ot = max(cs.get('white', 0.0), cs.get('black', 0.0), cs.get('ghost', 0.0))
         is14 = None
+        # v48: preserve short wide pink model 14 when top-view size strongly favors 14 under bright white lighting
+        size_favors_14 = (sc[0][1] == 14 and (tv.get('H', 0.08) < 0.075 or (len(sc) > 1 and sc[1][0] - sc[0][0] > 1.2)))
         if pk >= 0.5 and pk > ot + 0.2:
             is14 = True
-        elif ot >= 0.5 and ot > pk + 0.2:
+        elif size_favors_14 and pk >= 0.25 and cs.get('black', 0.0) < 0.35 and cs.get('ghost', 0.0) < 0.50 and (tv.get('dark') or 0.0) < 0.35:
+            is14 = True
+        elif ot >= 0.5 and ot > pk + 0.25 and not (size_favors_14 and pk >= 0.30):
             is14 = False
         elif 14 in w and tv.get('dark') is not None and tv['dark'] > 0.45:
             is14 = False
@@ -319,15 +384,21 @@ def identify(tv, var):
             else:
                 m2 = [t for t in sc if t[1] != 14][0]
                 w = {m2[1]: 1.0}
+        # v48: disambiguate glossy black model 12 vs white model 13 using colour & dark pixel share
+        if 12 in w and 13 in w:
+            blk_s, wht_s, drk = cs.get('black', 0.0), cs.get('white', 0.0), float(tv.get('dark') or 0.0)
+            if blk_s > wht_s + 0.10 or drk > 0.30:
+                w.pop(13, None)
+            elif wht_s > blk_s + 0.10 and drk < 0.25:
+                w.pop(12, None)
         tot = sum(w.values())
         for m in w:
             w[m] /= tot
-        if is14 is not None:
-            nb = max(w, key=lambda m: w[m])
-            if nb != best or cs:
-                say(' colour pink %.2f white %.2f black %.2f ghost %.2f: model %s (size %s)' % (
-                    pk, cs.get('white', 0), cs.get('black', 0), cs.get('ghost', 0), nb, best))
-            best = nb
+        nb = max(w, key=lambda m: w[m])
+        if nb != best or cs:
+            say(' colour pink %.2f white %.2f black %.2f ghost %.2f: model %s (size %s)' % (
+                pk, cs.get('white', 0), cs.get('black', 0), cs.get('ghost', 0), nb, best))
+        best = nb
     if var == 'std' and best in (0, 1) and tv.get('red', 0) >= 30:
         # round 10: a red handle = model 8 (read as 1 half the time, as 0 at the table's far ends): body grasp
         say(' red handle (%d px): model 8, not %d' % (tv['red'], best))
@@ -361,63 +432,112 @@ SHORT_PROMPTS = ['mug', 'coffee mug', 'cup', 'ceramic mug', 'the mug', 'small mu
                  'black mug', 'white mug']
 
 
+MUG_LOCATE_CACHE = [True]
+MUG_DETECT_STATS = [{}]
+
+
 def find_mugs(holder_xy, prompts_head=None, wrists=True):
     cands = []
+    stats = dict(segment_calls=0, locate_calls=0, cache_hits=0, empty_skips=0)
     cams = ('cam_head', 'cam_left_wrist', 'cam_right_wrist') if wrists else ('cam_head',)
     for cam in cams:
+        cache = {}
         prompts = (prompts_head or MUG_PROMPTS) if cam == 'cam_head' else ['mug', 'cup']
         for p in prompts:
+            seg = None
+            source_prompt = p
             try:
-                s = robo.locate(p, camera=cam)
-            except Exception:
+                if MUG_LOCATE_CACHE[0]:
+                    seg = robo.segment(p, camera=cam)
+                    stats['segment_calls'] += 1
+                    if not seg.found or (seg.score or 0) < 0.25:
+                        stats['empty_skips'] += 1
+                        continue
+                    key = (tuple(seg.centroid or ()), tuple(seg.box or ()), seg.area_px)
+                    if key in cache:
+                        sight, source_prompt = cache[key]
+                        stats['cache_hits'] += 1
+                    else:
+                        sight = robo.locate(p, camera=cam)
+                        stats['locate_calls'] += 1
+                        if sight.found and sight.views >= 2 and sight.note is None and seg.box is not None and seg.area_px > 0:
+                            cache[key] = (sight, p)
+                else:
+                    sight = robo.locate(p, camera=cam)
+                    stats['locate_calls'] += 1
+                score = float(seg.score or 0) if seg is not None else float(sight.score or 0)
+                if not sight.found or sight.center_xyz is None or score < 0.25:
+                    continue
+                x, y, z = sight.center_xyz
+                if not (-0.52 < x < 0.52 and -0.33 < y < 0.08):
+                    continue
+                if math.hypot(x-holder_xy[0], y-holder_xy[1]) < 0.095:
+                    continue
+                if sight.views >= 2 and sight.height_m is not None and not (0.035 < sight.height_m < 0.12):
+                    continue
+                if (sight.width_m or 0) > 0.16:
+                    continue
+                if seg is None:
+                    seg = robo.segment(p, camera=cam)
+                    stats['segment_calls'] += 1
+                box = [float(v) for v in seg.box] if seg.found and seg.box is not None else None
+                cands.append(dict(x=x, y=y, score=score, h=sight.height_m if sight.views >= 2 else None,
+                                  prompt=p, source_prompt=source_prompt, cam=cam, box=box))
+            except Exception as exc:
+                say(' mug detection prompt failed', cam, p, str(exc)[:60])
                 continue
-            if not s.found or s.center_xyz is None or (s.score or 0) < 0.25:
-                continue
-            x, y, z = s.center_xyz
-            if not (-0.52 < x < 0.52 and -0.33 < y < 0.08):
-                continue
-            if math.hypot(x - holder_xy[0], y - holder_xy[1]) < 0.095:
-                continue
-            if s.views >= 2 and s.height_m is not None and not (0.035 < s.height_m < 0.12):
-                continue
-            if (s.width_m or 0) > 0.16:
-                continue
-            cands.append((x, y, s.score, s.height_m if s.views >= 2 else None, p, cam))
     clusters = []
-    for c in sorted(cands, key=lambda c: -c[2]):
+    for c in sorted(cands, key=lambda q: -q['score']):
         for cl in clusters:
-            if math.hypot(c[0] - cl['x'], c[1] - cl['y']) < 0.045:
+            distance = math.hypot(c['x']-cl['x'], c['y']-cl['y'])
+            same_mask = False
+            if distance < 0.12 and c['box'] is not None:
+                a = c['box']
+                for b in cl['boxes'].get(c['cam'], []):
+                    area_a = max(0, a[2]-a[0])*max(0, a[3]-a[1])
+                    area_b = max(0, b[2]-b[0])*max(0, b[3]-b[1])
+                    overlap = max(0, min(a[2],b[2])-max(a[0],b[0]))*max(0, min(a[3],b[3])-max(a[1],b[1]))
+                    if overlap / max(1.0, min(area_a,area_b)) >= 0.65:
+                        same_mask = True
+                        break
+            weak_cross_view = (c['cam'] != cl['cam'] and distance < 0.06 and c['score'] < 0.4 and cl['score'] > 0.6)
+            if distance < 0.045 or same_mask or weak_cross_view:
                 cl['n'] += 1
-                if c[3] is not None and cl['h'] is None:
-                    cl['h'] = c[3]
-                cl['ps'][c[4]] = max(cl['ps'].get(c[4], 0.0), c[2])
+                if c['h'] is not None and cl['h'] is None:cl['h'] = c['h']
+                cl['ps'][c['prompt']] = max(cl['ps'].get(c['prompt'],0.0),c['score'])
+                if c['box'] is not None:cl['boxes'].setdefault(c['cam'],[]).append(c['box'])
                 break
         else:
-            clusters.append(dict(x=c[0], y=c[1], score=c[2], n=1, h=c[3], prompt=c[4], cam=c[5], ps={c[4]: c[2]}))
+            cl=dict(c);cl.update(n=1, ps={c['prompt']:c['score']}, boxes={c['cam']:[c['box']]} if c['box'] is not None else {})
+            clusters.append(cl)
     for cl in clusters:
-        # round 13: head-camera colour words (model 14 is the only pink mug of the random set): plan a likely 14 first
-        pk = max([v for k, v in cl['ps'].items() if 'pink' in k] or [0.0])
-        ot = max([v for k, v in cl['ps'].items() if k in ('white mug', 'black mug', 'green mug', 'gray mug')] or [0.0])
-        cl['pink'] = pk - ot if pk >= 0.4 else -1.0
-    clusters.sort(key=lambda cl: -(cl['score'] + 0.05 * min(cl['n'], 6)))
+        pk=max([v for k,v in cl['ps'].items() if 'pink' in k] or [0.0])
+        ot=max([v for k,v in cl['ps'].items() if k in ('white mug','black mug','green mug','gray mug')] or [0.0])
+        cl['pink']=pk-ot if pk>=0.4 else -1.0
+    clusters.sort(key=lambda cl: -(cl['score']+0.05*min(cl['n'],6)))
+    MUG_DETECT_STATS[0]=stats
+    say(' mug detector', stats)
     return clusters
 
 
 VAR = ['std']
 
 
-def top_view(arm, gx, gy, top_guess, vyaw=0.0, weak=False):
+def top_view(arm, gx, gy, top_guess, vyaw=0.0, weak=False, precise=False):
     """measure a mug from straight above: rim-plane circle centre and radius, handle direction and extent.
     round 9: vyaw turns the viewing direction about the mug (0 = from the robot's side, as before)."""
     cam = 'cam_%s_wrist' % arm
     zc = top_guess + 0.125
     sy, cy_ = math.sin(math.radians(vyaw)), math.cos(math.radians(vyaw))
     ox, oy = 0.014 * sy, -0.014 * cy_
-    m = mv(arm, [gx + ox, gy + oy, zc - 0.0775], pitch=60, yaw=vyaw, gripper=robo.OPEN)
+    view_kw = dict(roll=0.0, position_tolerance_m=0.006, orientation_tolerance_deg=3.0) if precise else {}
+    m = mv(arm, [gx + ox, gy + oy, zc - 0.0775], pitch=60, yaw=vyaw, gripper=robo.OPEN, **view_kw)
     if m.ik_error:
-        m = mv(arm, [gx + ox, gy + oy, zc - 0.0775 - 0.03], pitch=60, yaw=vyaw, gripper=robo.OPEN)
+        m = mv(arm, [gx + ox, gy + oy, zc - 0.0775 - 0.03], pitch=60, yaw=vyaw, gripper=robo.OPEN, **view_kw)
         if m.ik_error:
             return None, 'view unreachable: %s' % m.ik_error[:60]
+    if precise and not m.reached:
+        return None, 'view pose not reached'
     K, E = cam_mats(cam)
     im = robo.image(cam)
     loc = robo.locate('mug', camera=cam)
@@ -509,6 +629,8 @@ def top_view(arm, gx, gy, top_guess, vyaw=0.0, weak=False):
     w = d[out] - r
     vx = np.sum(w * (xy[out, 0] - cx)) / w.sum()
     vy = np.sum(w * (xy[out, 1] - cy)) / w.sum()
+    unit = (xy[out] - [cx, cy]) / np.maximum(d[out, None], 1e-9)
+    handle_concentration = float(np.linalg.norm(np.sum(unit * w[:, None], axis=0)) / w.sum())
     th = math.atan2(vy, vx)
     u = np.array([math.cos(th), math.sin(th)])
     proj = (xy - [cx, cy]) @ u
@@ -522,7 +644,8 @@ def top_view(arm, gx, gy, top_guess, vyaw=0.0, weak=False):
     # round 11: share of dark pixels in the mug mask (models 12 / 13 are glossy black, model 14 is pink)
     mx = imi[fg.astype(bool)].max(1) if fg.any() else np.array([255])
     dark = float(np.mean(mx < 80))
-    info = dict(cols=cols, red=int(redm.sum()), dark=dark, cx=cx, cy=cy, r=r, R=R, th=th, H=H if H is not None else top - TABLE_Z, top=top,
+    edge_share = float(np.mean((cnt[:, 0] <= c0+2) | (cnt[:, 0] >= c1-3) | (cnt[:, 1] <= r0+2) | (cnt[:, 1] >= r1-3)))
+    info = dict(handle_concentration=handle_concentration, edge_share=edge_share, native_step=STEPS[0], camera_K=K.tolist(), camera_E=E.tolist(), cols=cols, red=int(redm.sum()), dark=dark, cx=cx, cy=cy, r=r, R=R, th=th, H=H if H is not None else top - TABLE_Z, top=top,
                 fit=float(keep.mean()), area=int(fg.sum()), camx=float(E[0, 3]), camy=float(E[1, 3]),
                 camz=float(E[2, 3]))
     return info, None
@@ -553,21 +676,491 @@ def wrap(a):
 
 
 def mv(arm, xyz, **kw):
-    try:
-        m = robo.move_to([float(v) for v in xyz], arm=arm, **kw)
+    try:return guarded_move(arm,xyz,**kw)
     except ValueError as e:
-        say(' mv ValueError', str(e)[:80])
-        class _M:
-            ik_error = 'value error'; reached = False; blocked = False; dist_to_target_m = 9.0; steps_used = 0
-        return _M()
-    STEPS[0] += m.steps_used
+        say(' mv ValueError',str(e)[:100])
+        from types import SimpleNamespace
+        return SimpleNamespace(ik_error=str(e),reached=False,blocked=False,dist_to_target_m=9.,orientation_error_deg=180.,steps_used=0)
+
+
+def grip(arm,cmd,opening=None):
+    guard=scene_guard()
+    if guard and cmd==robo.OPEN and arm in HELD_MODELS and HANG_PHASE[0]=='seat':guard['release_sweep']=True
+    kw=dict(scene_guard=guard)
+    if opening is not None:kw['opening']=opening
+    g=robo.set_gripper(arm,cmd,**kw);STEPS[0]+=g.steps_used
+    if cmd==robo.OPEN and not getattr(g,'ik_error',None) and g.steps_used>0 and g.opening>=.20 and arm in HELD_MODELS:
+        held_event('released',arm=arm,opening=g.opening,phase=HANG_PHASE[0]);HELD_MODELS.pop(arm);HELD_NOMINAL_R.pop(arm,None)
+        HANG_PHASE[0]='travel'
+    return g
+
+
+HELD_CAD = {0: {'height': 0.07467599213123322, 'hole_center': [0.06988760279461372, -2.371692252312041e-20, 0.051701895052040016]}, 1: {'height': 0.0685800053179264, 'hole_center': [0.06026387747804659, -2.202285662861181e-20, 0.03252610275170266]}, 2: {'height': 0.0685800053179264, 'hole_center': [0.046663072794558925, 8.470329472543003e-21, 0.03460208095046168]}, 3: {'height': 0.06857999414205551, 'hole_center': [0.042812698457752124, 1.3552527156068805e-20, 0.03701139940627816]}, 4: {'height': 0.07620000466704369, 'hole_center': [0.04322966289512772, 0.0, 0.03816026627328638]}, 5: {'height': 0.0685800053179264, 'hole_center': [0.04690941669595801, 3.3881317890172014e-20, 0.034327691135142294]}, 6: {'height': 0.0685800053179264, 'hole_center': [0.04575667730188745, 0.0, 0.043338988421486924]}, 7: {'height': 0.06858000159263611, 'hole_center': [0.048313729911848055, 0.0, 0.03454994826089583]}, 8: {'height': 0.06857999786734581, 'hole_center': [0.050702203494537065, 0.0, 0.03977346387037476]}, 9: {'height': 0.07620000466704369, 'hole_center': [0.03830966344522373, -2.0328790734103208e-20, 0.044334073525093304]}, 10: {'height': 0.07619999721646309, 'hole_center': [0.04421809818974095, 0.0, 0.039062676790410575]}, 11: {'height': 0.08000000193715096, 'hole_center': [0.0524344166248628, -3.3881317890172014e-21, 0.04392144744412592]}, 12: {'height': 0.0820000022649765, 'hole_center': [0.055261472201863227, 0.0, 0.043983448901999525]}, 13: {'height': 0.0820000022649765, 'hole_center': [0.055261472201863227, 0.0, 0.043983448901999525]}, 14: {'height': 0.0689999982714653, 'hole_center': [0.05827939710831368, -1.3552527156068805e-20, 0.03489863492661109]}}
+
+def gripper_angles(R):
+    point=R[:,0];pitch=math.degrees(math.asin(np.clip(-point[2],-1,1)))
+    if math.hypot(point[0],point[1])<math.sin(math.radians(1)):
+        return pitch,wrap(math.degrees(math.atan2(-R[1,1],-R[0,1]))),0.
+    yaw=math.degrees(math.atan2(point[1],point[0]))-90.;rest=rot(pitch,yaw,0).T@R
+    return pitch,wrap(yaw),wrap(math.degrees(math.atan2(rest[2,1],rest[1,1])))
+
+
+# v29: only estimates supplied by the policy enter this scene guard.
+RACK_SCENE = [None]
+HELD_MODELS = {}
+HELD_NOMINAL_R = {}
+HANG_PHASE = ['travel']
+HANG_TARGET = [None]
+HELD_EVENT_HOOK = [None]
+RECENT_HUNG_RELEASE = [False]
+
+
+def held_event(kind, **data):
+    import json
+    record=dict(kind=kind,native_step=STEPS[0],**data)
+    with open('hang_mugs_events.jsonl','a') as f:
+        f.write(json.dumps(record,default=lambda x:x.tolist() if hasattr(x,'tolist') else x.item() if hasattr(x,'item') else str(x))+'\n')
+    if HELD_EVENT_HOOK[0] is not None:HELD_EVENT_HOOK[0](record)
+    say(' held event',kind,{k:v for k,v in data.items() if k in ('arm','reason','accepted','model','attempt','target')})
+
+
+def scene_guard():
+    if RACK_SCENE[0] is None:return None
+    h,pose=RACK_SCENE[0]
+    return dict(rack=h,pose=list(pose),held={a:dict(model=d['model'],R=d['R'],t=d['t'],observed=d['observed']) for a,d in HELD_MODELS.items()},
+                phase=HANG_PHASE[0],target=HANG_TARGET[0],padding_m=.003)
+
+
+def set_rack_scene(Hm,hold):
+    RACK_SCENE[0]=(dict(Hm),tuple(hold))
+    held_event('rack_scene',rack=Hm,pose=list(hold))
+
+
+def attach_mug(arm,best,geo,th,tcp,Rg):
+    R=np.array([[math.cos(th),-math.sin(th),0],[math.sin(th),math.cos(th),0],[0,0,1.]])
+    relative=Rg.T@R;t=Rg.T@(np.array([geo['cx'],geo['cy'],TABLE_Z])-tcp)
+    HELD_MODELS[arm]=dict(model=int(best),R=relative.tolist(),t=t.tolist(),observed=False,
+                          return_tcp=np.asarray(tcp).tolist(),return_R=np.asarray(Rg).tolist())
+    HELD_NOMINAL_R[arm]=relative.copy()
+    held_event('grasp_prior',arm=arm,model=int(best),R=relative,t=t,tcp=tcp,tcp_R=Rg)
+
+
+def low_move(arm,xyz,**kw):
+    m=robo.move_to([float(v) for v in xyz],arm=arm,scene_guard=scene_guard(),**kw)
+    STEPS[0]+=m.steps_used
+    if m.ik_error and 'guard' in m.ik_error:
+        held_event('route_rejected',arm=arm,reason=m.ik_error,target=list(xyz),steps_used=m.steps_used,phase=HANG_PHASE[0])
     return m
 
 
-def grip(arm, cmd, opening=None):
-    g = robo.set_gripper(arm, cmd) if opening is None else robo.set_gripper(arm, cmd, opening=opening)
-    STEPS[0] += g.steps_used
-    return g
+def guarded_move(arm,xyz,**kw):
+    # Explicit precision prevents half-turn camera swaps, including route recovery.
+    # v49: keep 3 mm / 2 deg for insert/seat; relax open-space travel to 12 mm / 5 deg to cut settle steps.
+    kw.setdefault('position_tolerance_m',.003 if HANG_PHASE[0] in ('insert','seat') else .012);kw.setdefault('orientation_tolerance_deg',2. if HANG_PHASE[0] in ('insert','seat') else 5.)
+    kw.setdefault('path','line')
+    m=low_move(arm,xyz,**kw)
+    if m.reached or not m.ik_error or RACK_SCENE[0] is None or HANG_PHASE[0] in ('insert','seat'):return m
+    if STEPS[0]>STEP_LIM[0]-60:return m
+    h,(hx,hy,psi)=RACK_SCENE[0];yv=np.array([-math.sin(psi),math.cos(psi),0.]);cur=np.array(robo.state().arm(arm).tcp_pos);target=np.asarray(xyz,float)
+    # Leave the rack radially before any lateral transfer. Every segment still passes the joint/CAD guard.
+    for dist in (.25,.32):
+        front=np.array([hx,hy,0.])-dist*yv;z=max(cur[2],target[2],1.03)
+        way1=np.array([cur[0],min(cur[1],front[1]),z]);way2=np.array([target[0],min(target[1],front[1]),z])
+        ok=True
+        for p in (way1,way2):
+            q=low_move(arm,p,gripper=kw.get('gripper',robo.KEEP),path='line',position_tolerance_m=.015,orientation_tolerance_deg=6.)
+            if not q.reached:ok=False;break
+        if ok:
+            m=low_move(arm,xyz,**kw)
+            if m.reached:return m
+    return m
+
+
+def home_safe(arm='both', settle_release=False):
+    # Home must not bypass rack checks or open a still-held mug.
+    # v49: run dual-arm home in parallel first; fall back per-arm only if blocked.
+    total=0;last=None;all_reached=True;truncated=False
+    if arm=='both':
+        h=robo.home('both',scene_guard=scene_guard());total+=h.steps_used
+        last=h;all_reached=bool(h.reached);truncated=bool(getattr(h,'truncated',False))
+        if not all_reached and not truncated:
+            all_reached=True
+            for a in ('left','right'):
+                ha=robo.home(a,scene_guard=scene_guard());total+=ha.steps_used
+                if not ha.reached and RACK_SCENE[0] is not None:
+                    cur=np.asarray(robo.state().arm(a).tcp_pos)
+                    q=guarded_move(a,[cur[0],-.32,max(cur[2],1.08)],gripper=robo.KEEP,path='line',position_tolerance_m=.018,orientation_tolerance_deg=8.)
+                    if q.reached:
+                        ha=robo.home(a,scene_guard=scene_guard());total+=ha.steps_used
+                last=ha;all_reached=all_reached and ha.reached;truncated=truncated or bool(getattr(ha,'truncated',False))
+    else:
+        h=robo.home(arm,scene_guard=scene_guard());total+=h.steps_used
+        if not h.reached and RACK_SCENE[0] is not None:
+            cur=np.asarray(robo.state().arm(arm).tcp_pos)
+            q=guarded_move(arm,[cur[0],-.32,max(cur[2],1.08)],gripper=robo.KEEP,path='line',position_tolerance_m=.018,orientation_tolerance_deg=8.)
+            if q.reached:
+                h=robo.home(arm,scene_guard=scene_guard());total+=h.steps_used
+        last=h;all_reached=bool(h.reached);truncated=bool(getattr(h,'truncated',False))
+    # Let a freshly released final mug damp its pendulum swing while stationary at home.
+    if settle_release and arm=='both' and RECENT_HUNG_RELEASE[0] and not HELD_MODELS and not truncated:
+        RECENT_HUNG_RELEASE[0]=False
+        for _ in range(5):
+            if STEPS[0]+total>STEP_LIM[0]-25:break
+            g=robo.set_gripper('left',robo.OPEN)
+            total+=g.steps_used
+            if getattr(g,'truncated',False):
+                truncated=True;break
+    from types import SimpleNamespace
+    return SimpleNamespace(steps_used=total,reached=bool(last and all_reached),truncated=truncated)
+
+
+def corrected_hang_rotation(arm,pitch,yaw,roll):
+    nominal=rot(pitch,yaw,roll)
+    if arm not in HELD_MODELS:return pitch,yaw,roll,nominal
+    measured=np.asarray(HELD_MODELS[arm]['R']);R=nominal@HELD_NOMINAL_R[arm]@measured.T
+    p,y,r=gripper_angles(R)
+    return p,y,r,R
+
+
+def held_hole(arm):
+    d=HELD_MODELS[arm];return np.asarray(d['t'])+np.asarray(d['R'])@np.asarray(HELD_CAD[d['model']]['hole_center'])
+
+
+THREAD_AIMS = {0: [0.070284178, 0.0, 0.057372412], 1: [0.062663058, 0.0, 0.038938867], 2: [0.046920121, 0.0, 0.034333986], 3: [0.047879985, 0.0, 0.048183904], 4: [0.043141401, 0.0, 0.03714162], 5: [0.046835354, 0.0, 0.041933168], 6: [0.046417725, 0.0, 0.045857491], 7: [0.047566896, 0.0, 0.034290619], 8: [0.051907255, 0.0, 0.037323654], 9: [0.038510574, 0.0, 0.052504025], 10: [0.044098589, 0.0, 0.046683256], 11: [0.053409347, 0.0, 0.052716365], 12: [0.056236469, 0.0, 0.045865342], 13: [0.056236469, 0.0, 0.045865342], 14: [0.059095489, 0.0, 0.038208563]}
+
+
+def threading_pose(arm, Rh, Hm, hold, side, level):
+    """Use static CAD aperture clearance, fresh held pose and the estimated peg axis.
+
+    The hole centroid can lie near a narrow part of an asymmetric handle. The
+    stored aiming point maximizes a cylindrical path through the static mesh;
+    it is not an object pose read from the simulator. Collision margins stay unchanged.
+    """
+    from scipy.spatial.transform import Rotation
+    d=HELD_MODELS[arm]
+    # Body-grip branches already have feasible poses; rotating them can hit upper pegs.
+    if d['model'] not in (0,1,14):
+        p,y,r=gripper_angles(Rh)
+        return p,y,r,Rh,held_hole(arm)
+    psi=hold[2]+(math.pi/2 if level=='mid' else 0.)
+    outward=side*np.array([math.cos(psi),math.sin(psi),0.])
+    axis=outward*np.cos(math.radians(22))+np.array([0.,0.,math.sin(math.radians(22))])
+    normal=Rh@np.asarray(d['R'])[:,1]
+    desired=axis if np.dot(normal,axis)>=0 else -axis
+    cross=np.cross(normal,desired);s=float(np.linalg.norm(cross));c=float(np.clip(np.dot(normal,desired),-1,1))
+    if s>1e-9:Rh=Rotation.from_rotvec(cross/s*math.atan2(s,c)).as_matrix()@Rh
+    aim=np.asarray(THREAD_AIMS[d['model']],float)
+    anchor=np.asarray(d['t'])+np.asarray(d['R'])@aim
+    p,y,r=gripper_angles(Rh)
+    held_event('threading_plan',arm=arm,model=d['model'],aim=aim,peg_axis=axis,
+               normal_before=normal,normal_after=Rh@np.asarray(d['R'])[:,1],rotation_deg=math.degrees(math.atan2(s,c)))
+    return p,y,r,Rh,anchor
+
+
+def threading_targets(arm, ins):
+    """Retry less penetration before vertical offsets; never shorten support below 6 mm."""
+    Hm,hold=RACK_SCENE[0];level,index=HANG_TARGET[0].split(':')
+    psi=hold[2]+(math.pi/2 if level=='mid' else 0.)+(math.pi if index=='1' else 0.)
+    outward=np.array([math.cos(psi),math.sin(psi),0.])
+    st=robo.state().arm(arm);Rh=quat_R(st.eef_quat);d=HELD_MODELS[arm]
+    aim=THREAD_AIMS[d['model']] if d['model'] in (0,1,14) else HELD_CAD[d['model']]['hole_center']
+    anchor=np.asarray(d['t'])+np.asarray(d['R'])@np.asarray(aim)
+    direction=outward+np.array([0.,0.,math.tan(math.radians(22))])
+    for dz in (0.,.006,-.006):
+        for shift in (0.,.008,.016):
+            target=np.asarray(ins)+shift*direction+[0.,0.,dz]
+            aim=target+Rh@anchor
+            support=Hm['tip_r']-float(np.dot(aim[:2]-np.asarray(hold[:2]),outward[:2]))
+            if support<.006:continue
+            yield target,dz,shift,support
+
+
+def guarded_seat(arm,ins,lower,path_pref='line'):
+    # The requested downward distance may exceed the actual handle/peg clearance.
+    # Shorten the descent while preserving engagement; never disable the guard.
+    HANG_PHASE[0]='seat'
+    paths=(path_pref,'joint') if path_pref=='line' else ('joint','line')
+    for fraction in (1.,.8,.6,.4):
+        target=np.asarray(ins)-[0,0,lower*fraction]
+        for pmode in paths:
+            seat=mv(arm,target,gripper=robo.CLOSE,path=pmode)
+            held_event('seating_attempt',arm=arm,descent_mm=lower*fraction*1000,reached=seat.reached,reason=seat.ik_error,path=pmode)
+            if seat.reached:return True
+            if seat.steps_used>0:break
+    return False
+
+
+def release_hung(arm,opening=None):
+    """Retain the cup if opening could drop/swing it into another rack part."""
+    original=np.asarray(robo.state().arm(arm).tcp_pos);scene=scene_guard()
+    level,side=scene['target'].split(':');psi=scene['pose'][2]
+    angle=psi+(math.pi/2 if level=='mid' else 0.)+(math.pi if side=='1' else 0.)
+    outward=np.array([math.cos(angle),math.sin(angle),0.]);rack=scene['rack']
+    for shift in (0.,.008,.016):
+        if shift:
+            state=robo.state().arm(arm);rr=rot(state.pitch,state.yaw,state.roll)
+            hole=original+shift*outward+rr@held_hole(arm)
+            radial=float(np.dot(hole[:2]-np.asarray(scene['pose'][:2]),outward[:2]))
+            if radial>rack['tip_r']-.006:continue
+            m=mv(arm,original+shift*outward+[0,0,shift*math.tan(math.radians(22))],gripper=robo.CLOSE,path='line')
+            if not m.reached:continue
+        g=grip(arm,robo.OPEN,opening=opening)
+        held_event('release_attempt',arm=arm,shift_mm=shift*1000,released=arm not in HELD_MODELS,reason=getattr(g,'ik_error',None))
+        if arm not in HELD_MODELS:
+            RECENT_HUNG_RELEASE[0]=True;return True
+    # v47: retain the old three release checks, then search poses around the
+    # estimated support axis. All original motion and release guards still run.
+    for retry in range(2):
+        plan=robo.plan_mug_release(arm,scene_guard())
+        held_event('release_plan',arm=arm,retry=retry,**plan)
+        if not plan['accepted']:break
+        reached=True
+        for waypoint in plan['waypoints']:
+            p,y,r=gripper_angles(np.asarray(waypoint['R']))
+            move=mv(arm,waypoint['tcp'],pitch=p,yaw=y,roll=r,gripper=robo.CLOSE,path='line')
+            if not move.reached:reached=False;break
+        if not reached:continue
+        grip(arm,robo.OPEN,opening=opening)
+        held_event('release_attempt',arm=arm,shift_mm=plan['shift_mm'],angle_deg=plan['angle_deg'],planned=True,released=arm not in HELD_MODELS)
+        if arm not in HELD_MODELS:
+            RECENT_HUNG_RELEASE[0]=True;return True
+    return False
+
+
+def execute_planned_hang(arm, candidate_pegs, release_opening=None):
+    """Execute a 6D collision-checked approach -> entry -> insert -> seat -> release plan."""
+    HANG_PHASE[0]='travel'
+    plan=robo.plan_mug_hang(arm,scene_guard(),candidate_pegs=candidate_pegs)
+    held_event('hang_plan',arm=arm,candidate_pegs=candidate_pegs,**{k:v for k,v in plan.items() if k!='waypoints'})
+    if not plan.get('accepted'):return None
+    # v56: high-tilt carry-slip guard — if the chosen plan tilts gravity >12 deg relative to the observed grip,
+    # tilt to the target (pitch, roll) at the observation station so any in-hand slip settles BEFORE approaching,
+    # re-measure the settled 6D held pose with RGB, and re-plan at ~0 deg tilt.
+    if float(plan.get('gravity_angle_deg',0.0))>12.0 and (STEP_LIM[0]-STEPS[0])>=220:
+        Rh0=np.asarray(plan['R'],float)
+        hp0,_,groll0=gripper_angles(Rh0)
+        held_event('tilt_reobserve',arm=arm,target=plan['target'],g_deg=float(plan['gravity_angle_deg']),pitch=hp0,roll=groll0)
+        if fresh_held_pose(arm,target_pitch=hp0,target_roll=groll0,max_views=2,allow_prior_fallback=False):
+            plan2=robo.plan_mug_hang(arm,scene_guard(),candidate_pegs=candidate_pegs)
+            held_event('hang_plan',arm=arm,candidate_pegs=candidate_pegs,reobserved=True,**{k:v for k,v in plan2.items() if k!='waypoints'})
+            if plan2.get('accepted'):
+                plan=plan2
+            else:
+                return None
+    target_peg=plan['target']
+    HANG_TARGET[0]=target_peg
+    lv,sidx=target_peg.split(':')
+    Rh=np.asarray(plan['R'],float)
+    hp,hyaw,groll=gripper_angles(Rh)
+    for wp in plan.get('approach_tcps',[]):
+        m=mv(arm,wp,pitch=hp,yaw=hyaw,roll=groll,gripper=robo.CLOSE,path='line',position_tolerance_m=.015,orientation_tolerance_deg=6.)
+        if not m.reached:
+            m=mv(arm,wp,pitch=hp,yaw=hyaw,roll=groll,gripper=robo.CLOSE,path='joint',position_tolerance_m=.015,orientation_tolerance_deg=6.)
+        if not m.reached:
+            return None
+    # v51: match planner's ik_pre tolerance tightly so q_actual stays aligned with validated insert path.
+    m_pre=mv(arm,plan['pre_tcp'],pitch=hp,yaw=hyaw,roll=groll,gripper=robo.CLOSE,path='line',position_tolerance_m=.003,orientation_tolerance_deg=2.0)
+    if not m_pre.reached:
+        m_pre=mv(arm,plan['pre_tcp'],pitch=hp,yaw=hyaw,roll=groll,gripper=robo.CLOSE,path='joint',position_tolerance_m=.003,orientation_tolerance_deg=2.0)
+    if not m_pre.reached:
+        return None
+    if robo.state().arm(arm).gripper<.006:
+        grip(arm,robo.OPEN)
+        return 'lost'
+    HELD_MODELS[arm]['entry_tcp']=list(plan['pre_tcp'])
+    HANG_PHASE[0]='insert'
+    ins_base=np.asarray(plan['ins_tcp'],float)
+    ins_pref=plan.get('ins_path','line')
+    ins_paths=(ins_pref,'joint') if ins_pref=='line' else ('joint','line')
+    # Peg outward direction for guarded micro-retreat retries if q_actual differs by 1-2 mm from ik_pre.q.
+    Hm,hold=RACK_SCENE[0]
+    peg_ang=hold[2]+(math.pi/2. if lv=='mid' else 0.)+(math.pi if sidx=='1' else 0.)
+    peg_dir=np.array([math.cos(peg_ang),math.sin(peg_ang),math.tan(math.radians(22.))])
+    avail_shift=max(0.,(plan.get('support_mm',10.)-10.0)/1000.0)
+    offsets=[(0.,0.)]
+    for s_m in (0.004,0.008):
+        if s_m<=avail_shift+1e-6:
+            offsets.append((s_m,0.))
+    offsets+=[(0.,0.002),(0.,-0.002)]
+    m_ins=None;ins_used=ins_base
+    for s_m,dz_m in offsets:
+        cand_tcp=ins_base+s_m*peg_dir+np.array([0.,0.,dz_m])
+        for pmode in ins_paths:
+            m_ins=mv(arm,cand_tcp,pitch=hp,yaw=hyaw,roll=groll,gripper=robo.CLOSE,path=pmode)
+            held_event('threading_attempt',arm=arm,shift_mm=s_m*1000.,support_mm=plan['support_mm']-s_m*1000.,reached=m_ins.reached,blocked=m_ins.blocked,reason=m_ins.ik_error,planned=True,path=pmode)
+            say(' planned insert %s p%d yaw%.0f %s (%s s%.0f) reached=%s blk=%s d=%.3f' % (target_peg,hp,hyaw,f3(cand_tcp),pmode,s_m*1000.,m_ins.reached,m_ins.blocked,m_ins.dist_to_target_m))
+            if m_ins.reached and not m_ins.blocked:
+                ins_used=cand_tcp;break
+            if m_ins.steps_used>0:
+                mv(arm,plan['pre_tcp'],gripper=robo.CLOSE,path='line')
+                break
+        if m_ins is not None and m_ins.reached and not m_ins.blocked:
+            break
+    if m_ins is None or not m_ins.reached or m_ins.blocked:
+        HELD_MODELS[arm].pop('entry_tcp',None)
+        HANG_PHASE[0]='travel'
+        return None
+    if not guarded_seat(arm,ins_used,plan['descent_mm']/1000.0,path_pref=plan.get('seat_path','line')):
+        recover_held_to_table(arm)
+        return 'seat-blocked'
+    if not release_hung(arm,opening=release_opening):
+        recover_held_to_table(arm)
+        return 'release-blocked'
+    cur=np.array(robo.state().arm(arm).tcp_pos)
+    back=cur-0.09*Rh[:,0]+np.array([0.,-0.03,0.02])
+    m8=mv(arm,back,gripper=robo.KEEP if release_opening else robo.OPEN,path='line',position_tolerance_m=.018,orientation_tolerance_deg=8.)
+    if m8.ik_error:
+        mv(arm,cur+[0,-0.06,0.04],gripper=robo.KEEP if release_opening else robo.OPEN,position_tolerance_m=.018,orientation_tolerance_deg=8.)
+    if lv=='mid' and sidx=='1':
+        YPEG_USED[0]=True
+    else:
+        PLANNED_PEG_USED[0]=(1 if sidx=='0' else -1, lv)
+    return 'done'
+
+
+def recover_held_to_table(arm):
+    if arm not in HELD_MODELS:return True
+    d=HELD_MODELS[arm]
+    if d.get('entry_tcp') is not None:
+        # A handle threaded onto a peg must withdraw along its entry route before
+        # any diagonal return. Keep only the same support contact allowance.
+        HANG_PHASE[0]='seat'
+        q=mv(arm,d['entry_tcp'],gripper=robo.CLOSE,path='line')
+        if not q.reached:
+            q=mv(arm,d['entry_tcp'],gripper=robo.CLOSE,path='joint')
+        held_event('insertion_retreat',arm=arm,reached=q.reached,reason=q.ik_error)
+        if not q.reached:
+            held_event('recovery_putdown',arm=arm,accepted=False,reason='guarded insertion retreat blocked; grip retained');return False
+        d.pop('entry_tcp',None)
+    tcp=np.asarray(d['return_tcp']);p,y,r=gripper_angles(np.asarray(d['return_R']));HANG_PHASE[0]='travel'
+    other='right' if arm=='left' else 'left';h=home_safe(other);STEPS[0]+=h.steps_used
+    # v51: radially clear the rack front before flying back to the table so recovery never deadlocks near pegs.
+    if RACK_SCENE[0] is not None:
+        _,(hx,hy,psi)=RACK_SCENE[0]
+        cur=np.asarray(robo.state().arm(arm).tcp_pos)
+        if cur[1]>hy-0.24:
+            for pull_y,pull_z in ((hy-0.28,max(cur[2],1.04)),(hy-0.32,max(cur[2],1.06)),(hy-0.26,cur[2])):
+                wp=[cur[0],min(cur[1],pull_y),pull_z]
+                q=mv(arm,wp,gripper=robo.CLOSE,path='line',position_tolerance_m=.020,orientation_tolerance_deg=10.)
+                if not q.reached:
+                    q=mv(arm,wp,gripper=robo.CLOSE,path='joint',position_tolerance_m=.020,orientation_tolerance_deg=10.)
+                if q.reached:break
+    side=-1. if arm=='left' else 1.
+    drop_spots=[(tcp,p,y,r)]
+    cur_st=robo.state().arm(arm)
+    for fx,fy in ((side*0.28,-0.26),(side*0.36,-0.18),(side*0.20,-0.28)):
+        drop_spots.append((np.array([fx,fy,max(float(tcp[2]),TABLE_Z+0.045)]),cur_st.pitch,cur_st.yaw,cur_st.roll))
+    for spot,dp,dy,dr in drop_spots:
+        for height in (.12,.18,.08):
+            m=mv(arm,spot+[0,0,height],pitch=dp,yaw=dy,roll=dr,gripper=robo.CLOSE,path='line',position_tolerance_m=.020,orientation_tolerance_deg=10.)
+            if not m.reached:
+                m=mv(arm,spot+[0,0,height],pitch=dp,yaw=dy,roll=dr,gripper=robo.CLOSE,path='joint',position_tolerance_m=.020,orientation_tolerance_deg=10.)
+            if not m.reached:continue
+            m=mv(arm,spot+[0,0,.004],pitch=dp,yaw=dy,roll=dr,gripper=robo.CLOSE,path='line',position_tolerance_m=.015,orientation_tolerance_deg=8.)
+            if not m.reached:continue
+            g=grip(arm,robo.OPEN,opening=.65)
+            if arm not in HELD_MODELS:
+                mv(arm,np.array(robo.state().arm(arm).tcp_pos)+[0,0,.08],gripper=robo.KEEP,path='line',position_tolerance_m=.018,orientation_tolerance_deg=8.)
+                held_event('recovery_putdown',arm=arm,accepted=True);return True
+    held_event('recovery_putdown',arm=arm,accepted=False,reason='no guarded return route; grip retained')
+    return False
+
+
+# v30/v48/v49/v56: merge station transit and pre-observation wrist tilt into one motion, skip redundant
+# gripper open, cap observation views (<=3, or <=2 when budget is tight or re-observing post-tilt).
+def fresh_held_pose(arm, target_pitch=None, target_roll=None, max_views=None, allow_prior_fallback=True):
+    from scipy.spatial.transform import Rotation
+    if arm not in HELD_MODELS:return False
+    d=HELD_MODELS[arm];other='right' if arm=='left' else 'left';HANG_PHASE[0]='travel'
+    h=home_safe(other);STEPS[0]+=h.steps_used
+    side=-1 if arm=='left' else 1
+    # Compute target hanging pitch/roll + handle-facing yaw BEFORE transiting to station.
+    st0=robo.state().arm(arm);Rg0=quat_R(st0.eef_quat)
+    p_cur,y_cur,r_cur=gripper_angles(Rg0)
+    p_goal=float(p_cur if target_pitch is None else target_pitch)
+    r_goal=float(r_cur if target_roll is None else target_roll)
+    R_settled=rot(p_goal,y_cur,r_goal)
+    handle_vec=R_settled@(np.asarray(d['t'])+np.asarray(d['R'])@np.asarray(HELD_CAD[d['model']]['hole_center']))
+    desired=math.radians(-20. if arm=='left' else 200.)
+    if np.linalg.norm(handle_vec[:2])>.005:
+        delta=(desired-math.atan2(handle_vec[1],handle_vec[0])+math.pi)%(2*math.pi)-math.pi
+    else:
+        delta=0.
+    turnR=Rotation.from_rotvec([0,0,delta]).as_matrix()@R_settled
+    p_turn,y_turn,r_turn=gripper_angles(turnR)
+    p_set,y_set,r_set=gripper_angles(R_settled)
+    moved=None;presented=False;pres_reason=None
+    for x,y,z in ((.21,-.25,.94),(.17,-.24,.94),(.23,-.21,.93),(.15,-.28,.94)):
+        station=np.array([side*x,y,z])
+        # Single combined move: transit + pre-tilt + present handle toward observer.
+        moved=low_move(arm,station,pitch=p_turn,yaw=y_turn,roll=r_turn,gripper=robo.CLOSE,path='auto',position_tolerance_m=.025,orientation_tolerance_deg=12.)
+        if moved.reached:
+            presented=True;pres_reason=None
+            held_event('observation_station',arm=arm,target=station,reached=True,reason=None,combined=True)
+            break
+        pres_reason=moved.ik_error
+        # Fallback 1: transit + pre-tilt (keep current yaw).
+        moved=low_move(arm,station,pitch=p_set,yaw=y_set,roll=r_set,gripper=robo.CLOSE,path='auto',position_tolerance_m=.025,orientation_tolerance_deg=12.)
+        if moved.reached:
+            presented=True;pres_reason='settled-pitch-only'
+            held_event('observation_station',arm=arm,target=station,reached=True,reason=None,combined=True)
+            break
+        # Fallback 2: plain transit keeping current orientation.
+        moved=low_move(arm,station,gripper=robo.CLOSE,path='auto',position_tolerance_m=.020,orientation_tolerance_deg=10.)
+        held_event('observation_station',arm=arm,target=station,reached=moved.reached,reason=moved.ik_error)
+        if moved.reached:break
+    if moved is None or not moved.reached:
+        held_event('held_pose_failed',arm=arm,reason='guarded observation stations unreachable');return False
+    held_event('held_presentation',arm=arm,reached=presented,reason=pres_reason,turn_deg=math.degrees(delta),pitch_goal=p_goal)
+    if robo.state().arm(other).gripper<.55:
+        grip(other,robo.OPEN,opening=.65)
+    # v49/v56: cap at 3 curated views (or 2 when remaining budget < 320 steps or max_views=2 on tilt re-observe).
+    view_specs=((0,.27,0),(15,.29,24)) if (STEP_LIM[0]-STEPS[0])<320 else ((0,.27,0),(15,.29,24),(20,.30,-24))
+    if max_views is not None:
+        view_specs=view_specs[:max_views]
+    for attempt,(pitch,D,turn) in enumerate(view_specs):
+        if STEPS[0]>STEP_LIM[0]-110:break
+        st=robo.state().arm(arm);Rg=quat_R(st.eef_quat);tcp=np.array(st.tcp_pos);cad=HELD_CAD[d['model']]
+        center=tcp+Rg@(np.asarray(d['t'])+np.asarray(d['R'])@np.array([0,0,cad['height']*.55]))
+        a=math.radians(turn);direction=(-1 if arm=='left' else 1)*np.array([math.cos(a),math.sin(a),0.]);yaw=math.degrees(math.atan2(-direction[0],direction[1]));Rview=rot(pitch,yaw,0);tilt=math.radians(pitch+30);v=np.cos(tilt)*direction+np.array([0,0,-math.sin(tilt)])
+        camera_tcp=center-D*v+.0601*Rview[:,0]-.0509*Rview[:,2]
+        m=low_move(other,camera_tcp,pitch=pitch,yaw=yaw,roll=0,gripper=robo.KEEP,path='auto',position_tolerance_m=.025,orientation_tolerance_deg=14.)
+        if not m.reached:
+            held_event('held_view_failed',arm=arm,attempt=attempt,reason=m.ik_error or 'camera pose not reached');continue
+        state=robo.state();ss=state.arm(arm)
+        if ss.gripper<.006:
+            held_event('held_pose_failed',arm=arm,reason='grip empty before observation');return False
+        cams=('cam_head','cam_'+other+'_wrist');_=[robo.image(c) for c in cams];camera=[cam_mats(c) for c in cams]
+        Rg=quat_R(ss.eef_quat);tcp=np.array(ss.tcp_pos)
+        held_event('held_view',arm=arm,attempt=attempt,model=d['model'],cameras=list(cams),tcp=tcp,tcp_R=Rg,prior_R=d['R'],prior_t=d['t'],camera_K=[k for k,e in camera],camera_E=[e for k,e in camera])
+        # v55: require a two-view CAD fit on attempt 0 whenever >=220 steps remain (avoiding single-view pose drift);
+        # allow constrained single-view fallback on attempt >= 1 or when step budget is tight.
+        allow_sv=(attempt>=1) or ((STEP_LIM[0]-STEPS[0])<220)
+        fit=robo.fit_held_mug(d['model'],arm,d['R'],d['t'],allow_single=allow_sv,single_min_iou=.80,single_min_vis=.50)
+        held_event('held_fit',arm=arm,attempt=attempt,model=d['model'],**fit)
+        if fit['accepted']:
+            d.update(R=fit['R'],t=fit['t'],observed=True,observation_native_step=STEPS[0]);h=home_safe(other);STEPS[0]+=h.steps_used
+            if not h.reached:
+                held_event('held_pose_failed',arm=arm,reason='observer cannot clear the hanging corridor');return False
+            return True
+    # Final grip-verified fallback for specular/dark mugs when fingers still hold firmly
+    h=home_safe(other);STEPS[0]+=h.steps_used
+    if not allow_prior_fallback:
+        return False
+    ss_end=robo.state().arm(arm)
+    if h.reached and ss_end.gripper>=.010:
+        Rg_end=quat_R(ss_end.eef_quat);tcp_end=np.array(ss_end.tcp_pos)
+        wR=(Rg_end@np.asarray(d['R'])).tolist();wt=(tcp_end+Rg_end@np.asarray(d['t'])).tolist()
+        d.update(observed=True,observation_native_step=STEPS[0],prior_fallback=True)
+        held_event('held_fit',arm=arm,attempt=len(view_specs),model=d['model'],accepted=True,reason='grip-verified prior fallback',views=0,R=d['R'],t=d['t'],world_R=wR,world_t=wt)
+        return True
+    return False
+
+
+def fresh_or_putdown(arm, target_pitch=None, target_roll=None):
+    if fresh_held_pose(arm,target_pitch=target_pitch,target_roll=target_roll):return True
+    recover_held_to_table(arm)
+    return False
 
 
 def grasp_body(arm, geo, thd):
@@ -585,7 +1178,7 @@ def grasp_body(arm, geo, thd):
             m1 = mv(arm, [gx, gy, top + 0.045], pitch=pitch, yaw=gyaw, gripper=robo.OPEN)
             if m1.ik_error or m1.dist_to_target_m > 0.015:
                 continue
-            m2 = mv(arm, [gx, gy, zg], gripper=robo.OPEN, path='line')
+            m2 = mv(arm, [gx, gy, zg], gripper=robo.OPEN, path='line', position_tolerance_m=.006, orientation_tolerance_deg=3.)
             if m2.ik_error:
                 continue
             got = (pitch, gyaw, m2)
@@ -622,7 +1215,7 @@ def grasp_rim(arm, geo, thd):
             if m1.ik_error or m1.dist_to_target_m > 0.015 or m1.orientation_error_deg > 6:
                 continue
             g0 = grip(arm, robo.OPEN, opening=0.55)
-            m2 = mv(arm, G, gripper=robo.KEEP, path='line')
+            m2 = mv(arm, G, gripper=robo.KEEP, path='line', position_tolerance_m=.006, orientation_tolerance_deg=3.)
             if m2.ik_error:
                 continue
             got = (pitch, gyaw, m2, G)
@@ -676,7 +1269,7 @@ def handle_hang(arm, tv, best, geo, Hm, hold, side, level):
             m1 = mv(arm, G + [0, 0, 0.05], pitch=pitch, yaw=yawg, roll=0, gripper=robo.OPEN)
             if m1.ik_error or m1.dist_to_target_m > 0.012 or m1.orientation_error_deg > 6:
                 continue
-            m2 = mv(arm, G, gripper=robo.OPEN, path='line')
+            m2 = mv(arm, G, gripper=robo.OPEN, path='line', position_tolerance_m=.006, orientation_tolerance_deg=3.)
             if m2.ik_error:
                 continue
             got = (pitch, yawg, m2)
@@ -723,6 +1316,7 @@ def handle_hang(arm, tv, best, geo, Hm, hold, side, level):
     an = math.radians(thd + dlt)
     un = np.array([math.cos(an), math.sin(an), 0.0])
     off = h2[0] * un + np.array([0, 0, h2[1]])
+    HANG_TARGET[0]=level+(':'+'0' if side==1 else ':'+'1')
     r_pre = Hm['tip_r'] + 0.03
     r_ins = Hm['tip_r'] - 0.022
     pre = peg_point(Hm, hold, side, level, r_pre) - off
@@ -743,6 +1337,7 @@ def handle_hang(arm, tv, best, geo, Hm, hold, side, level):
         return 'hreach'
     m6 = mv(arm, ins, gripper=robo.CLOSE, path='line')
     say(' handle insert p%d yaw%.0f %s reached=%s blk=%s d=%.3f' % (res, yh, f3(ins), m6.reached, m6.blocked, m6.dist_to_target_m))
+    HANG_PHASE[0]='seat'
     mv(arm, ins - [0, 0, 0.004], gripper=robo.CLOSE, path='line')
     grip(arm, robo.OPEN)
     st = robo.state().arm(arm)
@@ -816,34 +1411,94 @@ def est_sag(arm, geo, th, tcp_g, Rg):
     return best[1]
 
 
+# v23: quality-gated observation recovery. No simulator truth is available here.
+MUG_VIEW_OBSERVER = [None]
+
+
+def mug_view_quality(tv, geo, paired=False):
+    if tv is None or geo is None:
+        return False
+    return (np.isfinite([tv['cx'], tv['cy'], tv['r'], tv['th'], geo['err']]).all()
+            and 0.015 < tv['r'] <= 0.065 and geo['err'] <= 10.0
+            and tv['fit'] >= 0.45 and tv.get('edge_share', 0.0) <= 0.06
+            and tv.get('handle_concentration', 1.0) >= (0.80 if paired else 0.90))
+
+
+def measure_mug(arm, mug, var):
+    """Keep a reliable first view; otherwise seek two consistent alternate views."""
+    weak = mug.get('prompt') == 'blob' or (mug.get('n', 1) <= 1 and mug.get('score', 0) < 0.8)
+    top_guess = TABLE_Z + (mug['h'] or 0.072)
+    def observe(x, y, dz=0.0, yaw=0.0):
+        tv, err = top_view(arm, x, y, top_guess + dz, vyaw=yaw, weak=weak, precise=(dz != 0.0 or yaw != 0.0))
+        best = weights = geo = None
+        if tv is not None:
+            best, weights, geo = identify(tv, var)
+        good = mug_view_quality(tv, geo, paired=(dz != 0.0 or yaw != 0.0))
+        if MUG_VIEW_OBSERVER[0] is not None:
+            MUG_VIEW_OBSERVER[0](tv, err, best, weights, geo, good, dz, yaw)
+        return tv, err, best, weights, geo, good
+    first = observe(mug['x'], mug['y'])
+    if first[-1] or first[1] == 'notmug':
+        return first[:5]
+    say(' mug view uncertain: immediate alternate views')
+    x, y = mug['x'], mug['y']
+    if first[0] is not None and math.hypot(first[4]['cx']-x, first[4]['cy']-y) < 0.06:
+        x, y = first[4]['cx'], first[4]['cy']
+    good_views = []
+    for dz, yaw in ((0.03, 40.0), (0.03, -40.0), (0.015, 70.0 if arm == 'right' else -70.0), (0.015, 0.0)):
+        if STEPS[0] > STEP_LIM[0] - 100:
+            break
+        v = observe(x, y, dz, yaw)
+        if not v[-1]:
+            continue
+        for prev in good_views:
+            da = abs((v[0]['th']-prev[0]['th']+math.pi) % (2*math.pi)-math.pi)
+            dc = math.hypot(v[4]['cx']-prev[4]['cx'], v[4]['cy']-prev[4]['cy'])
+            if da <= math.radians(8.0) and dc <= 0.006:
+                selected = min((prev, v), key=lambda q: q[4]['err'])
+                ALT_OK[0] += 1
+                say(' mug view recovered: two views agree %.1f deg %.1f mm' % (math.degrees(da), dc*1000))
+                return selected[:5]
+        good_views.append(v)
+    # Preserve the task's later retry path; never mark the object permanently dead here.
+    return None, 'uncertain mug view: no consistent alternate pair', None, None, None
+
+
+def coherent_mug_geometry(tv, best, weights, geo):
+    """Keep each final estimate on one physical mug model; no mixed hole coordinates."""
+    if tv is None or geo is None:
+        return geo
+    g = dict(geo)
+    model = MUGS[best]
+    for i, key in enumerate(('H', 'r_app', 'R_app', 'rim_r', 'hole_dx', 'hole_z', 'hole_w', 'hole_h')):
+        g[key] = model[i]
+    scale = (tv['camz'] - (TABLE_Z + model[0])) / max(0.02, tv['camz'] - tv['top'])
+    g['cx'] = tv['camx'] + (tv['cx'] - tv['camx']) * scale
+    g['cy'] = tv['camy'] + (tv['cy'] - tv['camy']) * scale
+    return g
+
+
 def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None):
     """grasp mug (measured), thread its handle onto the peg (side -1 = -x', +1 = +x'; level low/high)."""
-    weak = mug.get('prompt') == 'blob' or (mug.get('n', 1) <= 1 and mug.get('score', 0) < 0.8)
-    tv, err = top_view(arm, mug['x'], mug['y'], TABLE_Z + (mug['h'] or 0.072), weak=weak)
+    HANG_PHASE[0]='travel'
+    if HELD_MODELS and not all(recover_held_to_table(a) for a in list(HELD_MODELS)):
+        return 'held-recovery', None
+    # v48: park idle arm aside when target mug lies near center or opposite workspace half (prevents inter-arm view block)
+    other_arm='right' if arm=='left' else 'left'
+    if (arm=='left' and mug['x']>-0.06) or (arm=='right' and mug['x']<0.06):
+        low_move(other_arm,[0.33 if other_arm=='right' else -0.33,-0.38,1.10],pitch=0,yaw=0,gripper=robo.OPEN,path='joint',position_tolerance_m=.02,orientation_tolerance_deg=15.)
+    tv, err, best, wts, geo = measure_mug(arm, mug, var)
+    if tv is None and err != 'notmug' and move_to_xy is None:
+        # Try viewing/hanging with the closer arm if the assigned arm could not view the mug
+        low_move(arm,[0.33 if arm=='right' else -0.33,-0.38,1.10],pitch=0,yaw=0,gripper=robo.OPEN,path='joint',position_tolerance_m=.02,orientation_tolerance_deg=15.)
+        tv2, err2, best2, wts2, geo2 = measure_mug(other_arm, mug, var)
+        if tv2 is not None:
+            arm, side = other_arm, -side
+            tv, err, best, wts, geo = tv2, err2, best2, wts2, geo2
+            h_idle = home_safe('right' if arm=='left' else 'left'); STEPS[0] += h_idle.steps_used
+    geo = coherent_mug_geometry(tv, best, wts, geo)
     if tv is None and err == 'notmug':
-        say(' no mug seen from above: not a mug')
         return 'notmug', None
-    best = wts = geo = None
-    if tv is not None:
-        best, wts, geo = identify(tv, var)
-    bad = tv is None or geo['err'] > 40 or tv['r'] > 0.065
-    if bad and mug.get('alt'):
-        # round 9 (second attempt): the first top view called this mug toppled / unseen; most such verdicts are a failed
-        # segmentation (handle hidden behind the body, textured table): look again from higher and from other sides
-        say(' view bad (%s): other views' % (err if tv is None else 'r %.3f e %.0f' % (tv['r'], geo['err'])))
-        for dz, vy in ((0.03, 0.0), (0.0, 40.0), (0.0, -40.0), (0.03, 70.0 if arm == 'right' else -70.0)):
-            tv2, err2 = top_view(arm, mug['x'], mug['y'], TABLE_Z + (mug['h'] or 0.072) + dz, vyaw=vy, weak=weak)
-            if tv2 is None:
-                say('  alt dz%.2f yaw%.0f: %s' % (dz, vy, err2[:40]))
-                continue
-            b2, w2, g2 = identify(tv2, var)
-            say('  alt dz%.2f yaw%.0f: r %.3f R %.3f e %.0f' % (dz, vy, tv2['r'], tv2['R'], g2['err']))
-            if g2['err'] <= 40 and tv2['r'] <= 0.065:
-                tv, best, wts, geo, bad = tv2, b2, w2, g2, False
-                ALT_OK[0] += 1
-                break
-        else:
-            mug['dead'] = True              # no view fits: do not spend more steps on it
     if tv is None:
         say(' view fail', err)
         return 'view', None
@@ -868,7 +1523,7 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
     if var == 'rnd' and geo['p14'] > 0.5 and YPEG[0] and move_to_xy is None:
         # round 13: model 14 on the front y-peg, carried by the left arm (it points towards +x')
         if arm != 'left':
-            h = robo.home(arm)
+            h = home_safe(arm)
             STEPS[0] += h.steps_used
         if geo['cx'] > 0.06 or geo['cy'] < -0.30:
             # out of the left arm's pinch reach: the right arm sets it down nearer first (same orientation)
@@ -879,10 +1534,10 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
                     spot = sp
                     break
             if arm != 'right':
-                h = robo.home(arm)
+                h = home_safe(arm)
                 STEPS[0] += h.steps_used
             rr = hang_rim45('right', mug, tv, geo, best, Hm, hold, 1, level, spot)
-            h = robo.home('right')
+            h = home_safe('right')
             STEPS[0] += h.steps_used
             if rr == 'moved':
                 MOVED_TO[0] = spot
@@ -904,6 +1559,7 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
     st = robo.state().arm(arm)
     tcp_g = np.array(st.tcp_pos)
     Rg = rot(st.pitch, st.yaw, st.roll)
+    attach_mug(arm,best,geo,th,tcp_g,Rg)
     groll = st.roll
     gpitch = st.pitch
     hole_g = Rg.T @ (hole_w - tcp_g)                 # the opening in the gripper's frame
@@ -911,7 +1567,11 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
     st2 = robo.state().arm(arm)
     if st2.gripper < 0.008:
         say(' lost after lift', round(st2.gripper, 3))
+        HELD_MODELS.pop(arm, None); HELD_NOMINAL_R.pop(arm, None)
         grip(arm, robo.OPEN)
+        if mode == 'body' and move_to_xy is None and STEPS[0] < STEP_LIM[0] - 220:
+            say(' body grasp slipped off wide mug: retry with rim45')
+            return hang_rim45(arm, mug, tv, geo, best, Hm, hold, side, level, move_to_xy), 'handle'
         return 'lost', mode
     if mode == 'rim' and move_to_xy is None:
         sag = est_sag(arm, geo, th, tcp_g, Rg)
@@ -945,38 +1605,38 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
             mv(arm, cur - 0.05 * pdir, gripper=robo.OPEN, path='line')
         mv(arm, np.array(robo.state().arm(arm).tcp_pos) + [0, 0, 0.06], gripper=robo.OPEN, path='line')
         return 'moved', mode
+    if not fresh_or_putdown(arm, target_pitch=gpitch, target_roll=groll):return 'held-view',mode
+    # v53: pass only actually free pegs into the 6D hang planner (never occupied pegs from ALT_PEGS/ALL_PEGS).
+    pref_idx = '0' if side == 1 else '1'
+    free_list = FREE_REF[0] if FREE_REF[0] is not None else ALL_PEGS
+    alt_levels = [lv for (sd, lv) in free_list if sd == side and lv != level]
+    cand_pegs = ([f'{level}:{pref_idx}'] if (side, level) in free_list else []) + [f'{lv}:{pref_idx}' for lv in alt_levels] + (['mid:1'] if (YPEG[0] and VAR[0] != 'std') else [])
+    if not cand_pegs:
+        cand_pegs = [f'{level}:{pref_idx}']
+    planned = execute_planned_hang(arm, cand_pegs)
+    if planned is not None:
+        return planned, mode
+    hole_g=held_hole(arm)
     hx, hy, psi = hold
     th_target = math.degrees(psi) + 90.0
     hyaw = wrap(st.yaw + (th_target - thd))
+    HANG_TARGET[0]=level+(':'+'0' if side==1 else ':'+'1')
     r_pre = Hm['tip_r'] + 0.03
     r_ins = Hm['tip_r'] - 0.025
     if mode == 'body':
         pitches = (int(round(gpitch)),) + tuple(p for p in (30, 45, 15) if abs(p - gpitch) > 3)
-        # round 5: measure the opening from the side before threading (station 16 cm in front of the peg)
-        try:
-            Rh0 = rot(pitches[0], hyaw, groll)
-            pre0 = peg_point(Hm, hold, side, level, r_pre) - Rh0 @ hole_g
-            yv = np.array([-math.sin(psi), math.cos(psi), 0.0])
-            stn = pre0 - 0.16 * yv + [0, 0, 0.02]
-            res_o, ok_s = observe_at_station(arm, stn, stn + Rh0 @ hole_g, pitches[0], hyaw, groll, psi, side, hole_g, geo)
-            if res_o is not None:
-                Pm, tcp_s, Rs = res_o
-                hole_g = Rs.T @ (Pm - tcp_s)
-                say(' obs: using the measured opening')
-            else:
-                # not seen: the mean droop of the measured ones (9-28 mm below v3's aim point, 12 mugs)
-                pass  # round 7: the COM grasp does not droop: aim at the modelled opening centre
-                say(' obs: not measured, mean droop applied')
-        except Exception as e:
-            say(' obs error', repr(e)[:80])
     elif level == 'low':
         pitches = (45, 60, 30)
     else:
         pitches = (30, 45, 15)
+    nominal_hyaw,nominal_roll=hyaw,groll
     for attempt in range(2):
+        HANG_PHASE[0]='travel'
+        HANG_TARGET[0]=level+(':'+'0' if side==1 else ':'+'1')
         res = None
         for hp in pitches:
-            Rh = rot(hp, hyaw, groll)
+            hp,hyaw,groll,Rh = corrected_hang_rotation(arm,hp,nominal_hyaw,nominal_roll)
+            hp,hyaw,groll,Rh,hole_g = threading_pose(arm,Rh,Hm,hold,side,level)
             off = Rh @ hole_g
             pre = peg_point(Hm, hold, side, level, r_pre) - off
             ins = peg_point(Hm, hold, side, level, r_ins) - off
@@ -993,7 +1653,7 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
             if m4.ik_error:
                 continue
             m5 = mv(arm, pre, gripper=robo.CLOSE, path='line')
-            if m5.ik_error:
+            if not m5.reached:
                 continue
             res = (hp, Rh, pre, ins)
             break
@@ -1014,15 +1674,20 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
             grip(arm, robo.OPEN)
             return 'lost', mode
         hd = np.array([math.cos(math.radians(90 + hyaw)), math.sin(math.radians(90 + hyaw)), 0.0])
-        for k, dz in enumerate((0.0, 0.006, -0.006)):
+        for k, (candidate, dz, shift, support) in enumerate(threading_targets(arm,ins)):
             if k > 0:
-                mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line')
-            m6 = mv(arm, ins + [0, 0, dz], gripper=robo.CLOSE, path='line')
-            say(' insert p%d yaw%.0f %s reached=%s blk=%s d=%.3f' % (hp, hyaw, f3(ins + [0, 0, dz]), m6.reached, m6.blocked, m6.dist_to_target_m))
+                if not mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line').reached:continue
+            HELD_MODELS[arm]['entry_tcp']=(pre+[0,0,dz]).tolist()
+            HANG_PHASE[0]='insert'
+            m6 = mv(arm, candidate, gripper=robo.CLOSE, path='line')
+            held_event('threading_attempt',arm=arm,shift_mm=shift*1000,support_mm=support*1000,reached=m6.reached,blocked=m6.blocked,reason=m6.ik_error)
+            say(' insert p%d yaw%.0f %s reached=%s blk=%s d=%.3f' % (hp, hyaw, f3(candidate), m6.reached, m6.blocked, m6.dist_to_target_m))
             if m6.reached and not m6.blocked:
-                ins = ins + [0, 0, dz]
+                ins = candidate
                 break
-            mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line')
+            if m6.steps_used > 0:
+                mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line')
+            HELD_MODELS[arm].pop('entry_tcp', None)
         else:
             # round 7 (retry stage): a blocked insertion may be a peg that still holds a mug: try the other free peg
             alt = [p for p in ALT_PEGS[0] if p[0] == side and p != (side, level)]
@@ -1032,14 +1697,16 @@ def hang_one(arm, mug, Hm, hold, side, level, var, tried_modes, move_to_xy=None)
                 say(' blocked: try peg %s %s' % (side, level))
                 mv(arm, pre + [0, 0, 0.04], gripper=robo.CLOSE, path='line')
                 continue
-            if VAR[0] == 'rnd' and robo.state().arm(arm).gripper > 0.008:
-                mv(arm, pre + [0, 0, 0.03], gripper=robo.CLOSE, path='line')
-                if body_putdown(arm, tcp_g, st):
-                    say(' put back down')
+            if arm in HELD_MODELS:
+                recover_held_to_table(arm)
             return 'insert-blocked', mode
         break
-    mv(arm, ins - [0, 0, max(0.006, 0.5 * geo['hole_h'] - Hm['peg_r'] - 0.003) if mode == 'body' else 0.006], gripper=robo.CLOSE, path='line')
-    grip(arm, robo.OPEN)
+    if not guarded_seat(arm,ins,max(0.006, 0.5 * geo['hole_h'] - Hm['peg_r'] - 0.003) if mode == 'body' else 0.006):
+        recover_held_to_table(arm)
+        return 'seat-blocked', mode
+    if not release_hung(arm):
+        recover_held_to_table(arm)
+        return 'release-blocked', mode
     cur = np.array(robo.state().arm(arm).tcp_pos)
     if mode == 'body':
         back = cur - 0.07 * hd + [0, 0, 0.02]
@@ -1148,7 +1815,7 @@ def observe_once(holder, stn, Hs_pred, hp, hyaw, groll, psi, side, hole_g, geo, 
     def back_off():
         cur_o = np.array(robo.state().arm(other).tcp_pos)
         mv(other, cur_o + [0, 0, 0.05], gripper=robo.KEEP, path='line')
-        ho = robo.home(other)
+        ho = home_safe(other)
         STEPS[0] += ho.steps_used
     if not got:
         say(' obs: view %s' % ('blocked' if blocked else 'unreachable'))
@@ -1309,24 +1976,30 @@ def hang_rim45(arm, mug, tv, geo, best, Hm, hold, side, level, move_to_xy=None):
     zg = top - RIM['below']
     # pinch side: the body must end on the pole's side of the gripper (left peg: the wall at handle + 90 deg)
     sd = side if move_to_xy is None else (-1 if arm == 'left' else 1)
-    az = th - sd * math.pi / 2
-    P = np.array([cx + rr * math.cos(az), cy + rr * math.sin(az)])
-    gyaw = wrap(thd - 90.0)                      # pointing heading = the handle direction
     grip(arm, robo.OPEN, opening=RIM['open0'])   # below 0.9: no half-turn swap of the fingers
     got = None
-    for pitch in (90, 80, 70):
-        m1 = mv(arm, [P[0], P[1], zg + 0.07], pitch=pitch, yaw=gyaw, roll=0, gripper=robo.KEEP)
-        if m1.ik_error or m1.dist_to_target_m > 0.015:
-            continue
-        m2 = mv(arm, [P[0], P[1], zg], gripper=robo.KEEP, path='line')
-        if m2.ik_error:
-            continue
-        got = (pitch, m2)
-        break
+    for da in (0.0, -20.0, 20.0, -38.0, 38.0):
+        az = th - sd * math.pi / 2 + math.radians(da)
+        P = np.array([cx + rr * math.cos(az), cy + rr * math.sin(az)])
+        for yaw_flip in (0.0, 180.0):
+            gyaw = wrap((math.degrees(az) if sd > 0 else math.degrees(az) - 180.0) + yaw_flip)
+            for pitch in (90, 80, 70, 60):
+                m1 = mv(arm, [P[0], P[1], zg + 0.07], pitch=pitch, yaw=gyaw, roll=0, gripper=robo.KEEP)
+                if m1.ik_error or m1.dist_to_target_m > 0.015:
+                    continue
+                m2 = mv(arm, [P[0], P[1], zg], gripper=robo.KEEP, path='line', position_tolerance_m=.006, orientation_tolerance_deg=3.)
+                if m2.ik_error:
+                    continue
+                got = (pitch, gyaw, m2)
+                break
+            if got:
+                break
+        if got:
+            break
     if not got:
         grip(arm, robo.OPEN)
         return 'reach'
-    pitch, m2 = got
+    pitch, gyaw, m2 = got
     g = grip(arm, robo.CLOSE)
     st = robo.state().arm(arm)
     say(' rim45 p%d yaw%.0f(%.0f) at %s blk=%s d=%.3f -> hold=%s w=%s' % (
@@ -1338,6 +2011,7 @@ def hang_rim45(arm, mug, tv, geo, best, Hm, hold, side, level, move_to_xy=None):
         return 'nohold'
     tcp_g = np.array(st.tcp_pos)
     Rg = rot(st.pitch, st.yaw, st.roll)
+    attach_mug(arm,best,geo,th,tcp_g,Rg)
     groll = st.roll
     hole_w = np.array([cx + geo['hole_dx'] * math.cos(th), cy + geo['hole_dx'] * math.sin(th), TABLE_Z + geo['hole_z']])
     hole_g = Rg.T @ (hole_w - tcp_g)
@@ -1368,17 +2042,26 @@ def hang_rim45(arm, mug, tv, geo, best, Hm, hold, side, level, move_to_xy=None):
         grip(arm, robo.OPEN, opening=RIM['open0'])
         mv(arm, np.array(robo.state().arm(arm).tcp_pos) + [0, 0, 0.07], gripper=robo.KEEP, path='line')
         return 'moved'
+    if not fresh_or_putdown(arm, target_pitch=RIM['pitch'], target_roll=groll):return 'held-view'
+    pref_idx = '0' if side == 1 else '1'
+    free_list = FREE_REF[0] if FREE_REF[0] is not None else ALL_PEGS
+    alt_levels = [lv for (sd, lv) in free_list if sd == side and lv != level]
+    cand_pegs = ([f'{level}:{pref_idx}'] if (side, level) in free_list else []) + [f'{lv}:{pref_idx}' for lv in alt_levels] + (['mid:1'] if (YPEG[0] and VAR[0] != 'std') else [])
+    if not cand_pegs:
+        cand_pegs = [f'{level}:{pref_idx}']
+    planned = execute_planned_hang(arm, cand_pegs, release_opening=RIM['open1'])
+    if planned is not None:
+        return planned
+    hole_g=held_hole(arm)
     hyaw = wrap(st2.yaw + wrap(math.degrees(psi) + 90.0 + ybias - thd))
-    if lifted:
-        mt = mv(arm, st2.tcp_pos, gripper=robo.CLOSE, pitch=st2.pitch, yaw=hyaw, roll=groll, path='line')
-        if mt.ik_error:
-            say(' rim45 turn unreachable')
     hp = RIM['pitch']
-    Rh = rot(hp, hyaw, groll)
+    hp,hyaw,groll,Rh = corrected_hang_rotation(arm,hp,hyaw,groll)
+    hp,hyaw,groll,Rh,hole_g = threading_pose(arm,Rh,Hm,hold,side,level)
     off = Rh @ hole_g
+    HANG_TARGET[0]=level+(':'+'0' if side==1 else ':'+'1')
     r_pre = Hm['tip_r'] + 0.03
     r_ins = Hm['tip_r'] - 0.025
-    up = np.array([0, 0, RIM['aim_up']])
+    up = np.zeros(3)  # v44: the clear CAD aperture point is centered on the peg axis.
     pre = peg_point(Hm, hold, side, level, r_pre) - off + up
     ins = peg_point(Hm, hold, side, level, r_ins) - off + up
     yv = np.array([-math.sin(psi), math.cos(psi), 0.0])
@@ -1394,25 +2077,36 @@ def hang_rim45(arm, mug, tv, geo, best, Hm, hold, side, level, move_to_xy=None):
             say(' rim45 way unreachable', f3(wp), m4.ik_error[:50])
             return 'hreach'
     m5 = mv(arm, pre, gripper=robo.CLOSE, path='line')
+    if not m5.reached:
+        held_event('entry_failed',arm=arm,reason=m5.ik_error)
+        recover_held_to_table(arm)
+        return 'entry-blocked'
     st3 = robo.state().arm(arm)
     if st3.gripper < 0.006:
         say(' rim45 lost in carry', round(st3.gripper, 3))
         grip(arm, robo.OPEN)
         return 'lost'
-    for k, dz in enumerate((0.0, 0.006, -0.006)):
+    for k, (candidate, dz, shift, support) in enumerate(threading_targets(arm,ins)):
         if k > 0:
-            mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line')
-        m6 = mv(arm, ins + [0, 0, dz], gripper=robo.CLOSE, path='line')
-        say(' rim45 insert yaw%.0f %s reached=%s blk=%s d=%.3f' % (hyaw, f3(ins + [0, 0, dz]), m6.reached, m6.blocked,
+            if not mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line').reached:continue
+        HELD_MODELS[arm]['entry_tcp']=(pre+[0,0,dz]).tolist()
+        HANG_PHASE[0]='insert'
+        m6 = mv(arm, candidate, gripper=robo.CLOSE, path='line')
+        held_event('threading_attempt',arm=arm,shift_mm=shift*1000,support_mm=support*1000,reached=m6.reached,blocked=m6.blocked,reason=m6.ik_error)
+        say(' rim45 insert yaw%.0f %s reached=%s blk=%s d=%.3f' % (hyaw, f3(candidate), m6.reached, m6.blocked,
                                                                   m6.dist_to_target_m))
         if m6.reached and not m6.blocked:
-            ins = ins + [0, 0, dz]
+            ins = candidate
             break
     else:
         mv(arm, pre + [0, 0, 0.03], gripper=robo.CLOSE, path='line')
         return 'insert-blocked'
-    mv(arm, ins - [0, 0, RIM['lower']], gripper=robo.CLOSE, path='line')
-    grip(arm, robo.OPEN, opening=RIM['open1'])
+    if not guarded_seat(arm,ins,RIM['lower']):
+        recover_held_to_table(arm)
+        return 'seat-blocked'
+    if not release_hung(arm,opening=RIM['open1']):
+        recover_held_to_table(arm)
+        return 'release-blocked'
     cur = np.array(robo.state().arm(arm).tcp_pos)
     back = cur - 0.14 * Rh[:, 0] + 0.05 * side * xv
     m8 = mv(arm, back, gripper=robo.KEEP, path='line')
@@ -1456,24 +2150,30 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
     top = TABLE_Z + geo['H']
     rr = geo['rim_r'] - RIM['inset']
     zg = top - RIM['below']
-    az = th - math.pi / 2
-    P = np.array([cx + rr * math.cos(az), cy + rr * math.sin(az)])
-    gyaw = wrap(thd - 90.0)                      # pointing heading = the handle direction
     grip(arm, robo.OPEN, opening=RIM['open0'])   # below 0.9: no half-turn swap of the fingers
     got = None
-    for pitch in (90, 80, 70):
-        m1 = mv(arm, [P[0], P[1], zg + 0.07], pitch=pitch, yaw=gyaw, roll=0, gripper=robo.KEEP)
-        if m1.ik_error or m1.dist_to_target_m > 0.015:
-            continue
-        m2 = mv(arm, [P[0], P[1], zg], gripper=robo.KEEP, path='line')
-        if m2.ik_error:
-            continue
-        got = (pitch, m2)
-        break
+    for da in (0.0, -20.0, 20.0, -38.0, 38.0):
+        az = th - math.pi / 2 + math.radians(da)
+        P = np.array([cx + rr * math.cos(az), cy + rr * math.sin(az)])
+        for yaw_flip in (0.0, 180.0):
+            gyaw = wrap(thd + da - 90.0 + yaw_flip)
+            for pitch in (90, 80, 70, 60):
+                m1 = mv(arm, [P[0], P[1], zg + 0.07], pitch=pitch, yaw=gyaw, roll=0, gripper=robo.KEEP)
+                if m1.ik_error or m1.dist_to_target_m > 0.015:
+                    continue
+                m2 = mv(arm, [P[0], P[1], zg], gripper=robo.KEEP, path='line', position_tolerance_m=.006, orientation_tolerance_deg=3.)
+                if m2.ik_error:
+                    continue
+                got = (pitch, gyaw, m2)
+                break
+            if got:
+                break
+        if got:
+            break
     if not got:
         grip(arm, robo.OPEN)
         return 'reach'
-    pitch, m2 = got
+    pitch, gyaw, m2 = got
     g = grip(arm, robo.CLOSE)
     st = robo.state().arm(arm)
     say(' y14 p%d yaw%.0f(%.0f) at %s blk=%s d=%.3f -> hold=%s w=%s' % (
@@ -1485,6 +2185,7 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
         return 'nohold'
     tcp_g = np.array(st.tcp_pos)
     Rg = quat_R(st.eef_quat)
+    attach_mug(arm,14,geo,th,tcp_g,Rg)
     hole_w = np.array([cx + geo['hole_dx'] * math.cos(th), cy + geo['hole_dx'] * math.sin(th), TABLE_Z + geo['hole_z']])
     hole_g = Rg.T @ (hole_w - tcp_g)
     say(' y14 hole_g %s' % f3(hole_g))
@@ -1495,12 +2196,6 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
         grip(arm, robo.OPEN, opening=RIM['open0'])
         mv(arm, np.array(robo.state().arm(arm).tcp_pos) + [0, 0, 0.06], gripper=robo.KEEP, path='line')
 
-    if hole_g[1] < 0.01:
-        # the fingers took the half-turned pose: the body would end on the far side of the gripper, against the pole
-        say(' y14 swapped grasp (closing comp %.3f): put back' % hole_g[1])
-        grip(arm, robo.OPEN, opening=RIM['open0'])
-        mv(arm, tcp_g + [0, 0, 0.06], gripper=robo.KEEP, path='line')
-        return 'reach'
     lifted = False
     for dz in (RIM['lift'], 0.07, 0.05):
         m3 = mv(arm, tcp_g + [0, 0, dz], gripper=robo.CLOSE, path='line')
@@ -1510,25 +2205,29 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
     st2 = robo.state().arm(arm)
     if not lifted or st2.gripper < 0.006:
         say(' y14 lift failed / lost', lifted, round(st2.gripper, 3))
+        HELD_MODELS.pop(arm, None); HELD_NOMINAL_R.pop(arm, None)
         grip(arm, robo.OPEN)
         return 'lost' if lifted else 'reach'
+    if not fresh_or_putdown(arm, target_pitch=40.0, target_roll=0.0):return 'held-view'
+    side_idx = '1' if arm == 'left' else '0'
+    planned = execute_planned_hang(arm, ['mid:1', f'low:{side_idx}', f'high:{side_idx}'], release_opening=Y14['open1'])
+    if planned is not None:
+        return planned
+    hole_g=held_hole(arm)
     yv = np.array([-math.sin(psi), math.cos(psi), 0.0])
     psid = math.degrees(psi)
+    HANG_TARGET[0]='mid:1'
     plan = None
     for p, b in Y14['opts']:
         hyaw = wrap(psid + b - 90.0)
-        Rh = rot(p, hyaw, 0.0)
+        p,hyaw,hang_roll,Rh = corrected_hang_rotation(arm,p,hyaw,0.0)
+        p,hyaw,hang_roll,Rh,hole_g = threading_pose(arm,Rh,Hm,hold,-1,'mid')
         off = Rh @ hole_g
         up = np.array([0, 0, Y14['aim']])
         pre = ypeg_point(Hm, hold, Hm['tip_r'] + 0.03) - off + up
         ins = ypeg_point(Hm, hold, Y14['r_ins']) - off + up
         way = pre + [0, 0, 0.03] - 0.03 * yv
-        # turn at pitch 90 first (yaw only), then tilt while carrying
         cur = np.array(robo.state().arm(arm).tcp_pos)
-        mt = mv(arm, cur, gripper=robo.CLOSE, pitch=90, yaw=wrap(hyaw), roll=0, path='line')
-        if mt.ik_error:
-            say(' y14 turn p%d b%d unreachable' % (p, b))
-            continue
         mid = np.array([0.5 * (cur[0] + way[0]), min(cur[1], way[1]) - 0.02, max(cur[2], way[2]) + 0.02])
         ok = True
         for alts in ((mid, mid - [0, 0, 0.05], None), (way, pre + [0, 0, 0.012], pre)):
@@ -1537,9 +2236,9 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
                 if wp is None:
                     done_ = True
                     break
-                m4 = mv(arm, wp, pitch=p, yaw=hyaw, roll=0, gripper=robo.CLOSE, path='line')
+                m4 = mv(arm, wp, pitch=p, yaw=hyaw, roll=hang_roll, gripper=robo.CLOSE, path='line')
                 if m4.ik_error:
-                    m4 = mv(arm, wp, pitch=p, yaw=hyaw, roll=0, gripper=robo.CLOSE)
+                    m4 = mv(arm, wp, pitch=p, yaw=hyaw, roll=hang_roll, gripper=robo.CLOSE)
                 if not m4.ik_error:
                     done_ = True
                     break
@@ -1549,8 +2248,8 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
         if not ok:
             say(' y14 way p%d b%d unreachable' % (p, b))
             continue
-        m5 = mv(arm, pre, pitch=p, yaw=hyaw, roll=0, gripper=robo.CLOSE, path='line')
-        if m5.ik_error:
+        m5 = mv(arm, pre, pitch=p, yaw=hyaw, roll=hang_roll, gripper=robo.CLOSE, path='line')
+        if not m5.reached:
             say(' y14 pre p%d b%d unreachable' % (p, b))
             continue
         plan = (p, b, hyaw, Rh, pre, ins)
@@ -1566,21 +2265,28 @@ def hang_y14(arm, mug, tv, geo, Hm, hold):
         grip(arm, robo.OPEN)
         return 'lost'
     say(' y14 carry p%d b%+d at %s (pre %s)' % (p, b, f3(st3.tcp_pos), f3(pre)))
-    for k, dz in enumerate((0.0, 0.006, -0.006)):
+    for k, (candidate, dz, shift, support) in enumerate(threading_targets(arm,ins)):
         if k > 0:
-            mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line')
-        m6 = mv(arm, ins + [0, 0, dz], gripper=robo.CLOSE, path='line')
-        say(' y14 insert %s reached=%s blk=%s d=%.3f' % (f3(ins + [0, 0, dz]), m6.reached, m6.blocked,
+            if not mv(arm, pre + [0, 0, dz], gripper=robo.CLOSE, path='line').reached:continue
+        HELD_MODELS[arm]['entry_tcp']=(pre+[0,0,dz]).tolist()
+        HANG_PHASE[0]='insert'
+        m6 = mv(arm, candidate, gripper=robo.CLOSE, path='line')
+        held_event('threading_attempt',arm=arm,shift_mm=shift*1000,support_mm=support*1000,reached=m6.reached,blocked=m6.blocked,reason=m6.ik_error)
+        say(' y14 insert %s reached=%s blk=%s d=%.3f' % (f3(candidate), m6.reached, m6.blocked,
                                                         m6.dist_to_target_m))
         if m6.reached and not m6.blocked:
-            ins = ins + [0, 0, dz]
+            ins = candidate
             break
     else:
         mv(arm, pre + [0, 0, 0.03], gripper=robo.CLOSE, path='line')
         put_back()
         return 'insert-blocked'
-    mv(arm, ins - [0, 0, Y14['lower']], gripper=robo.CLOSE, path='line')
-    grip(arm, robo.OPEN, opening=Y14['open1'])
+    if not guarded_seat(arm,ins,Y14['lower']):
+        recover_held_to_table(arm)
+        return 'seat-blocked'
+    if not release_hung(arm,opening=Y14['open1']):
+        recover_held_to_table(arm)
+        return 'release-blocked'
     cur = np.array(robo.state().arm(arm).tcp_pos)
     back = cur - Y14['back'] * Rh[:, 0] - 0.05 * yv
     m8 = mv(arm, back, gripper=robo.KEEP, path='line')
@@ -1600,17 +2306,18 @@ ALT_OK = [0]
 ALT_PEGS = [[]]
 FREE_REF = [None]
 LEVEL_USED = [None]
+PLANNED_PEG_USED = [None]
 ALL_PEGS = [(-1, 'low'), (1, 'low'), (-1, 'high'), (1, 'high')]
 
 
 def episode_ended():
     try:
-        h = robo.home('both')
+        h = home_safe('both')
         STEPS[0] += h.steps_used
         if h.truncated:
             return True
-        g = robo.set_gripper('left', robo.OPEN)
-        STEPS[0] += g.steps_used
+        if HELD_MODELS:return False
+        g = grip('left', robo.OPEN)
         if g.step is not None:
             STEPS[0] = max(STEPS[0], int(g.step))
         return bool(g.truncated)
@@ -1730,6 +2437,7 @@ try:
     Hm = HOLDERS[var]
     VAR[0] = var
     hold = (hx, hy, psi)
+    set_rack_scene(Hm,hold)
     say('rack %s x=%.3f y=%.3f yaw=%.1f iou=%.2f (%.0fs)' % (var, hx, hy, math.degrees(psi), iou, time.time() - T0))
     free = [(-1, 'low'), (1, 'low'), (-1, 'high'), (1, 'high')]
     known = []
@@ -1782,7 +2490,7 @@ try:
             for c in more:
                 if all(math.hypot(c['x'] - m['x'], c['y'] - m['y']) > 0.045 for m in det):
                     det.append(c)
-            h = robo.home('both')
+            h = home_safe('both')
             STEPS[0] += h.steps_used
         n_open = len([m for m in known if not m.get('done') and not m.get('skip14')])
         if hung + n_open + len([c for c in det if all(math.hypot(c['x'] - m['x'], c['y'] - m['y']) > 0.045 for m in known)]) < 3:
@@ -1806,11 +2514,15 @@ try:
                 c['modes'] = []
                 known.append(c)
                 if rnd > 0 and last_done and math.hypot(c['x'] - hx, c['y'] - hy) < 0.22:
-                    # a new mug next to the rack after a hang: the last hung mug fell
-                    say(' new mug near the rack (%.3f,%.3f): the last hang fell, peg %s free again' % (c['x'], c['y'], last_done[0]))
-                    free.append(last_done[0])
-                    hung -= 1
-                    last_done = None
+                    # v56: verify with head camera that last_done peg is actually empty before freeing it
+                    # (prevents a newly-unoccluded 3rd mug near the rack from falsely freeing an occupied peg).
+                    if peg_occupied(last_done[0], im0, hold, Hm) < 60.0:
+                        say(' new mug near the rack (%.3f,%.3f): the last hang fell, peg %s free again' % (c['x'], c['y'], last_done[0]))
+                        free.append(last_done[0])
+                        hung -= 1
+                        last_done = None
+                    else:
+                        say(' new mug near the rack (%.3f,%.3f): peg %s still occupied, keeping peg' % (c['x'], c['y'], last_done[0]))
         last_done = None
         mugs = [m for m in known if not m.get('done') and not m.get('skip14')]
         mugs.sort(key=lambda m: -m['score'])
@@ -1853,7 +2565,7 @@ try:
         cost, mi, side, level, arm = pl
         m = mugs[mi]
         if last_arm is not None and last_arm != arm:
-            h = robo.home(last_arm)
+            h = home_safe(last_arm)
             STEPS[0] += h.steps_used
         say('mug (%.3f,%.3f) arm %s peg %s %s' % (m['x'], m['y'], arm, 'L' if side < 0 else 'R', level))
         move_xy = None
@@ -1880,12 +2592,19 @@ try:
             arm = 'left' if arm == 'right' else 'right'
             say(' relocate with', arm, 'to', move_xy)
         LEVEL_USED[0] = None
+        PLANNED_PEG_USED[0] = None
+        FREE_REF[0] = free
         YPEG_USED[0] = False
         MOVED_TO[0] = None
         KNOWN_REF[0] = known
         try:
             r, mode = hang_one(arm, m, Hm, hold, side, level, var, m['modes'], move_xy)
-            if LEVEL_USED[0] is not None and LEVEL_USED[0] != (side, level):
+            if PLANNED_PEG_USED[0] is not None:
+                # v53: planner chose a different free peg directly (without blocking the first peg).
+                if PLANNED_PEG_USED[0] in ALT_PEGS[0]:
+                    ALT_PEGS[0].remove(PLANNED_PEG_USED[0])
+                side, level = PLANNED_PEG_USED[0]
+            elif LEVEL_USED[0] is not None and LEVEL_USED[0] != (side, level):
                 # the first peg blocked the insertion: it still holds a mug
                 if (side, level) in free:
                     free.remove((side, level))
@@ -1900,7 +2619,7 @@ try:
             r, mode = 'error %s' % repr(e)[:90], None
         summary.append(('Y:%s' % r) if YPEG_USED[0] else ('%s%s:%s' % ('L' if side < 0 else 'R', level[0], r)))
         say(' ->', r)
-        h = robo.home('left' if YPEG_USED[0] else arm)
+        h = home_safe('left' if YPEG_USED[0] else arm)
         STEPS[0] += h.steps_used
         last_arm = None
         if YPEG_USED[0] and r == 'done':
@@ -1914,7 +2633,8 @@ try:
         elif r == 'moved' and MOVED_TO[0] is not None:
             m['x'], m['y'] = MOVED_TO[0]
         elif r == 'done':
-            free.remove((side, level))
+            if (side, level) in free:
+                free.remove((side, level))
             hung += 1
             m['done'] = True
             done_xy.append((m['x'], m['y']))
@@ -1935,11 +2655,13 @@ finally:
     try:
         for k in range(3):
             st = robo.state()
+            for a in list(HELD_MODELS):recover_held_to_table(a)
+            if HELD_MODELS:break
             if st.left.gripper < 0.9:
-                robo.set_gripper('left', robo.OPEN)
+                grip('left', robo.OPEN)
             if st.right.gripper < 0.9:
-                robo.set_gripper('right', robo.OPEN)
-            h = robo.home('both')
+                grip('right', robo.OPEN)
+            h = home_safe('both', settle_release=True)
             if h.reached:
                 break
     except BaseException as e:

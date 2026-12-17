@@ -138,7 +138,7 @@ class Move:
     orientation_error_deg: how far the final orientation is from the one asked
         (the angles passed, the others as they were).
     pitch / yaw / roll: the orientation the gripper ended with, degrees.
-    reached: within 0.01 m and 5 degrees of the target.
+    reached: within the explicitly requested tolerances, or legacy 0.01 m / 5 degrees.
     path: ``"line"`` (the grasp point moved along a straight line),
         ``"joint"`` (the joints swung straight to the solution) or None
         (nothing moved).
@@ -171,6 +171,13 @@ class Move:
     blocked: bool
     steps_used: int
     truncated: bool
+    failure_reason: str | None = None
+    position_tolerance_m: float | None = None
+    orientation_tolerance_deg: float | None = None
+    ik_position_error_m: float | None = None
+    ik_orientation_error_deg: float | None = None
+    tracking_position_error_m: float | None = None
+    tracking_orientation_error_deg: float | None = None
 
 
 @dataclass(frozen=True)
@@ -604,6 +611,14 @@ class RobodojoRobot(RobotBase):
     SUMMARY_KEYS: ClassVar[tuple[str, ...]] = (
         "success",
         "reached",
+        "failure_reason",
+        "position_tolerance_m",
+        "orientation_tolerance_deg",
+        "ik_position_error_m",
+        "ik_orientation_error_deg",
+        "tracking_position_error_m",
+        "tracking_orientation_error_deg",
+        "note",
         "dist_to_target_m",
         "orientation_error_deg",
         "final_xyz",
@@ -765,6 +780,368 @@ class RobodojoRobot(RobotBase):
             camera=str(p.get("camera", camera)),
         )
 
+    def segment_mask(
+        self,
+        camera: str = "cam_head",
+        *,
+        text_prompt: str | None = None,
+        points: Sequence[Sequence[float]] | None = None,
+        point_labels: Sequence[int] | None = None,
+        box: Sequence[float] | None = None,
+        min_score: float = 0.1,
+        multimask: bool = True,
+    ) -> list[tuple[float, Any]]:
+        """Return SAM3 binary masks as ``[(score, bool_mask_hw), ...]`` for current RGB."""
+        import base64
+        import io
+        import numpy as np
+        from PIL import Image
+
+        camera = _camera(camera, self.CAMERAS)
+        kwargs: dict[str, Any] = {
+            "camera": camera,
+            "min_score": float(min_score),
+            "multimask": bool(multimask),
+        }
+        if text_prompt is not None:
+            kwargs["text_prompt"] = str(text_prompt)
+        if points is not None:
+            kwargs["points"] = [[float(v) for v in pt] for pt in points]
+        if point_labels is not None:
+            kwargs["point_labels"] = [int(v) for v in point_labels]
+        if box is not None:
+            kwargs["box"] = [float(v) for v in box]
+        p = self._readonly("segment_mask", kwargs)
+        if not p.get("found"):
+            return []
+        out: list[tuple[float, Any]] = []
+        for sc, b64 in zip(p.get("scores") or (), p.get("masks_png_b64") or ()):
+            raw = base64.b64decode(b64)
+            mask = np.asarray(Image.open(io.BytesIO(raw))) > 127
+            out.append((float(sc), mask))
+        return out
+
+    def robot_mask(
+        self,
+        camera: str = "cam_head",
+        *,
+        pad_px: float = 4.0,
+        scale: float = 0.85,
+        between: bool = True,
+    ) -> Any:
+        """Return exact ``(H, W)`` boolean mask of robot arms/grippers in ``camera``."""
+        import base64
+        import io
+        import numpy as np
+        from PIL import Image
+
+        camera = _camera(camera, self.CAMERAS)
+        p = self._readonly(
+            "robot_mask",
+            {"camera": camera, "pad_px": float(pad_px), "scale": float(scale), "between": bool(between)},
+        )
+        b64 = p.get("mask_png_b64")
+        if not b64:
+            return np.zeros((480, 640), dtype=bool)
+        return np.asarray(Image.open(io.BytesIO(base64.b64decode(b64)))) > 127
+
+    def detect_candidates(
+        self,
+        camera: str = "cam_head",
+        *,
+        prompts: Sequence[str] | None = None,
+        points: Sequence[Sequence[float]] | None = None,
+        point_labels: Sequence[int] | None = None,
+        box_xyxy: Sequence[float] | None = None,
+        plane_z: float = 0.78,
+        min_score: float = 0.05,
+        workspace_xy: Sequence[float] | None = None,
+        exclude_boxes_3d: Sequence[Sequence[float]] | None = None,
+        exclude_circles_xyr: Sequence[Sequence[float]] | None = None,
+        geom_bounds: dict[str, Any] | None = None,
+        exclude_robot: bool = False,
+        robot_pad_px: float = 4.0,
+        dedup_radius_m: float = 0.025,
+        early_stop_on_hit: bool = True,
+        max_candidates: int = 12,
+        return_masks: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Multi-candidate SAM3 + 3D spatial/geometric + optional robot-mask filtering."""
+        import base64
+        import io
+        import numpy as np
+        from PIL import Image
+
+        camera = _camera(camera, self.CAMERAS)
+        kwargs: dict[str, Any] = {
+            "camera": camera,
+            "plane_z": float(plane_z),
+            "min_score": float(min_score),
+            "exclude_robot": bool(exclude_robot),
+            "robot_pad_px": float(robot_pad_px),
+            "dedup_radius_m": float(dedup_radius_m),
+            "early_stop_on_hit": bool(early_stop_on_hit),
+            "max_candidates": int(max_candidates),
+            "return_masks": bool(return_masks),
+        }
+        if prompts is not None:
+            kwargs["prompts"] = [str(x) for x in prompts]
+        if points is not None:
+            kwargs["points"] = [[float(v) for v in pt] for pt in points]
+        if point_labels is not None:
+            kwargs["point_labels"] = [int(v) for v in point_labels]
+        if box_xyxy is not None:
+            kwargs["box_xyxy"] = [float(v) for v in box_xyxy]
+        if workspace_xy is not None:
+            kwargs["workspace_xy"] = [float(v) for v in workspace_xy]
+        if exclude_boxes_3d is not None:
+            kwargs["exclude_boxes_3d"] = [[float(v) for v in b] for b in exclude_boxes_3d]
+        if exclude_circles_xyr is not None:
+            kwargs["exclude_circles_xyr"] = [[float(v) for v in c] for c in exclude_circles_xyr]
+        if geom_bounds is not None:
+            kwargs["geom_bounds"] = dict(geom_bounds)
+        p = self._readonly("detect_candidates", kwargs)
+        if not p.get("found"):
+            return []
+        items = list(p.get("candidates") or [])
+        if return_masks:
+            for item in items:
+                b64 = item.pop("mask_png_b64", None)
+                if b64:
+                    item["mask"] = np.asarray(Image.open(io.BytesIO(base64.b64decode(b64)))) > 127
+        return items
+
+    def detect_changes(
+        self,
+        camera: str = "cam_head",
+        *,
+        ref_step: int = 0,
+        plane_z: float = 0.777,
+        min_change_score: float = 0.28,
+        workspace_xy: Sequence[float] | None = None,
+        exclude_boxes_3d: Sequence[Sequence[float]] | None = None,
+        exclude_circles_xyr: Sequence[Sequence[float]] | None = None,
+        exclude_robot: bool = True,
+        robot_pad_px: float = 6.0,
+        geom_bounds: dict[str, Any] | None = None,
+        confirm_with_sam3: bool = True,
+        min_sam_score: float = 0.35,
+        dedup_radius_m: float = 0.028,
+        max_candidates: int = 12,
+        return_masks: bool = False,
+    ) -> list[dict[str, Any]]:
+        """DINOv2 dense patch change detection + optional SAM3 confirmation against ``ref_step``."""
+        import base64
+        import io
+        import numpy as np
+        from PIL import Image
+
+        camera = _camera(camera, self.CAMERAS)
+        kwargs: dict[str, Any] = {
+            "camera": camera,
+            "ref_step": int(ref_step),
+            "plane_z": float(plane_z),
+            "min_change_score": float(min_change_score),
+            "exclude_robot": bool(exclude_robot),
+            "robot_pad_px": float(robot_pad_px),
+            "confirm_with_sam3": bool(confirm_with_sam3),
+            "min_sam_score": float(min_sam_score),
+            "dedup_radius_m": float(dedup_radius_m),
+            "max_candidates": int(max_candidates),
+            "return_masks": bool(return_masks),
+        }
+        if workspace_xy is not None:
+            kwargs["workspace_xy"] = [float(v) for v in workspace_xy]
+        if exclude_boxes_3d is not None:
+            kwargs["exclude_boxes_3d"] = [[float(v) for v in b] for b in exclude_boxes_3d]
+        if exclude_circles_xyr is not None:
+            kwargs["exclude_circles_xyr"] = [[float(v) for v in c] for c in exclude_circles_xyr]
+        if geom_bounds is not None:
+            kwargs["geom_bounds"] = dict(geom_bounds)
+        p = self._readonly("detect_changes", kwargs)
+        if not p.get("found"):
+            return []
+        items = list(p.get("candidates") or [])
+        if return_masks:
+            for item in items:
+                b64 = item.pop("mask_png_b64", None)
+                if b64:
+                    item["mask"] = np.asarray(Image.open(io.BytesIO(base64.b64decode(b64)))) > 127
+        return items
+
+    def servo_align(
+        self,
+        camera: str = "cam_left_wrist",
+        *,
+        target_xy: Sequence[float],
+        plane_z: float = 0.78,
+        prompts: Sequence[str] | None = None,
+        target_yaw_deg: float | None = None,
+        symmetric_180: bool = True,
+        search_radius_m: float = 0.08,
+        pos_tol_m: float = 0.004,
+        yaw_tol_deg: float = 4.0,
+        damping: float = 0.8,
+        border_margin_px: int = 20,
+        min_score: float = 0.18,
+        geom_bounds: dict[str, Any] | None = None,
+        exclude_robot: bool = True,
+        robot_pad_px: float = 4.0,
+        exclude_boxes_3d: Sequence[Sequence[float]] | None = None,
+        target_embedding: Sequence[float] | None = None,
+        min_proto_sim: float = 0.30,
+    ) -> dict[str, Any]:
+        """Compute discrete planar visual servoing error and damped target pose."""
+        camera = _camera(camera, self.CAMERAS)
+        kwargs: dict[str, Any] = {
+            "camera": camera,
+            "target_xy": [float(target_xy[0]), float(target_xy[1])],
+            "plane_z": float(plane_z),
+            "symmetric_180": bool(symmetric_180),
+            "search_radius_m": float(search_radius_m),
+            "pos_tol_m": float(pos_tol_m),
+            "yaw_tol_deg": float(yaw_tol_deg),
+            "damping": float(damping),
+            "border_margin_px": int(border_margin_px),
+            "min_score": float(min_score),
+            "exclude_robot": bool(exclude_robot),
+            "robot_pad_px": float(robot_pad_px),
+            "min_proto_sim": float(min_proto_sim),
+        }
+        if prompts is not None:
+            kwargs["prompts"] = [str(x) for x in prompts]
+        if target_yaw_deg is not None:
+            kwargs["target_yaw_deg"] = float(target_yaw_deg)
+        if geom_bounds is not None:
+            kwargs["geom_bounds"] = dict(geom_bounds)
+        if exclude_boxes_3d is not None:
+            kwargs["exclude_boxes_3d"] = [[float(v) for v in b] for b in exclude_boxes_3d]
+        if target_embedding is not None:
+            kwargs["target_embedding"] = [float(v) for v in target_embedding]
+        return self._readonly("servo_align", kwargs)
+
+    def verify_in_hand(
+        self,
+        camera: str = "cam_left_wrist",
+        *,
+        arm: str | None = None,
+        tcp_xyz: Sequence[float] | None = None,
+        prompts: Sequence[str] | None = None,
+        target_embedding: Sequence[float] | None = None,
+        empty_embedding: Sequence[float] | None = None,
+        roi_radius_m: float = 0.055,
+        min_score: float = 0.18,
+        min_area_px: int = 80,
+        min_proto_sim: float = 0.32,
+        exclude_robot: bool = True,
+        robot_pad_px: float = 2.0,
+    ) -> dict[str, Any]:
+        """Visually verify in-hand object presence and planar offset relative to TCP."""
+        camera = _camera(camera, self.CAMERAS)
+        kwargs: dict[str, Any] = {
+            "camera": camera,
+            "roi_radius_m": float(roi_radius_m),
+            "min_score": float(min_score),
+            "min_area_px": int(min_area_px),
+            "min_proto_sim": float(min_proto_sim),
+            "exclude_robot": bool(exclude_robot),
+            "robot_pad_px": float(robot_pad_px),
+        }
+        if arm is not None:
+            kwargs["arm"] = str(arm)
+        if tcp_xyz is not None:
+            kwargs["tcp_xyz"] = [float(v) for v in tcp_xyz[:3]]
+        if prompts is not None:
+            kwargs["prompts"] = [str(x) for x in prompts]
+        if target_embedding is not None:
+            kwargs["target_embedding"] = [float(v) for v in target_embedding]
+        if empty_embedding is not None:
+            kwargs["empty_embedding"] = [float(v) for v in empty_embedding]
+        return self._readonly("verify_in_hand", kwargs)
+
+    def verify_slot_occupancy(
+        self,
+        camera: str = "cam_head",
+        *,
+        slots_xyz: Sequence[Sequence[float]],
+        empty_embeddings: Sequence[Sequence[float] | None] | None = None,
+        target_embedding: Sequence[float] | None = None,
+        box_half_px: int = 18,
+        min_target_sim: float = 0.32,
+        max_empty_sim: float = 0.80,
+    ) -> list[dict[str, Any]]:
+        """Batch DINOv2 check for whether known 3D slots/cups are occupied."""
+        camera = _camera(camera, self.CAMERAS)
+        kwargs: dict[str, Any] = {
+            "camera": camera,
+            "slots_xyz": [[float(v) for v in pt[:3]] for pt in slots_xyz],
+            "box_half_px": int(box_half_px),
+            "min_target_sim": float(min_target_sim),
+            "max_empty_sim": float(max_empty_sim),
+        }
+        if empty_embeddings is not None:
+            kwargs["empty_embeddings"] = [
+                ([float(v) for v in emb] if emb is not None else None) for emb in empty_embeddings
+            ]
+        if target_embedding is not None:
+            kwargs["target_embedding"] = [float(v) for v in target_embedding]
+        p = self._readonly("verify_slot_occupancy", kwargs)
+        return list(p.get("slots") or [])
+
+    def embed_regions(
+        self,
+        camera: str = "cam_head",
+        bboxes_xyxy: Sequence[Sequence[float]] = (),
+        *,
+        pad_ratio: float = 0.12,
+        mode: str = "bbox_cls",
+    ) -> Any:
+        """Return L2-normalized DINOv2 embeddings as an ``(N, D)`` float32 numpy array."""
+        import numpy as np
+
+        camera = _camera(camera, self.CAMERAS)
+        boxes = [[float(v) for v in b[:4]] for b in bboxes_xyxy]
+        if not boxes:
+            return np.zeros((0, 0), dtype=np.float32)
+        p = self._readonly(
+            "embed_regions",
+            {
+                "camera": camera,
+                "bboxes_xyxy": boxes,
+                "pad_ratio": float(pad_ratio),
+                "mode": str(mode),
+            },
+        )
+        embs = p.get("embeddings") or []
+        return np.asarray(embs, dtype=np.float32)
+
+    def match_photo_gallery(
+        self,
+        camera: str = "cam_head",
+        bbox_xyxy: Sequence[float] = (),
+        *,
+        gallery_name: str = "conveyor_photo16",
+        pad_ratio: float = 0.08,
+        mode: str = "bbox_cls",
+        min_sim: float = 0.35,
+        min_margin: float = 0.02,
+    ) -> dict[str, Any]:
+        """Match an image region against a static reference photo gallery via DINOv2."""
+        camera = _camera(camera, self.CAMERAS)
+        return self._readonly(
+            "match_photo_gallery",
+            {
+                "camera": camera,
+                "bbox_xyxy": [float(v) for v in bbox_xyxy[:4]],
+                "gallery_name": str(gallery_name),
+                "pad_ratio": float(pad_ratio),
+                "mode": str(mode),
+                "min_sim": float(min_sim),
+                "min_margin": float(min_margin),
+            },
+        )
+
+
     def back_project(self, row: int, col: int, camera: str = "cam_head") -> WorldPoint:
         """Return the world point seen at one pixel of the current image of ``camera``.
 
@@ -850,6 +1227,43 @@ class RobodojoRobot(RobotBase):
 
     # -- the VLA ------------------------------------------------------------
 
+    def plan_mug_release(self, arm: str, scene_guard: dict) -> dict:
+        """Find an estimated collision-checked release route without moving."""
+        return self._readonly("mug_release_plan", dict(arm=_arm(arm), scene_guard=scene_guard))
+
+    def plan_mug_hang(
+        self, arm: str, scene_guard: dict, candidate_pegs: list | None = None
+    ) -> dict:
+        """Find an estimated collision-checked 6D approach/insert/seat/release route."""
+        return self._readonly(
+            "mug_hang_plan",
+            dict(arm=_arm(arm), scene_guard=scene_guard, candidate_pegs=candidate_pegs),
+        )
+
+    def fit_held_mug(
+        self,
+        model: int,
+        arm: str,
+        relative_R: list,
+        relative_t: list,
+        allow_single: bool = False,
+        single_min_iou: float = 0.78,
+        single_min_vis: float = 0.48,
+    ) -> dict:
+        """Fit current head/opposite-wrist RGB against static CAD; no object state or depth."""
+        return self._readonly(
+            "held_mug_pose",
+            dict(
+                model=int(model),
+                arm=_arm(arm),
+                relative_R=relative_R,
+                relative_t=relative_t,
+                allow_single=bool(allow_single),
+                single_min_iou=float(single_min_iou),
+                single_min_vis=float(single_min_vis),
+            ),
+        )
+
     def pi0_pick(self, prompt: str | None = None, arm: str = "right", max_chunks: int = 8) -> Pick:
         """Run the frozen Pi0.5 policy closed loop until an arm has lifted something.
 
@@ -921,6 +1335,10 @@ class RobodojoRobot(RobotBase):
         yaw: float | None = None,
         roll: float | None = None,
         path: str = "auto",
+        position_tolerance_m: float | None = None,
+        orientation_tolerance_deg: float | None = None,
+        scene_guard: dict | None = None,
+        collision_guard: bool = False,
     ) -> Move:
         """Move one arm's grasp point to a world position, with an orientation.
 
@@ -951,8 +1369,14 @@ class RobodojoRobot(RobotBase):
             path: ``"auto"`` (default), ``"line"`` (straight line or nothing)
                 or ``"joint"`` (swing the joints: fewer actions, but the grasp
                 point does not follow a line: not near objects).
+            position_tolerance_m / orientation_tolerance_deg: optional positive
+                arrival tolerances. Setting either enables precision mode: no
+                nearby-pose substitution; wait for measured TCP convergence.
+                The omitted component defaults to 0.01 m or 5 degrees. Failure
+                to plan or track, cancellation, and the native episode budget
+                can end the call without arrival; check reached/failure_reason.
         Returns:
-            Move; test ``reached`` (within 0.01 m and 5 degrees).  ``blocked``
+            Move; test ``reached`` (requested tolerances, otherwise 0.01 m / 5 degrees).  ``blocked``
             means the arm was stopped by something on the way.
         Raises:
             ValueError: a malformed argument (nothing is sent).
@@ -967,9 +1391,25 @@ class RobodojoRobot(RobotBase):
             angle = _angle(value, name)
             if angle is not None:
                 kwargs[name] = angle
+        for name, value in (("position_tolerance_m", position_tolerance_m),
+                            ("orientation_tolerance_deg", orientation_tolerance_deg)):
+            if value is not None:
+                if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{name} must be a finite positive number")
+                kwargs[name] = float(value)
+        if scene_guard is not None:
+            kwargs["scene_guard"] = scene_guard
+        if collision_guard:
+            kwargs["collision_guard"] = True
         return self._stateful("move_pose", kwargs, lambda p: self._move(arm, target, p))
 
-    def set_gripper(self, arm: str, gripper: int, opening: float | None = None) -> Gripper:
+    def set_gripper(
+        self,
+        arm: str,
+        gripper: int,
+        opening: float | None = None,
+        scene_guard: dict | None = None,
+    ) -> Gripper:
         """Close or open one gripper, without moving the arms.
 
         The command is repeated until the fingers stop (2 to 10 native
@@ -1001,6 +1441,8 @@ class RobodojoRobot(RobotBase):
             if command != -1 or not 0.0 < fraction <= 1.0:
                 raise ValueError("opening goes with robo.OPEN and must be in (0, 1]")
             kwargs["opening"] = fraction
+        if scene_guard is not None:
+            kwargs["scene_guard"] = scene_guard
 
         def build(p: dict[str, Any]) -> Gripper:
             status = p.get("status") or {}
@@ -1022,7 +1464,60 @@ class RobodojoRobot(RobotBase):
 
         return self._stateful("grip", kwargs, build)
 
-    def home(self, arm: str = "both") -> Home:
+
+    def move_both(
+        self,
+        left: dict[str, Any],
+        right: dict[str, Any],
+        *,
+        gripper: int = 0,
+        path: str = "auto",
+    ) -> dict[str, Any]:
+        """Move left and right arms simultaneously along synchronized joint paths."""
+        if path not in ("auto", "line", "joint"):
+            raise ValueError(f"path must be 'auto', 'line' or 'joint', got {path!r}")
+        command = _command(gripper, allow_keep=True)
+
+        def clean(spec: dict[str, Any], name: str) -> dict[str, Any]:
+            if not isinstance(spec, dict) or "xyz" not in spec:
+                raise ValueError(f"{name} must be a dict containing 'xyz'")
+            d: dict[str, Any] = {"xyz": list(_floats(spec["xyz"], 3, f"{name}.xyz"))}
+            if "gripper" in spec and spec["gripper"] is not None:
+                d["gripper"] = _command(spec["gripper"], allow_keep=True)
+            if "path" in spec and spec["path"] is not None:
+                if spec["path"] not in ("auto", "line", "joint"):
+                    raise ValueError(f"{name}.path invalid: {spec['path']!r}")
+                d["path"] = str(spec["path"])
+            for ang in ("pitch", "yaw", "roll"):
+                if ang in spec and spec[ang] is not None:
+                    val = _angle(spec[ang], f"{name}.{ang}")
+                    if val is not None:
+                        d[ang] = val
+            return d
+
+        kwargs: dict[str, Any] = {
+            "left": clean(left, "left"),
+            "right": clean(right, "right"),
+            "gripper": command,
+            "path": path,
+        }
+        return self._stateful("move_both", kwargs, lambda p: dict(p))
+
+    def set_grippers(
+        self,
+        left_gripper: int,
+        right_gripper: int | None = None,
+        opening: float | None = None,
+    ) -> dict[str, Any]:
+        """Open or close both grippers simultaneously."""
+        lcmd = _command(left_gripper, allow_keep=False)
+        rcmd = _command(left_gripper if right_gripper is None else right_gripper, allow_keep=False)
+        kwargs: dict[str, Any] = {"left_gripper": lcmd, "right_gripper": rcmd}
+        if opening is not None:
+            kwargs["opening"] = float(opening)
+        return self._stateful("grip_both", kwargs, lambda p: dict(p))
+
+    def home(self, arm: str = "both", scene_guard: dict | None = None) -> Home:
         """Return an arm to the joint angles it had when the episode started.
 
         A grasp point lower than 1.0 m first goes straight up by up to 6 cm;
@@ -1051,7 +1546,10 @@ class RobodojoRobot(RobotBase):
                 truncated=self._latest_state().truncated,
             )
 
-        return self._stateful("home", {"arm": which}, build)
+        args: dict[str, Any] = {"arm": which}
+        if scene_guard is not None:
+            args["scene_guard"] = scene_guard
+        return self._stateful("home", args, build)
 
     # -- internals ----------------------------------------------------------
 
@@ -1080,6 +1578,13 @@ class RobodojoRobot(RobotBase):
             blocked=bool(p.get("blocked")),
             steps_used=int(p.get("steps_used", 0)),
             truncated=self._latest_state().truncated,
+            failure_reason=p.get("failure_reason"),
+            position_tolerance_m=p.get("position_tolerance_m"),
+            orientation_tolerance_deg=p.get("orientation_tolerance_deg"),
+            ik_position_error_m=p.get("ik_position_error_m"),
+            ik_orientation_error_deg=p.get("ik_orientation_error_deg"),
+            tracking_position_error_m=p.get("tracking_position_error_m"),
+            tracking_orientation_error_deg=p.get("tracking_orientation_error_deg"),
         )
 
     def _state_from_envelope(self, envelope: dict[str, Any]) -> State:

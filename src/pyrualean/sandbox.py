@@ -71,6 +71,10 @@ ALLOWED_MODULES = frozenset(
     }
 )
 
+#: Explicit PyRUA helper submodules policy code may import via ``from ... import ...``
+#: (pure computation and thin wrappers around the documented ``robo`` API; never host internals).
+ALLOWED_SUBMODULES = frozenset({"pyrualean.robodojo_utils"})
+
 #: Builtins withheld from policy code (``open`` and ``__import__`` are
 #: replaced by guarded versions).
 REMOVED_BUILTINS = frozenset(
@@ -109,6 +113,16 @@ def _workspace_module(root: Path, top: str) -> bool:
     return bool(top) and ((root / f"{top}.py").is_file() or (root / top / "__init__.py").is_file())
 
 
+def _allowed_submodule_import(name: str, fromlist: Any) -> bool:
+    """Allow ``from <allowed_submodule> import ...`` or ``from <parent> import <submod>`` only."""
+    if not fromlist:
+        return False
+    if name in ALLOWED_SUBMODULES:
+        return True
+    items = list(fromlist)
+    return bool(items) and all(isinstance(item, str) and f"{name}.{item}" in ALLOWED_SUBMODULES for item in items)
+
+
 def make_builtins(workspace: str | Path) -> dict[str, Any]:
     """Return a ``__builtins__`` mapping for code that runs on behalf of the model."""
 
@@ -124,10 +138,15 @@ def make_builtins(workspace: str | Path) -> dict[str, Any]:
         level: int = 0,
     ) -> Any:
         top = name.split(".")[0] if name else ""
-        if level == 0 and top not in ALLOWED_MODULES and not _workspace_module(root, top):
+        if (
+            level == 0
+            and top not in ALLOWED_MODULES
+            and not _allowed_submodule_import(name, fromlist)
+            and not _workspace_module(root, top)
+        ):
             raise ImportError(
                 f"module {top!r} is not available inside the policy sandbox; available: "
-                f"{', '.join(sorted(ALLOWED_MODULES))}, and .py files in your workspace"
+                f"{', '.join(sorted(ALLOWED_MODULES | ALLOWED_SUBMODULES))}, and .py files in your workspace"
             )
         return real_import(name, globals, locals, fromlist, level)
 
@@ -211,7 +230,8 @@ def audit_source(code: str, *, workspace: str | Path | None = None) -> list[str]
                 check_import(alias.name)
         elif isinstance(node, ast.ImportFrom):
             if node.level == 0:
-                check_import(node.module)
+                if not _allowed_submodule_import(node.module or "", [a.name for a in node.names]):
+                    check_import(node.module)
         elif isinstance(node, ast.Attribute):
             if node.attr in _HOST_ATTRS:
                 add(f"host-attr:{node.attr}")
@@ -263,6 +283,7 @@ def blocked_names(code: str) -> list[str]:
 
 __all__ = [
     "ALLOWED_MODULES",
+    "ALLOWED_SUBMODULES",
     "BLOCKED_NAMES",
     "DESCRIPTION",
     "REMOVED_BUILTINS",
