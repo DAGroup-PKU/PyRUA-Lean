@@ -3,6 +3,37 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-19",
+      "window_start": "2026-12-18T06:00:00+08:00",
+      "window_end": "2026-12-19T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 82,
+        "pyrua-community-v2": 43
+      },
+      "text_count": 71,
+      "pdf_sha256": "d96b19bf9e471945c61dadb38f3cd4ad82bb612fb4df677c1380944199e7ab36",
+      "quality_passed": true,
+      "editorial_mode": "llm",
+      "title": "PyRUA 社区日报 · 2026-12-19",
+      "tldr": "",
+      "theme_count": 3,
+      "member_count": 26,
+      "resource_count": 1,
+      "theme_titles": [
+        "Duplex 更快响应扰动，不等于更早完成任务",
+        "PyRUA-Skydive 用原生协议取代遥控器中转",
+        "ESPA 让手机本地推理，LUMI 分层缓存专家以适应有限内存"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261219.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-19/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-19/PyRUA社区日报_20261219.pdf"
+    },
+    {
       "day": "2026-12-18",
       "window_start": "2026-12-17T06:00:00+08:00",
       "window_end": "2026-12-18T06:00:00+08:00",
