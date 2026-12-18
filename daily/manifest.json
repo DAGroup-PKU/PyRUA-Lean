@@ -3,6 +3,37 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-18",
+      "window_start": "2026-12-17T06:00:00+08:00",
+      "window_end": "2026-12-18T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 232,
+        "pyrua-community-v2": 40
+      },
+      "text_count": 169,
+      "pdf_sha256": "26478bf64170388bccaceb7cb5c1e6242589c973336cf351e47f134b33f716d9",
+      "quality_passed": true,
+      "editorial_mode": "gemini",
+      "title": "PyRUA 社区日报 · 2026-12-18",
+      "tldr": "围绕Harness与PyRUA接口、RUA部署及DeepSeek适配存在讨论与追问，Coder开源预告、实时交互异议及视频加速评测与推理延迟争议均待固定条件复测。",
+      "theme_count": 3,
+      "member_count": 22,
+      "resource_count": 2,
+      "theme_titles": [
+        "Harness与RUA模型接口适配",
+        "Coder交互异议与RUA部署复现",
+        "视频控制加速评测与推理延迟争议"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261218.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-18/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-18/PyRUA社区日报_20261218.pdf"
+    },
+    {
       "day": "2026-12-16",
       "window_start": "2026-12-15T06:00:00+08:00",
       "window_end": "2026-12-16T06:00:00+08:00",
