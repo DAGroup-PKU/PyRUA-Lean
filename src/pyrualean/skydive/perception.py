@@ -40,6 +40,7 @@ def encode_image_fast(
     fmt: str = "png",
     png_compress_level: int = 1,
     jpeg_quality: int = 92,
+    jpeg_subsampling: int | None = None,
 ) -> tuple[bytes, str]:
     """Encode an RGB array / PIL image / bytes fast, returning ``(bytes, mime_type)``."""
     if isinstance(image, (bytes, bytearray)):
@@ -58,7 +59,10 @@ def encode_image_fast(
         pil_img = Image.fromarray(arr)
     buf = io.BytesIO()
     if fmt.lower() in ("jpg", "jpeg"):
-        pil_img.save(buf, format="JPEG", quality=int(jpeg_quality), optimize=False)
+        save_kw: dict[str, Any] = {"format": "JPEG", "quality": int(jpeg_quality), "optimize": False}
+        if jpeg_subsampling is not None:
+            save_kw["subsampling"] = int(jpeg_subsampling)
+        pil_img.save(buf, **save_kw)
         return buf.getvalue(), "image/jpeg"
     pil_img.save(buf, format="PNG", compress_level=int(png_compress_level))
     return buf.getvalue(), "image/png"

@@ -48,6 +48,7 @@ class DuplexConfig:
     png_compress_level: int = 1  # fast lossless PNG (3-5x faster than default zlib-6, pixel-identical!)
     image_transport_format: str = "png"  # "png" (pixel-exact to training) or "jpeg"
     jpeg_quality: int = 92
+    jpeg_subsampling: int | None = None  # 0 = 4:4:4 (sharp small objects/text when using JPEG)
 
     # --- Tier-0 fast-action reflexes (~5-20 Hz, 0 LLM wait) ---
     enable_steering_preemption: bool = True
@@ -80,6 +81,8 @@ class DuplexConfig:
     enable_zero_stutter_servo: bool = True
     # Tier-0 non-robot mid-motion sudden scene-change preemption (catches relocations, obstacles, camera/light shifts)
     enable_scene_change_preempt: bool = True
+    # Whether global visual shifts (camera tilt/theme/lighting) preempt mid-motion or degrade passively
+    preempt_on_global_shift: bool = False
     # Non-privileged quality-gated visual restoration (denoising / exposure normalization only when severely degraded)
     enable_quality_gated_restore: bool = True
 
@@ -88,6 +91,7 @@ class DuplexConfig:
     dedup_identical_show: bool = False  # conservative default: never drop model-requested show unless enabled
     inject_state_projection: bool = False  # A/B testable: compact state_proj in <tool_response>
     auto_attach_head_on_preempt: bool = True
+    auto_attach_wrist_on_preempt: bool = False
 
     # --- Zero-leakage post-action visual verification gate on finish(status='success') ---
     enable_finish_visual_verify: bool = False
@@ -118,10 +122,103 @@ class DuplexConfig:
 
     # --- HTTP / serving ---
     http_pool_connections: int = 4
+    enable_http2: bool = False  # auto-negotiate HTTP/2 on https:// endpoints when h2 is installed
     warmup_on_start: bool = False
     # Optional extra tags recorded in result.json
     profile_name: str = "skydive_duplex_v1"
     extra: dict = field(default_factory=dict)
+
+    @classmethod
+    def for_static_eval(cls, **overrides: object) -> DuplexConfig:
+        """Low-overhead static benchmark profile (S3 pipelining, no false dynamic reflex preempts)."""
+        base: dict[str, object] = {
+            "profile_name": "static_eval",
+            "enable_visual_hand_safety": False,
+            "enable_scene_change_preempt": False,
+            "preempt_on_global_shift": False,
+            "enable_visual_servo_reflex": False,
+            "enable_receptacle_visual_servo": False,
+            "enable_stall_reflex": False,
+            "enable_quality_gated_restore": False,
+            "enable_slip_reflex": True,
+            "enable_streaming_exec": True,
+            "enable_speculative_prefetch": True,
+            "enable_sam3_cache": True,
+            "enable_lazy_vision": True,
+            "enable_async_step_io": True,
+            "enable_1cell_streaming": True,
+            "enable_assistant_prefill": True,
+            "prefill_turn0_locate": False,
+            "coalesce_pure_python_stmts": True,
+            "preserve_completed_prefix_on_preempt": True,
+            "enable_finish_visual_verify": True,
+            "enable_cross_turn_lookahead": False,
+        }
+        base.update(overrides)
+        return cls(**base)  # type: ignore[arg-type]
+
+    @classmethod
+    def for_astra_eval(cls, *, static: bool = False, **overrides: object) -> DuplexConfig:
+        """Optimized Frontier LLM API (``openai_tools`` / ``gpt-6.3-astra``) profile.
+
+        Eliminates multi-turn PNG HTTP 413 payload bloat via crisp JPEG (92, 4:4:4 subsampling=0),
+        enables HTTP/2 auto-negotiation on HTTPS endpoints, applies S3 1-cell move-first
+        streaming to minimize high-latency reasoning turns, and keeps prefix-cache-friendly
+        vision window bounds.
+        """
+        base: dict[str, object] = {
+            "profile_name": "astra_static" if static else "astra_eval",
+            "enable_visual_hand_safety": False,
+            "enable_streaming_exec": True,
+            "enable_stream_abort": True,
+            "enable_speculative_prefetch": True,
+            "enable_sam3_cache": True,
+            "enable_lazy_vision": True,
+            "enable_async_step_io": True,
+            "enable_http2": True,
+            "image_transport_format": "jpeg",
+            "jpeg_quality": 92,
+            "jpeg_subsampling": 0,
+            "enable_1cell_streaming": True,
+            "enable_assistant_prefill": False,
+            "prefill_turn0_locate": False,
+            "coalesce_pure_python_stmts": True,
+            "preserve_completed_prefix_on_preempt": True,
+            "enable_finish_visual_verify": True,
+            "enable_cross_turn_lookahead": False,
+            "enable_kv_vision_window": True,
+            "kv_vision_hi": 48,
+            "kv_vision_lo": 16,
+            "kv_max_prompt_tokens": 200000,
+            "enable_slip_reflex": True,
+            "enable_stall_reflex": False,
+            "enable_quality_gated_restore": False,
+            "enable_scene_change_preempt": not static,
+            "preempt_on_global_shift": False,
+            "enable_visual_servo_reflex": not static,
+            "enable_receptacle_visual_servo": not static,
+            "auto_attach_head_on_preempt": True,
+            "auto_attach_wrist_on_preempt": not static,
+        }
+        base.update(overrides)
+        return cls(**base)  # type: ignore[arg-type]
+
+    @classmethod
+    def from_profile(cls, name: str, **overrides: object) -> DuplexConfig:
+        """Resolve a named DuplexConfig profile (``default``, ``static_eval``, ``astra_eval``, ``astra_static``)."""
+        key = (name or "").strip().lower().replace("-", "_")
+        if key in ("", "default", "skydive_duplex_v1"):
+            return cls(**overrides)  # type: ignore[arg-type]
+        if key in ("static", "static_eval", "libero_static"):
+            return cls.for_static_eval(**overrides)
+        if key in ("astra", "astra_eval", "frontier", "openai_tools"):
+            return cls.for_astra_eval(static=False, **overrides)
+        if key in ("astra_static", "frontier_static", "openai_tools_static"):
+            return cls.for_astra_eval(static=True, **overrides)
+        raise ValueError(
+            f"Unknown DuplexConfig profile {name!r}; expected one of: "
+            "default, static_eval, astra_eval, astra_static"
+        )
 
     @classmethod
     def from_env(cls, **overrides: object) -> DuplexConfig:
@@ -165,6 +262,29 @@ class DuplexConfig:
             kwargs["enable_visual_hand_safety"] = True
         if _env_off("PYRUALEAN_HAND_SAFETY"):
             kwargs["enable_visual_hand_safety"] = False
+        if _env_on("PYRUALEAN_HTTP2"):
+            kwargs["enable_http2"] = True
+        if _env_off("PYRUALEAN_HTTP2"):
+            kwargs["enable_http2"] = False
+        if _env_on("PYRUALEAN_PREEMPT_ON_GLOBAL_SHIFT"):
+            kwargs["preempt_on_global_shift"] = True
+        if _env_off("PYRUALEAN_PREEMPT_ON_GLOBAL_SHIFT"):
+            kwargs["preempt_on_global_shift"] = False
+        raw_img_fmt = _os.environ.get("PYRUALEAN_IMAGE_FORMAT", "").strip().lower()
+        if raw_img_fmt in ("png", "jpeg", "jpg"):
+            kwargs["image_transport_format"] = "jpeg" if raw_img_fmt == "jpg" else raw_img_fmt
+        raw_jq = _os.environ.get("PYRUALEAN_JPEG_QUALITY", "").strip()
+        if raw_jq:
+            try:
+                kwargs["jpeg_quality"] = int(raw_jq)
+            except ValueError:
+                pass
+        raw_jsub = _os.environ.get("PYRUALEAN_JPEG_SUBSAMPLING", "").strip()
+        if raw_jsub:
+            try:
+                kwargs["jpeg_subsampling"] = int(raw_jsub)
+            except ValueError:
+                pass
         if _env_on("PYRUALEAN_DUPLEX_CONTINUOUS"):
             kwargs["enable_continuous_session"] = True
             raw_wait = _os.environ.get("PYRUALEAN_CONTINUOUS_IDLE_WAIT_S", "").strip()
@@ -187,4 +307,7 @@ class DuplexConfig:
                 except ValueError:
                     pass
         kwargs.update(overrides)
+        raw_profile = _os.environ.get("PYRUALEAN_PROFILE", "").strip()
+        if raw_profile:
+            return cls.from_profile(raw_profile, **kwargs)
         return cls(**kwargs)  # type: ignore[arg-type]

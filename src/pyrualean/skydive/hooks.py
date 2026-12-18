@@ -199,10 +199,16 @@ class StreamingCellSession:
             }
             if self.config.auto_attach_head_on_preempt:
                 try:
-                    tk.robo.show("cam_head")
-                    if self.preempted_event.kind == "grasp_slip":
-                        arm = (self.preempted_event.data or {}).get("arm")
-                        if arm and f"cam_{arm}_wrist" in tk.robo.CAMERAS:
+                    cams = getattr(tk.robo, "CAMERAS", ()) or ()
+                    if "cam_head" in cams:
+                        tk.robo.show("cam_head")
+                    want_wrist = (
+                        self.preempted_event.kind == "grasp_slip"
+                        or bool(getattr(self.config, "auto_attach_wrist_on_preempt", False))
+                    )
+                    if want_wrist:
+                        arm = (self.preempted_event.data or {}).get("arm") or "right"
+                        if f"cam_{arm}_wrist" in cams:
                             tk.robo.show(f"cam_{arm}_wrist")
                 except Exception:
                     pass
@@ -301,9 +307,23 @@ def _feedback_fast(tk: ArmToolkit, extra: dict[str, Any], config: DuplexConfig) 
     requested = tk.robo._take_show_requests()
     wanted = tk.robo._show_artifacts(requested)
     attached: list[str] = []
+    want_jpeg = str(config.image_transport_format or "png").strip().lower() in ("jpg", "jpeg")
     for name in wanted:
         try:
-            images.append(tk.robo.artifact(name))
+            raw = tk.robo.artifact(name)
+            if want_jpeg and not raw.startswith(b"\xff\xd8\xff"):
+                import io as _io
+
+                from PIL import Image
+
+                with Image.open(_io.BytesIO(raw)) as pil_img:
+                    raw, _ = encode_image_fast(
+                        pil_img,
+                        fmt="jpeg",
+                        jpeg_quality=config.jpeg_quality,
+                        jpeg_subsampling=config.jpeg_subsampling,
+                    )
+            images.append(raw)
             attached.append(name)
         except Exception:  # noqa: BLE001
             continue
@@ -315,6 +335,7 @@ def _feedback_fast(tk: ArmToolkit, extra: dict[str, Any], config: DuplexConfig) 
                 fmt=config.image_transport_format,
                 png_compress_level=config.png_compress_level,
                 jpeg_quality=config.jpeg_quality,
+                jpeg_subsampling=config.jpeg_subsampling,
             )
             images.append(data)
             attached.append(f"display_{idx}")
@@ -933,15 +954,18 @@ def _hook_libero_toolkit(
                                     if getattr(config, "enable_warm_sam3_reacquire", True)
                                     else None
                                 ),
-                                preempt_on_global_shift=False,
+                                preempt_on_global_shift=bool(
+                                    getattr(config, "preempt_on_global_shift", False)
+                                ),
                                 clear_anchors=False,
                                 is_carrying=bool(active_motion.get("is_carrying", False)),
                             )
                             if ev_sc.triggered and ev_sc.kind == "global_visual_shift":
                                 _invalidate_sam3_cache()
-                                # Global camera/theme/noise shift invalidates 2D pixel templates for
-                                # this move without moving 3D objects -> disable pixel-template
-                                # visual_servo_preempt for the remainder of this move!
+                                # Global camera/theme/noise shift invalidates 2D pixel templates
+                                # across moves without moving 3D objects -> clear stale 2D tracker
+                                # anchors and suppress pixel-template visual_servo_preempt!
+                                controller.tracker.clear()
                                 active_motion["can_replan"] = False
                                 want_servo = False
 

@@ -31,6 +31,7 @@
 - **Moving targets.** On RT-Bench, PyRUA-Duplex+Coder solved **13/15** trials versus **7/15** for the baseline, and median episode time fell from 23.53 s to 9.71 s (**2.42×**; mean 26.96 s to 11.88 s, **2.27×**). Duplex was faster on all seven pairs both solved. In a [post-hoc analysis](docs/PYRUA_DUPLEX.md#rt-bench), 11/15 Duplex episodes finished successfully with a single gripper close cycle, compared with 0/15 for the baseline.
 - **Mid-motion redirects.** Across 15 paired redirects, both harnesses solved **15/15**. After a goal change the old cell continued for a mean of 17.53 extra simulator steps with the turn-based harness and zero with Duplex (mean time to next tool call 2.303 s to 0.567 s).
 - **Zero privileged state for target poses.** The non-privileged target tracker estimates object motion from RGB-D and SAM3. The policy receives no simulator-provided target position, velocity or displacement vector. [Observation protocol](docs/PYRUA_DUPLEX.md#observations)
+- **Frontier LLM APIs (`gpt-6.3-astra`).** Native `--api-protocol openai_tools` support with automatic JPEG 92 (4:4:4) wire transport, HTTP/2 negotiation, and vision-window KV compaction (zero HTTP 413 failures). See paired results vs. **The original PyRUA-Lean Harness** below.
 
 [Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
 
@@ -154,6 +155,22 @@ LIBERO-MAX samples 30 cases per event type, with 1–12 cases per task. TTFA mea
 
 The RoboDojo finish check gives 78/100 and 79/100 across the ten core tasks (10/10 tasks faster in policy time). LIBERO-MAX and LIBERO-Long report paired complete runs with matched weights and layouts. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
 
+### Frontier LLM API Results (`gpt-6.3-astra`)
+
+Paired evaluations comparing **PyRUA-Duplex** against **The original PyRUA-Lean Harness** under identical model, tools, and task layouts (`--api-protocol openai_tools`):
+
+<p align="center">
+  <img src="assets/duplex/frontier_astra_results.svg" width="100%" alt="PyRUA-Duplex vs. The Original PyRUA-Lean Harness on Frontier LLM API (gpt-6.3-astra)">
+</p>
+
+| Benchmark (`gpt-6.3-astra`) | Protocol | Original PyRUA-Lean Harness | **PyRUA-Duplex** | Gain |
+| :--- | :--- | ---: | ---: | ---: |
+| **RT-Bench** (all 5 scenarios) | `high` · 90 pairs | 73/90 (81.1%) · 90.6 s · $0.38 | **80/90 (88.9%)** · **48.1 s** · **$0.15** | **+7.8 pp** · **1.88×** · **−61% cost** |
+| **RT-Bench · Safety Hazard** | `high` · 15 pairs | 7/15 (46.7%) · 11.7 violations | **14/15 (93.3%)** · **0 violations** | **+46.6 pp** · **1.42×** · **0 violations** |
+| **LIBERO-MAX Dynamic** | `xhigh` · 40 pairs | 29/40 (72.5%) · 246.3 s · $1.37 | **31/40 (77.5%)** · **166.4 s** · **$0.80** | **+5.0 pp** · **1.48×** · **−42% cost** |
+| **LIBERO-MAX Base** | `xhigh` · 40 pairs | 29/40 (72.5%) · 245.7 s · $1.37 | **30/40 (75.0%)** · **157.1 s** · **$0.78** | **+2.5 pp** · **1.56×** · **−43% cost** |
+| **LIBERO-PRO Static** | `high` · 240 pairs | 220/240 (91.7%) · 107.1 s · 6 err (413) | **221/240 (92.1%)** · 0 err<br><sub>Static profile: 88.3% · **52.8 s** (med **27.7 s**) · **$0.23**</sub> | **0 vs 6 HTTP 413**<br><sub>Static profile: **2.03×** (med **2.89×**) · **−53% cost**</sub> |
+
 ## Quick Start
 
 [Set up LIBERO and start SAM3](docs/GETTING_STARTED.md#setup), then set `PYRUA_CODER_API_KEY` with your [PyRUA-Coder API key](https://pyrua-coder-api.pku-dagroup.com/).
@@ -163,6 +180,15 @@ source envs/libero/pyrua-libero.env
 pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
   --base-url https://pyrua-coder-api.pku-dagroup.com/v1 --api-key-env PYRUA_CODER_API_KEY \
   --out runs/duplex-demo --duplex
+```
+
+With **Frontier LLM APIs** (e.g., `gpt-6.3-astra`; auto-enables `astra_eval` JPEG 92 + HTTP/2 + vision window):
+
+```bash
+pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
+  --model gpt-6.3-astra --api-protocol openai_tools --reasoning-effort high \
+  --base-url "$OPENAI_BASE_URL" --api-key-env OPENAI_API_KEY \
+  --out runs/duplex-astra --duplex
 ```
 
 [Live steering](docs/GETTING_STARTED.md#live-steering) · [Benchmarks](docs/GETTING_STARTED.md#benchmarks) · [Tests](docs/GETTING_STARTED.md#tests)

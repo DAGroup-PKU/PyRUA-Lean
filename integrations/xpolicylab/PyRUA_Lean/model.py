@@ -165,31 +165,50 @@ class Model(ModelTemplate):
         if duplex:
             from pyrualean.skydive.config import DuplexConfig
 
-            api_proto_env = (os.environ.get("PYRUALEAN_API_PROTOCOL") or "qwen").strip().lower()
-            default_hi = "96"
-            default_lo = "24"
-            s3_on = os.environ.get("PYRUALEAN_DUPLEX_S3", "0") in ("1", "true", "yes")
-            fv_env = os.environ.get("PYRUALEAN_FINISH_VERIFY", "").strip().lower()
-            finish_verify_on = (fv_env in ("1", "true", "yes")) if fv_env else s3_on
-            dcfg = DuplexConfig(
-                transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "16")),
-                carry_chunk_size=int(os.environ.get("PYRUALEAN_CARRY_CHUNK", "12")),
-                enable_lazy_vision=os.environ.get("PYRUALEAN_LAZY_VISION", "1") != "0",
-                enable_stall_reflex=os.environ.get("PYRUALEAN_STALL_REFLEX", "0") == "1",
-                enable_t2_loop_guard=os.environ.get("PYRUALEAN_T2_LOOP_GUARD", "0") == "1",
-                enable_1cell_streaming=s3_on or os.environ.get("PYRUALEAN_DUPLEX_1CELL", "0") == "1",
-                enable_assistant_prefill=s3_on or os.environ.get("PYRUALEAN_DUPLEX_PREFILL", "0") == "1",
-                prefill_turn0_locate=False,
-                coalesce_pure_python_stmts=s3_on or os.environ.get("PYRUALEAN_DUPLEX_COALESCE", "0") == "1",
-                enable_cross_turn_lookahead=os.environ.get("PYRUALEAN_DUPLEX_LOOKAHEAD", "0") == "1",
-                preserve_completed_prefix_on_preempt=s3_on,
-                enable_finish_visual_verify=finish_verify_on,
-                kv_vision_hi=int(os.environ.get("PYRUALEAN_KV_VISION_HI", default_hi)),
-                kv_vision_lo=int(os.environ.get("PYRUALEAN_KV_VISION_LO", default_lo)),
-                kv_max_prompt_tokens=200000 if api_proto_env == "openai_tools" else 180000,
-                image_transport_format=os.environ.get("PYRUALEAN_IMAGE_FORMAT", "png"),
-                inject_state_projection=os.environ.get("PYRUALEAN_INJECT_STATE", "0") == "1",
-            )
+            raw_profile = (os.environ.get("PYRUALEAN_PROFILE") or "").strip()
+            if raw_profile:
+                import dataclasses as _dc
+
+                base_cfg = DuplexConfig.from_profile(raw_profile)
+                dcfg = _dc.replace(
+                    base_cfg,
+                    transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "16")),
+                    carry_chunk_size=int(os.environ.get("PYRUALEAN_CARRY_CHUNK", "12")),
+                    enable_lazy_vision=os.environ.get("PYRUALEAN_LAZY_VISION", "1") != "0",
+                    enable_stall_reflex=os.environ.get("PYRUALEAN_STALL_REFLEX", "0") == "1",
+                    enable_t2_loop_guard=os.environ.get("PYRUALEAN_T2_LOOP_GUARD", "0") == "1",
+                    inject_state_projection=os.environ.get("PYRUALEAN_INJECT_STATE", "0") == "1",
+                )
+            else:
+                api_proto_env = (os.environ.get("PYRUALEAN_API_PROTOCOL") or "qwen").strip().lower()
+                default_hi = "96"
+                default_lo = "24"
+                s3_on = os.environ.get("PYRUALEAN_DUPLEX_S3", "0") in ("1", "true", "yes")
+                fv_env = os.environ.get("PYRUALEAN_FINISH_VERIFY", "").strip().lower()
+                finish_verify_on = (fv_env in ("1", "true", "yes")) if fv_env else s3_on
+                default_img_fmt = "jpeg" if api_proto_env == "openai_tools" else "png"
+                dcfg = DuplexConfig(
+                    transit_chunk_size=int(os.environ.get("PYRUALEAN_TRANSIT_CHUNK", "16")),
+                    carry_chunk_size=int(os.environ.get("PYRUALEAN_CARRY_CHUNK", "12")),
+                    enable_lazy_vision=os.environ.get("PYRUALEAN_LAZY_VISION", "1") != "0",
+                    enable_stall_reflex=os.environ.get("PYRUALEAN_STALL_REFLEX", "0") == "1",
+                    enable_t2_loop_guard=os.environ.get("PYRUALEAN_T2_LOOP_GUARD", "0") == "1",
+                    enable_1cell_streaming=s3_on or os.environ.get("PYRUALEAN_DUPLEX_1CELL", "0") == "1",
+                    enable_assistant_prefill=s3_on or os.environ.get("PYRUALEAN_DUPLEX_PREFILL", "0") == "1",
+                    prefill_turn0_locate=False,
+                    coalesce_pure_python_stmts=s3_on or os.environ.get("PYRUALEAN_DUPLEX_COALESCE", "0") == "1",
+                    enable_cross_turn_lookahead=os.environ.get("PYRUALEAN_DUPLEX_LOOKAHEAD", "0") == "1",
+                    preserve_completed_prefix_on_preempt=s3_on,
+                    enable_finish_visual_verify=finish_verify_on,
+                    kv_vision_hi=int(os.environ.get("PYRUALEAN_KV_VISION_HI", default_hi)),
+                    kv_vision_lo=int(os.environ.get("PYRUALEAN_KV_VISION_LO", default_lo)),
+                    kv_max_prompt_tokens=200000 if api_proto_env == "openai_tools" else 180000,
+                    image_transport_format=os.environ.get("PYRUALEAN_IMAGE_FORMAT", default_img_fmt),
+                    jpeg_quality=int(os.environ.get("PYRUALEAN_JPEG_QUALITY", "92")),
+                    jpeg_subsampling=int(os.environ.get("PYRUALEAN_JPEG_SUBSAMPLING", "0")),
+                    enable_http2=api_proto_env == "openai_tools",
+                    inject_state_projection=os.environ.get("PYRUALEAN_INJECT_STATE", "0") == "1",
+                )
         oai_opts = dict(EVAL_OPENAI_OPTIONS)
         if self.cfg.get("openai_options"):
             oai_opts.update(dict(self.cfg["openai_options"]))
@@ -202,6 +221,12 @@ class Model(ModelTemplate):
         max_tokens_env = os.environ.get("PYRUALEAN_MAX_TOKENS")
         if max_tokens_env and int(max_tokens_env) > 0:
             oai_opts["max_tokens"] = int(max_tokens_env)
+        if not duplex:
+            rel_img_fmt = (os.environ.get("PYRUALEAN_IMAGE_FORMAT") or "").strip().lower()
+            if rel_img_fmt in ("png", "jpeg", "jpg"):
+                oai_opts["image_transport_format"] = "jpeg" if rel_img_fmt == "jpg" else rel_img_fmt
+            if (api_protocol or "").strip().lower() == "openai_tools":
+                oai_opts.setdefault("enable_http2", True)
         try:
             result = play_episode(
                 cell,

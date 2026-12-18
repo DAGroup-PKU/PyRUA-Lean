@@ -533,7 +533,13 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
         default=_env_int("PYRUALEAN_KV_VISION_LO", 4),
         help="images kept after compaction",
     )
-    dgroup.add_argument("--image-format", choices=("png", "jpeg"), default="png")
+    dgroup.add_argument(
+        "--duplex-profile",
+        choices=("auto", "default", "static_eval", "astra_eval", "astra_static"),
+        default=os.environ.get("PYRUALEAN_PROFILE") or "auto",
+        help="DuplexConfig preset ('auto' picks astra_eval for --api-protocol openai_tools, default otherwise)",
+    )
+    dgroup.add_argument("--image-format", choices=("auto", "png", "jpeg"), default="auto")
     dgroup.add_argument("--no-stream-exec", action="store_true", help="ablation: disable streaming exec")
     dgroup.add_argument("--no-prefetch", action="store_true", help="ablation: disable SAM3 prefetch")
     dgroup.add_argument("--no-reflex", action="store_true", help="ablation: disable Tier-0 reflexes")
@@ -626,6 +632,10 @@ def openai_options(args: argparse.Namespace) -> dict[str, Any]:
     api_protocol = getattr(args, "api_protocol", "qwen")
     if api_protocol and api_protocol != "qwen":
         options["api_protocol"] = api_protocol
+        options["enable_http2"] = True
+    img_fmt = str(getattr(args, "image_format", "auto") or "auto")
+    if img_fmt in ("png", "jpeg"):
+        options["image_transport_format"] = img_fmt
     reasoning_effort = getattr(args, "reasoning_effort", None)
     if reasoning_effort:
         options["reasoning_effort"] = reasoning_effort
@@ -641,6 +651,11 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
     if duplex:
         from .skydive.config import DuplexConfig
 
+        api_protocol = str(getattr(args, "api_protocol", "qwen") or "qwen").strip().lower()
+        req_profile = str(getattr(args, "duplex_profile", "auto") or "auto").strip().lower()
+        is_auto_astra = req_profile == "auto" and api_protocol == "openai_tools"
+        eff_profile = "astra_eval" if is_auto_astra else ("" if req_profile in ("auto", "default") else req_profile)
+
         no_reflex = bool(getattr(args, "no_reflex", False))
         s3_preset = bool(getattr(args, "duplex_s3", False))
         continuous = bool(getattr(args, "duplex_continuous", False))
@@ -651,27 +666,66 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
             ) if continuous else 0.0
         except ValueError:
             cont_wait_s = 120.0 if continuous else 0.0
-        dcfg = DuplexConfig.from_env(
-            enable_streaming_exec=not bool(getattr(args, "no_stream_exec", False)),
-            enable_speculative_prefetch=not bool(getattr(args, "no_prefetch", False)),
-            enable_1cell_streaming=s3_preset or bool(getattr(args, "duplex_1cell", False)),
-            enable_assistant_prefill=s3_preset or bool(getattr(args, "duplex_prefill", False)),
-            coalesce_pure_python_stmts=s3_preset or bool(getattr(args, "duplex_coalesce", False)),
-            enable_cross_turn_lookahead=bool(getattr(args, "duplex_lookahead", False)),
-            preserve_completed_prefix_on_preempt=s3_preset,
-            enable_bilingual_steering=bool(getattr(args, "duplex_bilingual", False)),
-            enable_continuous_session=continuous,
-            continuous_idle_wait_s=cont_wait_s,
-            enable_slip_reflex=not no_reflex,
-            enable_stall_reflex=not no_reflex,
-            enable_visual_servo_reflex=not no_reflex,
-            enable_scene_change_preempt=not no_reflex,
-            transit_chunk_size=int(getattr(args, "transit_chunk", 3)),
-            kv_vision_hi=int(getattr(args, "kv_vision_hi", 14)),
-            kv_vision_lo=int(getattr(args, "kv_vision_lo", 4)),
-            image_transport_format=str(getattr(args, "image_format", "png")),
-            inject_state_projection=bool(getattr(args, "inject_state", False)),
-        )
+        img_fmt = str(getattr(args, "image_format", "auto") or "auto")
+        if eff_profile:
+            overrides: dict[str, Any] = {}
+            if img_fmt in ("png", "jpeg"):
+                overrides["image_transport_format"] = img_fmt
+            if bool(getattr(args, "no_stream_exec", False)):
+                overrides["enable_streaming_exec"] = False
+            if bool(getattr(args, "no_prefetch", False)):
+                overrides["enable_speculative_prefetch"] = False
+            if no_reflex:
+                overrides.update(
+                    enable_slip_reflex=False,
+                    enable_stall_reflex=False,
+                    enable_visual_servo_reflex=False,
+                    enable_scene_change_preempt=False,
+                )
+            if s3_preset:
+                overrides.update(
+                    enable_1cell_streaming=True,
+                    coalesce_pure_python_stmts=True,
+                    preserve_completed_prefix_on_preempt=True,
+                )
+            if bool(getattr(args, "duplex_1cell", False)):
+                overrides["enable_1cell_streaming"] = True
+            if bool(getattr(args, "duplex_prefill", False)):
+                overrides["enable_assistant_prefill"] = True
+            if bool(getattr(args, "duplex_coalesce", False)):
+                overrides["coalesce_pure_python_stmts"] = True
+            if bool(getattr(args, "duplex_lookahead", False)):
+                overrides["enable_cross_turn_lookahead"] = True
+            if bool(getattr(args, "duplex_bilingual", False)):
+                overrides["enable_bilingual_steering"] = True
+            if continuous:
+                overrides["enable_continuous_session"] = True
+                overrides["continuous_idle_wait_s"] = cont_wait_s
+            if bool(getattr(args, "inject_state", False)):
+                overrides["inject_state_projection"] = True
+            dcfg = DuplexConfig.from_profile(eff_profile, **overrides)
+        else:
+            dcfg = DuplexConfig.from_env(
+                enable_streaming_exec=not bool(getattr(args, "no_stream_exec", False)),
+                enable_speculative_prefetch=not bool(getattr(args, "no_prefetch", False)),
+                enable_1cell_streaming=s3_preset or bool(getattr(args, "duplex_1cell", False)),
+                enable_assistant_prefill=s3_preset or bool(getattr(args, "duplex_prefill", False)),
+                coalesce_pure_python_stmts=s3_preset or bool(getattr(args, "duplex_coalesce", False)),
+                enable_cross_turn_lookahead=bool(getattr(args, "duplex_lookahead", False)),
+                preserve_completed_prefix_on_preempt=s3_preset,
+                enable_bilingual_steering=bool(getattr(args, "duplex_bilingual", False)),
+                enable_continuous_session=continuous,
+                continuous_idle_wait_s=cont_wait_s,
+                enable_slip_reflex=not no_reflex,
+                enable_stall_reflex=not no_reflex,
+                enable_visual_servo_reflex=not no_reflex,
+                enable_scene_change_preempt=not no_reflex,
+                transit_chunk_size=int(getattr(args, "transit_chunk", 3)),
+                kv_vision_hi=int(getattr(args, "kv_vision_hi", 14)),
+                kv_vision_lo=int(getattr(args, "kv_vision_lo", 4)),
+                image_transport_format="png" if img_fmt == "auto" else img_fmt,
+                inject_state_projection=bool(getattr(args, "inject_state", False)),
+            )
         no_voice = bool(getattr(args, "no_voice", False))
         sys1_url = None if no_voice else getattr(args, "voice_sys1_url", None)
         asr_url = None if no_voice else getattr(args, "voice_asr_url", None)

@@ -191,6 +191,7 @@ def _capture_lookahead_image(
             fmt=cfg.image_transport_format,
             png_compress_level=cfg.png_compress_level,
             jpeg_quality=cfg.jpeg_quality,
+            jpeg_subsampling=cfg.jpeg_subsampling,
         )
         return ("cam_head_live.png", data)
     return None
@@ -274,7 +275,18 @@ class _DuplexTranscript:
         return compacted
 
 
-def httpx_stream_transport(api_key: str | None, pool_connections: int = 4) -> StreamTransport:
+def _h2_available() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("h2") is not None
+
+
+def httpx_stream_transport(
+    api_key: str | None,
+    pool_connections: int = 4,
+    *,
+    enable_http2: bool = False,
+) -> StreamTransport:
     """Persistent keep-alive SSE streaming transport with instant mid-stream HTTP abort."""
     import httpx
 
@@ -285,23 +297,30 @@ def httpx_stream_transport(api_key: str | None, pool_connections: int = 4) -> St
         max_connections=max(2, pool_connections),
         max_keepalive_connections=max(2, pool_connections),
     )
-    clients: dict[str | None, httpx.Client] = {}
+    can_h2 = bool(enable_http2 and _h2_available())
+    clients: dict[tuple[str | None, bool], httpx.Client] = {}
+    clients_lock = threading.Lock()
 
     def _client_for(url: str) -> httpx.Client:
         pxy = _explicit_proxy_for(url)
-        cli = clients.get(pxy)
-        if cli is None:
-            kwargs: dict[str, Any] = {
-                "headers": headers,
-                "timeout": None,
-                "trust_env": True,
-                "limits": limits,
-            }
-            if pxy:
-                kwargs["proxy"] = pxy
-            cli = httpx.Client(**kwargs)
-            clients[pxy] = cli
-        return cli
+        use_h2 = bool(can_h2 and url.lower().startswith("https://"))
+        key = (pxy, use_h2)
+        with clients_lock:
+            cli = clients.get(key)
+            if cli is None:
+                kwargs: dict[str, Any] = {
+                    "headers": headers,
+                    "timeout": None,
+                    "trust_env": True,
+                    "limits": limits,
+                }
+                if use_h2:
+                    kwargs["http2"] = True
+                if pxy:
+                    kwargs["proxy"] = pxy
+                cli = httpx.Client(**kwargs)
+                clients[key] = cli
+            return cli
 
     def post_stream(
         url: str,
@@ -441,7 +460,9 @@ def run_skydive_duplex_agent(
         url += "/chat/completions"
 
     post_stream = stream_transport or httpx_stream_transport(
-        api_key, pool_connections=cfg.http_pool_connections
+        api_key,
+        pool_connections=cfg.http_pool_connections,
+        enable_http2=cfg.enable_http2,
     )
 
     voice_steering = voice_stream.steering if voice_stream is not None else None
@@ -621,6 +642,7 @@ def run_skydive_duplex_agent(
                 Image.open(_io.BytesIO(raw)),
                 fmt="jpeg",
                 jpeg_quality=cfg.jpeg_quality,
+                jpeg_subsampling=cfg.jpeg_subsampling,
             )
         card_images.append((Path(path).name, raw))
     transcript.add({"role": "user", "content": effective_prompt}, card_images)
@@ -2547,6 +2569,7 @@ def run_skydive_duplex_agent(
                                         Image.open(_io.BytesIO(raw_img)),
                                         fmt="jpeg",
                                         jpeg_quality=cfg.jpeg_quality,
+                                        jpeg_subsampling=cfg.jpeg_subsampling,
                                     )
                                 verify_imgs.append((f"{cam_nm}_verify.png", raw_img))
                             except Exception:

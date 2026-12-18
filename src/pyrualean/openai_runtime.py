@@ -192,11 +192,12 @@ class OpenAIRuntimeError(RuntimeError):
 
 
 def image_part(data: bytes) -> dict[str, Any]:
-    """An OpenAI ``image_url`` content part holding a PNG as a data URI."""
+    """An OpenAI ``image_url`` content part holding a PNG or JPEG as a data URI."""
 
+    mime = "image/jpeg" if bytes(data[:3]) == b"\xff\xd8\xff" else "image/png"
     return {
         "type": "image_url",
-        "image_url": {"url": "data:image/png;base64," + base64.b64encode(data).decode("ascii")},
+        "image_url": {"url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")},
     }
 
 
@@ -230,7 +231,38 @@ def _explicit_proxy_for(url: str) -> str | None:
     return proxy
 
 
-def httpx_transport(api_key: str | None) -> Transport:
+def _h2_available() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("h2") is not None
+
+
+def _encode_wire_image(
+    data: bytes,
+    *,
+    fmt: str = "png",
+    jpeg_quality: int = 92,
+    jpeg_subsampling: int | None = None,
+) -> bytes:
+    """Optionally transcode raw PNG bytes to JPEG for low-bandwidth / anti-413 wire transport."""
+    low = (fmt or "png").strip().lower()
+    if low not in ("jpg", "jpeg") or bytes(data[:3]) == b"\xff\xd8\xff":
+        return data
+    import io as _io
+
+    from PIL import Image
+
+    with Image.open(_io.BytesIO(data)) as pil_img:
+        rgb_img = pil_img.convert("RGB") if pil_img.mode != "RGB" else pil_img
+        buf = _io.BytesIO()
+        kw: dict[str, Any] = {"format": "JPEG", "quality": int(jpeg_quality), "optimize": False}
+        if jpeg_subsampling is not None:
+            kw["subsampling"] = int(jpeg_subsampling)
+        rgb_img.save(buf, **kw)
+        return buf.getvalue()
+
+
+def httpx_transport(api_key: str | None, *, enable_http2: bool = False) -> Transport:
     """The default transport: one ``httpx`` client, bearer auth, JSON in and out."""
 
     import httpx
@@ -238,17 +270,22 @@ def httpx_transport(api_key: str | None) -> Transport:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    clients: dict[str | None, httpx.Client] = {}
+    can_h2 = bool(enable_http2 and _h2_available())
+    clients: dict[tuple[str | None, bool], httpx.Client] = {}
 
     def _client_for(url: str) -> httpx.Client:
         pxy = _explicit_proxy_for(url)
-        cli = clients.get(pxy)
+        use_h2 = bool(can_h2 and url.lower().startswith("https://"))
+        key = (pxy, use_h2)
+        cli = clients.get(key)
         if cli is None:
             kwargs: dict[str, Any] = {"headers": headers, "timeout": None, "trust_env": True}
+            if use_h2:
+                kwargs["http2"] = True
             if pxy:
                 kwargs["proxy"] = pxy
             cli = httpx.Client(**kwargs)
-            clients[pxy] = cli
+            clients[key] = cli
         return cli
 
     def post(url: str, body: dict[str, Any], timeout_s: float) -> tuple[int, Any]:
@@ -483,6 +520,10 @@ def run_openai_agent(
     api_protocol: str | None = None,
     reasoning_effort: str | None = None,
     prompt_cache_key: str | None = None,
+    image_transport_format: str = "png",
+    jpeg_quality: int = 92,
+    jpeg_subsampling: int | None = None,
+    enable_http2: bool = False,
 ) -> dict[str, Any]:
     """Run one episode's agent loop; returns the ``generation`` record.
 
@@ -528,7 +569,9 @@ def run_openai_agent(
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
-    post = transport or httpx_transport(api_key)
+    post = transport or (
+        httpx_transport(api_key, enable_http2=True) if enable_http2 else httpx_transport(api_key)
+    )
     # The hosted API can reconstruct an append-only episode from its last completion.
     # Keep the full local transcript for recordings and recovery after a cache miss.
     mode = os.environ.get("PYRUA_REUSE_RESPONSES", "auto")
@@ -569,7 +612,18 @@ def run_openai_agent(
             )
 
     # 1. The prompt + the card images, as one user message.
-    card_images = [(Path(path).name, Path(path).read_bytes()) for path in image_paths]
+    card_images = [
+        (
+            Path(path).name,
+            _encode_wire_image(
+                Path(path).read_bytes(),
+                fmt=image_transport_format,
+                jpeg_quality=jpeg_quality,
+                jpeg_subsampling=jpeg_subsampling,
+            ),
+        )
+        for path in image_paths
+    ]
     transcript.add({"role": "user", "content": prompt_text}, card_images)
 
     totals = {"prompt": 0, "completion": 0, "cached": 0, "reasoning": 0}
@@ -959,8 +1013,14 @@ def run_openai_agent(
                 call_images: list[tuple[str, bytes]] = []
                 for position, data in enumerate(result.images):
                     label = names[position] if position < len(names) else f"image_{position}"
+                    wire_data = _encode_wire_image(
+                        data,
+                        fmt=image_transport_format,
+                        jpeg_quality=jpeg_quality,
+                        jpeg_subsampling=jpeg_subsampling,
+                    )
                     call_images.append(
-                        (f"{label}.png" if not label.endswith(".png") else label, data)
+                        (f"{label}.png" if not label.endswith(".png") else label, wire_data)
                     )
                 result_text = _tool_result_text(result)
                 results.append((result_text, call_images))
