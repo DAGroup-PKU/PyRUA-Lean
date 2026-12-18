@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyRUA-Daily · 2026-12-17 社区日报</title>
+<meta name="description" content="PyRUA-Skydive 与 PyRUA-Duplex 同日开源，通过逆向 WebRTC 15 Hz 协议与全双工 prefill/decode overlap 无需重训练即实现 2 至 3 倍加速与实时急停闭环；Linux 自研链路跑出 9 Hz 控制与 RoboDojo 六局五满分，PyRUA-Coder API">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261217.pdf" download>下载 PDF</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    <a href="#resources">精选资源 (1)</a>
+    <a href="#themes">核心讨论 (5)</a>
+    <a class="toc-sub" href="#theme-1">01 · PyRUA-Skydive 协议逆向</a><a class="toc-sub" href="#theme-2">02 · 全双工流式 Harness 范式与开</a><a class="toc-sub" href="#theme-3">03 · Linux 自研实时控制 Harne</a><a class="toc-sub" href="#theme-4">04 · PyRUA-Coder 跨本体部署条</a><a class="toc-sub" href="#theme-5">05 · 长程评测缺口、机械臂安全隐患与经验积</a>
+    <a href="#index">快速入口</a>
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="" href="../2026-12-18/">2026-12-18</a><a class="active" href="../2026-12-17/">2026-12-17</a><a class="" href="../2026-12-16/">2026-12-16</a><a class="" href="../2026-12-15/">2026-12-15</a><a class="" href="../2026-12-14/">2026-12-14</a><a class="" href="../2026-12-13/">2026-12-13</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
+
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">开源社区日报 · 第 20261217 期</div>
+      <h1>PyRUA 社区日报</h1>
+      <p class="sub">北京时间 12-16 06:00 至 12-17 06:00 前 · 一群 241 条，二群 92 条，纯文本 193 条，引用 41 条，图片 6 张</p>
+
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill" href="../2026-12-18/">2026-12-18</a><a class="issue-pill current" href="../2026-12-17/">2026-12-17</a><a class="issue-pill" href="../2026-12-16/">2026-12-16</a><a class="issue-pill" href="../2026-12-15/">2026-12-15</a><a class="issue-pill" href="../2026-12-14/">2026-12-14</a><a class="issue-pill" href="../2026-12-13/">2026-12-13</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
+
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261217.pdf" download>↓ 下载手机大字版 PDF</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">5</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">40</div><div class="metric-lbl">发言席位<br>（按群计）</div></div>
+        <div class="metric-card"><div class="metric-val">1</div><div class="metric-lbl">精选资源</div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="tldr">
+      <div class="tldr-card">
+        <div class="tldr-label">本日社区速览</div>
+        <p class="tldr-text">PyRUA-Skydive 与 PyRUA-Duplex 同日开源，通过逆向 WebRTC 15 Hz 协议与全双工 prefill/decode overlap 无需重训练即实现 2 至 3 倍加速与实时急停闭环；Linux 自研链路跑出 9 Hz 控制与 RoboDojo 六局五满分，PyRUA-Coder API 额度升至 10 万次降低 12GB 显存复现门槛。</p>
+      </div>
+    </section>
+
+    <section class="sec" id="resources">
+      <div class="sec-kicker">第一部分</div>
+      <h2>精选公开资源</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">关键论文</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">PyRUA-Coder 技术报告</a></h3><p class="res-body">PyRUA-Coder 27B 公开技术报告，介绍基于代码执行的 RUA 模型架构与训练细节，为本地部署与双工适配提供参考。</p><div class="res-url"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">https://arxiv.org/abs/2612.17172</a></div></article></div>
+    </section>
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">第二部分</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-17_01_topic_heat.png" alt="图 1 — 各议题引用的讨论消息数" loading="lazy"><figcaption>图 1 — 各议题引用的讨论消息数（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">PyRUA-Skydive 协议逆向开源与服务端响应瓶颈</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">协议逆向</span>PyRUA-Skydive 逆向原生协议直连 WebRTC 15 Hz 视频流与 SCTP 控制通道，脱离官方 Mac 客户端与硬件限制，单条 --runtime skydive 命令可跑多款仿真及真机。</li><li class="voice-item"><span class="speaker">初步实测</span>初步测试显示 Skydive 响应快但 decoding 未明显提速，推理能力有限且每轮输出单原语效果更佳；上下文窗口占用较快，协议内置多种 memory 机制仍需专门适配。</li><li class="voice-item"><span class="speaker">服务波动</span>实测调用 Skydive 一度严重阻塞，终端日志显示连接后约 400 秒仅返回两个动作，另有反馈触发 autoreview 后机械臂停滞，随后恢复，归因于服务端波动。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>协议逆向解除了官方客户端与硬件绑定，但上下文窗口消耗与服务端延迟波动仍是稳定复现的关键制约。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-17_02_community_voice.png" alt="图 2 — 双群消息分布" loading="lazy"><figcaption>图 2 — 双群消息分布（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">全双工流式 Harness 范式与开源生态爆发</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">双工原理</span>全双工流式架构通过交错 token 流与 prefill/decode overlap 打破阻塞式观察-思考-执行循环，支持在动作执行期间持续摄入视频帧与音频流并修正计划。</li><li class="voice-item"><span class="speaker">双工开源</span>PyRUA-Duplex 开源并原生适配基于 Qwen 27B 的 PyRUA-Coder 与 Astra API，无需重训练即可复用原有 action 工具，在 RoboDojo 上提速 2 至 3 倍且成功率略有提升。</li><li class="voice-item"><span class="speaker">闭环安全</span>全双工闭环支持运动中实时改指令、目标移位后重规划及人手闯入时立刻急停；探索反馈认为 duplex+overlap 更契合无长 CoT 的开源小模型或推理基建成熟的模型。</li><li class="voice-item"><span class="speaker">同期方案</span>同期开源的 RoboDive 同样采用全双工流式 Harness，将仿真任务从 Astra 直出的 45.15 秒缩至 6.61 秒实现 6.83× 加速，在 LIBERO 四大套件取得 82.5%（33/40）成功率。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>全双工 overlap 范式在不重训练模型的前提下显着压缩时延，将实时改指令与动态避障带入开源 RUA 主流。</div></article><article class="theme-card" id="theme-3"><div class="theme-head"><span class="theme-num">03</span><h3 class="theme-title">Linux 自研实时控制 Harness 的高频仿真突破</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">高频控制</span>在 Linux 与 RTX 5080 仿真环境下，基于 Astra 6.3 搭配自研 Harness 与 CUA 方案，灵巧手实时控制频率从 5.5 Hz 提升至 5.8 Hz 乃至 9 Hz，瓶颈已转向仿真与推理速度。</li><li class="voice-item"><span class="speaker">通信架构</span>为绕开 Skydive 仅支持 Mac 的限制，该方案在 Linux 下自研 acedive，通过 WebSocket 与 WebRTC 直播流优化底层通信，将 CUA 命令控制延迟压至毫秒级。</li><li class="voice-item"><span class="speaker">任务实测</span>在 RoboDojo 仿真实测中，该方案 7 分 42 秒完成六局并拿下五局满分，叠碗任务缩至 45 秒；面对自研 200 万行代码是否过重的质疑，回应称同时提供轻量 CLI。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>Linux 端自研 WebSocket/WebRTC 通信链路实现了 9 Hz 高频控制，表明系统瓶颈正从协议层转向仿真与推理吞吐。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-17_03_rhythm.png" alt="图 3 — 从截稿前一天到当日的讨论节奏" loading="lazy"><figcaption>图 3 — 从截稿前一天到当日的讨论节奏（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-4"><div class="theme-head"><span class="theme-num">04</span><h3 class="theme-title">PyRUA-Coder 跨本体部署条件与算力门槛</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">显存门槛</span>PyRUA-Coder API 免费额度由 1 万次升级至 10 万次，由于核心 27B 瓶颈模型可通过 API 远程调用，本地单张 4070 Ti（12GB 显存）即可满足仿真复现需求。</li><li class="voice-item"><span class="speaker">真机迁移</span>PyRUA-Coder 原生支持跨机械臂本体迁移，接入国产机械臂只需配置机械臂与夹爪 SDK 及相机输入，但必须提供深度图（depth）并完成相机内外参标定。</li><li class="voice-item"><span class="speaker">端侧部署</span>针对 Jetson 或国产算力盒子端侧部署，目前 27B 模型仅在 RTX 4090 完成本地部署验证，尚未实测其他端侧硬件，建议先通过 API 链路验证工业精密装配效果。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>远程 API 降低了仿真与端侧验证的显存门槛，而真机跨本体迁移的关键前置条件在于深度图接入与内外参标定。</div></article><article class="theme-card" id="theme-5"><div class="theme-head"><span class="theme-num">05</span><h3 class="theme-title">长程评测缺口、机械臂安全隐患与经验积累分歧</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">长程缺口</span>当前高频演示多集中于短程简单任务，LIBERO-Long 等长程能力少有实测，面对 30 分钟至 5 小时级别的超长程任务甚至缺乏对应 benchmark。</li><li class="voice-item"><span class="speaker">安全分歧</span>安全优先级存在分歧：一方认为任务未做好时过度强调 safety 会拖慢迭代且底层 SDK 限位会保护；另一方指出曾有方案为提速绕过底层限制损毁机械臂，高频闭环有望改善安全评测。</li><li class="voice-item"><span class="speaker">经验积累</span>关于同场景重复执行能否借经验积累提速，PyRUA-Coder 方面确认因训练数据未涵盖此类轨迹目前尚未支持并计划后续探索；自研方案则反馈叠碗已借优化缩至 45 秒。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>高频闭环解决了基础响应速度后，超长程基准缺失、速度与安全权衡及场景经验复用成为下一阶段核心议题。</div></article>
+    </section>
+
+    <section class="sec" id="index">
+      <div class="sec-kicker">第三部分</div>
+      <h2>快速入口与参与共建</h2>
+      <div class="res-list"><article class="res-card"><div class="res-meta"><span class="badge badge-pku">技术报告</span><span class="res-domain">arxiv.org</span></div><h3 class="res-title"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">PyRUA-Coder 技术报告</a></h3><p class="res-body">查阅 27B 模型架构与训练细节</p><div class="res-url"><a href="https://arxiv.org/abs/2612.17172" target="_blank" rel="noopener">https://arxiv.org/abs/2612.17172</a></div></article></div>
+    </section>
+
+    <footer class="site-footer">
+      <span>PyRUA 社区日报 · 北京大学 DAGroup 开源社区（每日北京时间 06:00 截稿）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
+<script>
+document.querySelectorAll('.fig-card img').forEach(function(img){
+  img.addEventListener('click', function(){
+    document.getElementById('lb-img').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+});
+</script>
+</body>
+</html>

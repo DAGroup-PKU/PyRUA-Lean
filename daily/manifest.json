@@ -36,6 +36,39 @@
       "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-18/PyRUA社区日报_20261218.pdf"
     },
     {
+      "day": "2026-12-17",
+      "window_start": "2026-12-16T06:00:00+08:00",
+      "window_end": "2026-12-17T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 241,
+        "pyrua-community-v2": 92
+      },
+      "text_count": 193,
+      "pdf_sha256": "c24a3c15b2bc0f43b8017e828fa84d889ef42b2d61cde90ce927a2cad4c2e24f",
+      "quality_passed": true,
+      "editorial_mode": "gemini",
+      "title": "PyRUA 社区日报 · 2026-12-17",
+      "tldr": "PyRUA-Skydive 与 PyRUA-Duplex 同日开源，通过逆向 WebRTC 15 Hz 协议与全双工 prefill/decode overlap 无需重训练即实现 2 至 3 倍加速与实时急停闭环；Linux 自研链路跑出 9 Hz 控制与 RoboDojo 六局五满分，PyRUA-Coder API 额度升至 10 万次降低 12GB 显存复现门槛。",
+      "theme_count": 5,
+      "member_count": 40,
+      "resource_count": 1,
+      "theme_titles": [
+        "PyRUA-Skydive 协议逆向开源与服务端响应瓶颈",
+        "全双工流式 Harness 范式与开源生态爆发",
+        "Linux 自研实时控制 Harness 的高频仿真突破",
+        "PyRUA-Coder 跨本体部署条件与算力门槛",
+        "长程评测缺口、机械臂安全隐患与经验积累分歧"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261217.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-17/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-17/PyRUA社区日报_20261217.pdf"
+    },
+    {
       "day": "2026-12-16",
       "window_start": "2026-12-15T06:00:00+08:00",
       "window_end": "2026-12-16T06:00:00+08:00",
