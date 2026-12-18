@@ -12,18 +12,20 @@
         "pyrua-community-v2": 40
       },
       "text_count": 169,
-      "pdf_sha256": "26478bf64170388bccaceb7cb5c1e6242589c973336cf351e47f134b33f716d9",
+      "pdf_sha256": "adecbf217a99da1957318a7bc6a10373d7b1028ea6d828cb5f917c7c3c8a86e4",
       "quality_passed": true,
       "editorial_mode": "gemini",
       "title": "PyRUA 社区日报 · 2026-12-18",
-      "tldr": "围绕Harness与PyRUA接口、RUA部署及DeepSeek适配存在讨论与追问，Coder开源预告、实时交互异议及视频加速评测与推理延迟争议均待固定条件复测。",
-      "theme_count": 3,
+      "tldr": "本期聚焦 PixVerse-Omni 借助 RBA 实现 90 秒 2K 多模态视频直出并登顶多榜，以及 Coder 10 万次 API 开放与 4090 端侧实测；同时梳理了 VLA 与 RUA 解耦之争、低功耗端侧算力边界，以及具身赛道向硬件本体与高质量数据清洗收敛的趋势。",
+      "theme_count": 5,
       "member_count": 22,
       "resource_count": 2,
       "theme_titles": [
-        "Harness与RUA模型接口适配",
-        "Coder交互异议与RUA部署复现",
-        "视频控制加速评测与推理延迟争议"
+        "Coder 与 Harness 实时交互演示、接口适配及开放进度",
+        "PixVerse-Omni 发布：RBA 训推加速与长视频多模态生成",
+        "VLA 与 RUA 架构路线之争：解耦训练与 System 1 定位",
+        "端侧部署算力边界：4090、低功耗平台与框架依赖",
+        "具身行业商业化与底层护城河：硬件本体与数据清洗"
       ],
       "pdf_filename": "PyRUA社区日报_20261218.pdf",
       "groups": [
