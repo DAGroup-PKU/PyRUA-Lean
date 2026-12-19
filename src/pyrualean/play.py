@@ -535,9 +535,20 @@ def build_parser(robot: str, prog: str = "python -m pyrualean.play") -> tuple[ar
     )
     dgroup.add_argument(
         "--duplex-profile",
-        choices=("auto", "default", "static_eval", "astra_eval", "astra_static"),
+        choices=(
+            "auto",
+            "default",
+            "static_eval",
+            "astra_eval",
+            "astra_static",
+            "hosted_api",
+            "hosted_api_static",
+        ),
         default=os.environ.get("PYRUALEAN_PROFILE") or "auto",
-        help="DuplexConfig preset ('auto' picks astra_eval for --api-protocol openai_tools, default otherwise)",
+        help=(
+            "DuplexConfig preset ('auto' picks astra_eval for --api-protocol openai_tools, "
+            "hosted_api for pyrua-coder-api.pku-dagroup.com, default otherwise)"
+        ),
     )
     dgroup.add_argument("--image-format", choices=("auto", "png", "jpeg"), default="auto")
     dgroup.add_argument("--no-stream-exec", action="store_true", help="ablation: disable streaming exec")
@@ -650,11 +661,21 @@ def episode_options(args: argparse.Namespace, robot: str, host: Any) -> dict[str
     voice_stream = None
     if duplex:
         from .skydive.config import DuplexConfig
+        from .skydive.duplex_runtime import is_hosted_pyrua_api
 
         api_protocol = str(getattr(args, "api_protocol", "qwen") or "qwen").strip().lower()
         req_profile = str(getattr(args, "duplex_profile", "auto") or "auto").strip().lower()
+        base_url_arg = str(getattr(args, "base_url", "") or "")
         is_auto_astra = req_profile == "auto" and api_protocol == "openai_tools"
-        eff_profile = "astra_eval" if is_auto_astra else ("" if req_profile in ("auto", "default") else req_profile)
+        is_auto_hosted = req_profile == "auto" and (not is_auto_astra) and is_hosted_pyrua_api(base_url_arg)
+        if is_auto_astra:
+            eff_profile = "astra_eval"
+        elif is_auto_hosted:
+            eff_profile = "hosted_api"
+        elif req_profile in ("auto", "default"):
+            eff_profile = ""
+        else:
+            eff_profile = req_profile
 
         no_reflex = bool(getattr(args, "no_reflex", False))
         s3_preset = bool(getattr(args, "duplex_s3", False))

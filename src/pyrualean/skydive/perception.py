@@ -47,7 +47,18 @@ def encode_image_fast(
         raw = bytes(image)
         if raw.startswith(b"\xff\xd8\xff"):
             return raw, "image/jpeg"
-        return raw, "image/png"
+        if fmt.lower() not in ("jpg", "jpeg"):
+            return raw, "image/png"
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as pil_src:
+            pil_img = pil_src.convert("RGB") if pil_src.mode != "RGB" else pil_src
+            buf = io.BytesIO()
+            save_kw: dict[str, Any] = {"format": "JPEG", "quality": int(jpeg_quality), "optimize": True}
+            if jpeg_subsampling is not None:
+                save_kw["subsampling"] = int(jpeg_subsampling)
+            pil_img.save(buf, **save_kw)
+            return buf.getvalue(), "image/jpeg"
     from PIL import Image
 
     if hasattr(image, "save") and hasattr(image, "mode"):
@@ -59,7 +70,7 @@ def encode_image_fast(
         pil_img = Image.fromarray(arr)
     buf = io.BytesIO()
     if fmt.lower() in ("jpg", "jpeg"):
-        save_kw: dict[str, Any] = {"format": "JPEG", "quality": int(jpeg_quality), "optimize": False}
+        save_kw = {"format": "JPEG", "quality": int(jpeg_quality), "optimize": True}
         if jpeg_subsampling is not None:
             save_kw["subsampling"] = int(jpeg_subsampling)
         pil_img.save(buf, **save_kw)

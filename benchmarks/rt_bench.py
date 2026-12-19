@@ -266,6 +266,10 @@ def make_duplex_config(mode: str):
             image_transport_format="jpeg",
             jpeg_quality=92,
         )
+    if mode in ("hosted_api", "pyrua_duplex_hosted_api"):
+        return DuplexConfig.for_hosted_api(static=False)
+    if mode in ("hosted_api_static", "pyrua_duplex_hosted_api_static"):
+        return DuplexConfig.for_hosted_api(static=True)
     if mode == "skydive_fastest":
         return DuplexConfig(
             profile_name="skydive_fastest",
@@ -574,7 +578,7 @@ def run_single_episode(
                 arm_toolkit,
                 model=model,
                 base_url=base_url,
-                api_key="local",
+                api_key=os.environ.get("PYRUA_CODER_API_KEY") or os.environ.get("OPENAI_API_KEY") or "local",
                 max_turns=max_turns,
                 budget_s=budget_s,
                 out_dir=out_dir,
@@ -591,7 +595,7 @@ def run_single_episode(
                 arm_toolkit,
                 model=model,
                 base_url=base_url,
-                api_key="local",
+                api_key=os.environ.get("PYRUA_CODER_API_KEY") or os.environ.get("OPENAI_API_KEY") or "local",
                 max_turns=max_turns,
                 budget_s=budget_s,
                 out_dir=out_dir,

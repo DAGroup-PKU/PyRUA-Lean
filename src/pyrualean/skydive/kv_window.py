@@ -40,12 +40,14 @@ def compact_old_vision_images(
     *,
     keep_recent_images: int = 4,
     keep_turn0_images: bool = True,
+    omit_placeholder: bool = True,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Demote older intermediate ``image_url`` parts to compact text placeholders.
+    """Demote older intermediate ``image_url`` parts to compact text placeholders (or drop cleanly).
 
     Returns ``(new_messages, num_demoted)``. Never mutates Turn 0 when
     ``keep_turn0_images=True``, preserving SGLang's Turn-0 RadixAttention prefix cache
-    (~7600 tokens) across compactions!
+    (~7600 tokens) across compactions! When ``omit_placeholder=False``, old ``image_url``
+    parts are removed cleanly without injecting text markers inside ``<tool_response>``.
     """
     # Collect positions of all intermediate images (msg_idx >= 1 if keep_turn0_images)
     start_msg = 1 if keep_turn0_images else 0
@@ -74,15 +76,16 @@ def compact_old_vision_images(
             if (mi, pi) in to_demote:
                 demoted += 1
                 changed = True
-                # Merge cleanly into preceding text part to keep content structure minimal
-                marker = "[earlier observation image omitted]"
-                if new_parts and new_parts[-1].get("type") == "text":
-                    new_parts[-1] = {
-                        "type": "text",
-                        "text": str(new_parts[-1].get("text", "")) + marker,
-                    }
-                else:
-                    new_parts.append({"type": "text", "text": marker})
+                if omit_placeholder:
+                    # Merge cleanly into preceding text part to keep content structure minimal
+                    marker = "[earlier observation image omitted]"
+                    if new_parts and new_parts[-1].get("type") == "text":
+                        new_parts[-1] = {
+                            "type": "text",
+                            "text": str(new_parts[-1].get("text", "")) + marker,
+                        }
+                    else:
+                        new_parts.append({"type": "text", "text": marker})
             else:
                 # Merge consecutive text parts if previous demotion made two adjacent texts
                 if (
@@ -116,11 +119,13 @@ class HysteresisVisionWindow:
         hi_images: int = 14,
         lo_images: int = 4,
         max_prompt_tokens: int = 48000,
+        omit_placeholder: bool = True,
     ) -> None:
         self.enabled = bool(enabled)
         self.hi_images = max(4, int(hi_images))
         self.lo_images = max(1, min(int(lo_images), self.hi_images - 2))
         self.max_prompt_tokens = int(max_prompt_tokens)
+        self.omit_placeholder = bool(omit_placeholder)
         self.compactions = 0
         self.total_demoted = 0
 
@@ -146,7 +151,10 @@ class HysteresisVisionWindow:
         if not self.would_compact(messages, last_prompt_tokens=last_prompt_tokens):
             return messages, False
         new_msgs, demoted = compact_old_vision_images(
-            messages, keep_recent_images=self.lo_images, keep_turn0_images=True
+            messages,
+            keep_recent_images=self.lo_images,
+            keep_turn0_images=True,
+            omit_placeholder=self.omit_placeholder,
         )
         if demoted > 0:
             self.compactions += 1

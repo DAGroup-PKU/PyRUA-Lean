@@ -1,0 +1,217 @@
+{
+  "total_episodes": 480,
+  "by_mode": {
+    "hosted_api": {
+      "base": {
+        "n": 0
+      },
+      "dynamic": {
+        "n": 240,
+        "sr": 0.6667,
+        "any_sr": 0.6667,
+        "triggered_rate": 0.9417,
+        "wall_s_mean": 71.6,
+        "wall_s_median": 41.92,
+        "ttfa_s_mean": 12.417,
+        "ttfa_s_median": 5.737,
+        "turns_mean": 11.88,
+        "steps_mean": 197.2,
+        "error_episodes": 0,
+        "input_tokens_sum": 39017437,
+        "cached_tokens_sum": 0,
+        "output_tokens_sum": 441117,
+        "reasoning_tokens_sum": 0,
+        "est_cost_usd_sum": null,
+        "est_cost_usd_mean": null
+      },
+      "paired_delta_sr": null
+    },
+    "release": {
+      "base": {
+        "n": 0
+      },
+      "dynamic": {
+        "n": 240,
+        "sr": 0.575,
+        "any_sr": 0.575,
+        "triggered_rate": 0.9083,
+        "wall_s_mean": 166.37,
+        "wall_s_median": 134.36,
+        "ttfa_s_mean": 33.899,
+        "ttfa_s_median": 18.352,
+        "turns_mean": 10.59,
+        "steps_mean": 179.2,
+        "error_episodes": 0,
+        "input_tokens_sum": 33529393,
+        "cached_tokens_sum": 0,
+        "output_tokens_sum": 399461,
+        "reasoning_tokens_sum": 0,
+        "est_cost_usd_sum": null,
+        "est_cost_usd_mean": null
+      },
+      "paired_delta_sr": null
+    }
+  },
+  "by_event": {
+    "camera_shift": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.7,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 82.98,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.7,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 161.36,
+        "triggered_rate": 0.9333
+      }
+    },
+    "distractor_burst": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.8,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 57.74,
+        "triggered_rate": 1.0
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.7333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 138.36,
+        "triggered_rate": 0.9333
+      }
+    },
+    "illumination_switch": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.7333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 71.32,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.8333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 108.51,
+        "triggered_rate": 0.9667
+      }
+    },
+    "obstacle_insertion": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.4333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 91.58,
+        "triggered_rate": 0.9667
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.5,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 188.02,
+        "triggered_rate": 0.8667
+      }
+    },
+    "receptacle_relocation": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.5,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 81.53,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.1,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 183.6,
+        "triggered_rate": 0.8667
+      }
+    },
+    "sensor_noise_onset": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.7333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 79.73,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.6333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 187.85,
+        "triggered_rate": 0.9
+      }
+    },
+    "target_relocation": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.7,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 64.13,
+        "triggered_rate": 0.9
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.3667,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 224.94,
+        "triggered_rate": 0.9
+      }
+    },
+    "visual_theme_switch": {
+      "hosted_api": {
+        "base_sr": null,
+        "dynamic_sr": 0.7333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 43.83,
+        "triggered_rate": 0.9333
+      },
+      "release": {
+        "base_sr": null,
+        "dynamic_sr": 0.7333,
+        "delta_sr": null,
+        "n_base": 0,
+        "n_dynamic": 30,
+        "dynamic_wall_s": 138.3,
+        "triggered_rate": 0.9
+      }
+    }
+  }
+}

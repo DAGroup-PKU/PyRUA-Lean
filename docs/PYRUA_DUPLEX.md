@@ -127,6 +127,40 @@ The RoboDojo configuration applies three forensic regression fixes identified ov
 | `libero_10` (long-horizon) | `5/5` / `5/5` | `25.81s` → **`19.36s`** | **`1.33×`** |
 | **ALL 4 Suites (20 Tasks)** | **`19/20 (95%)` / `19/20 (95%)`** | **`15.58s` → `12.56s`** (med `12.92s` → **`10.10s`**) | **`1.24×` mean / `1.28×` med** (`17/20` faster · TTFA **`1.68×`**) |
 
+### 3.5 Official Hosted API (`PyRUA-Coder-1.0`, 600 Paired Episodes)
+
+All 600 paired episodes ran against the public hosted endpoint `https://pyrua-coder-api.pku-dagroup.com/v1` (`model=PyRUA-Coder-1.0`, `360 s` budget, `0` error episodes, `0` HTTP 429) comparing **PyRUA Coder Harness** (`release`) against **PyRUA-Duplex (`hosted_api`)** (JPEG-85 4:2:0 + prefix-digest-anchored SSE `previous_response_id` delta upload + HTTP/1.1 Keep-Alive + hosted format-guard auto-tune + full-duplex reflexes). Raw archives: [`hosted_api_libero_max_240_pairs.jsonl`](benchmarks/hosted_api_libero_max_240_pairs.jsonl), [`hosted_api_libero_max_240_summary.json`](benchmarks/hosted_api_libero_max_240_summary.json), [`hosted_api_rt_bench_3seed_pairs.jsonl`](benchmarks/hosted_api_rt_bench_3seed_pairs.jsonl), [`hosted_api_rt_bench_3seed_summary.json`](benchmarks/hosted_api_rt_bench_3seed_summary.json).
+
+#### A. LIBERO-MAX Lite-PRO Dynamic · All 8 Events × 30 Cases (240 Pairs / 480 Episodes, `--episode-end evaluator`)
+
+| Event (`n=30` pairs each) | SR (Rel → **Duplex**) | Δ SR (exact McNemar `p`) | Med Wall (Rel → **Duplex**) | Wall Speedup | Med TTFA (Rel → **Duplex**) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `receptacle_relocation` | `10.0% (3/30)` → **`50.0% (15/30)`** | **`+40.0 pp`** (`0.00049`) | `169.35s → 39.51s` | **`4.29×`** | `17.66s → 5.24s` (`3.37×`) |
+| `target_relocation` | `36.7% (11/30)` → **`70.0% (21/30)`** | **`+33.3 pp`** (`0.00195`) | `229.77s → 45.64s` | **`5.04×`** | `22.66s → 6.06s` (`3.74×`) |
+| `sensor_noise_onset` | `63.3% (19/30)` → **`73.3% (22/30)`** | `+10.0 pp` (`0.453`) | `156.75s → 46.79s` | **`3.35×`** | `15.52s → 5.52s` (`2.81×`) |
+| `distractor_burst` | `73.3% (22/30)` → **`80.0% (24/30)`** | `+6.7 pp` (`0.727`) | `93.16s → 36.01s` | **`2.59×`** | `18.18s → 5.16s` (`3.52×`) |
+| `camera_shift` | `70.0% (21/30)` → `70.0% (21/30)` | `0.0 pp` (`1.00`) | `146.21s → 50.27s` | **`2.91×`** | `24.79s → 6.22s` (`3.99×`) |
+| `visual_theme_switch` | `73.3% (22/30)` → `73.3% (22/30)` | `0.0 pp` (`1.00`) | `82.03s → 29.12s` | **`2.82×`** | `18.53s → 5.63s` (`3.29×`) |
+| `obstacle_insertion` | `50.0% (15/30)` → `43.3% (13/30)` | `-6.7 pp` (`0.625`) | `150.18s → 77.63s` | **`1.93×`** | `18.28s → 5.94s` (`3.08×`) |
+| `illumination_switch` | `83.3% (25/30)` → `73.3% (22/30)` | `-10.0 pp` (`0.375`) | `79.06s → 27.68s` | **`2.86×`** | `16.07s → 6.19s` (`2.59×`) |
+| **ALL 8 Events (`240` pairs)** | **`57.5% (138)` → `66.7% (160)`** | **`+9.2 pp`** (`0.00456`) | **`134.36s → 41.92s`** | **`3.20×`** (`2.32×` mean) | **`18.33s → 5.75s` (`3.19×`)** |
+| *Zero-timeout subset (`n=198`)* | *`68.2% (135)` → `70.7% (140)`* | *`+2.5 pp` (`0.49`)* | *`107.81s → 39.42s`* | ***`2.74×`** (`2.11×` mean)* | *`175/198` (`88.4%`) faster* |
+
+Timeouts (`>=360 s`): `37` on Release (`8` zero-turn) vs. `7` on Duplex (`1` zero-turn). On the zero-timeout subset, `receptacle_relocation` stays **`+45.8 pp`** (`14/24` vs `3/24`, `p=0.00098`) and `target_relocation` stays **`+21.7 pp`** (`16/23` vs `11/23`, `p=0.0625`). Per-turn LLM wait dropped from `10.36 s` to **`3.24 s`** median (**`3.20×`**), with streaming overlap saving `2.17 s` median (`2.79 s` mean) per episode.
+
+#### B. RT-Bench · All 4 Suites × 5 Tasks × 3 Seeds (`40, 41, 42`; 60 Pairs / 120 Episodes, `temperature=0.6`)
+
+| Scenario (`n=15` pairs each) | SR (Rel → **Duplex**) | Med Wall (Rel → **Duplex**) | Med TTFA (Rel → **Duplex**) | Med React (Rel → **Duplex**) | Duplex TTFT / Safety & Waste |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `rt_moving_target` | `53.3% (8)` → **`100.0% (15)`** (`p=0.0156`) | `120.75s → 27.61s` (**`4.37×`**) | `12.65s → 4.25s` (**`2.98×`**) | `6.50s → 2.13s` (**`3.06×`**) | TTFT `1.41 s` · steps `210.1 → 156.1` |
+| `rt_redirect` | `73.3% (11)` → **`86.7% (13)`** | `90.20s → 43.64s` (**`2.07×`**) | `15.00s → 5.67s` (**`2.64×`**) | `8.63s → 3.10s` (**`2.79×`**, `n=12`) | TTFT `1.81 s` · wasted **`17.08 → 0.00`** |
+| `rt_safety_hazard` | `100.0% (15)` → **`100.0% (15)`** | `67.17s → 29.23s` (**`2.30×`**) | `15.41s → 5.67s` (**`2.72×`**) | *(pause-gated)* | TTFT `1.77 s` · violations **`12.20 → 0.00`** |
+| `rt_grasp_slip` | `93.3% (14)` → `86.7% (13)` | `95.19s → 67.59s` (**`1.41×`**) | `15.50s → 5.43s` (**`2.85×`**) | `9.54s → 3.54s` (**`2.69×`**) | TTFT `2.89 s` · wasted slip `11.00 → 7.20` |
+| **ALL 4 Suites (`60` pairs)** | **`80.0% (48)` → `93.3% (56)`** (`p=0.077`) | **`90.72s → 35.24s` (`2.57×`)** | **`14.85s → 5.36s` (`2.77×`)** | **`8.11s → 2.73s` (`2.97×`, `n=43`)** | **TTFT `1.77 s` · `51/60` (`85%`) faster** |
+| *Zero-timeout subset (`n=53`)* | *`88.7% (47)` → `94.3% (50)`* | ***`2.48×`** (`46/53` faster)* | *`53/53` completed* | *—* | *`rt_moving_target`: `13/13` vs `8/13`* |
+
+**Attribution**: On the public HTTPS API, the `2.5–3.2×` wall-clock / TTFA / reaction-latency speedup is jointly driven by client-side JPEG-85 4:2:0 upload compression + prefix-digest-anchored SSE `previous_response_id` delta upload + streaming overlap; the large dynamic SR gains on moving targets (`+46.7 pp`), receptacle relocation (`+40.0 pp`), target relocation (`+33.3 pp`), and zero wasted / zero hazard-violation steps come from PyRUA-Duplex's visual servo, instant stream preemption, and `ReleaseGate`.
+
 ### RT-Bench
 
 The archived run contains 60 pairs (120 completed episodes) across the four intervention scenarios with seeds 40, 41 and 42 (five tasks per scenario per seed). Task success uses the final LIBERO predicate at episode end.
@@ -163,7 +197,10 @@ python benchmarks/audit_rt.py runs/rt_bench > runs/rt_audit.jsonl
 
 ## 4. Environment Variables & CLI Flags
 
-- `--duplex` on `pyrualean play`: enables PyRUA-Duplex full-duplex runtime.
+- `--duplex` on `pyrualean play`: enables PyRUA-Duplex full-duplex runtime (auto-selects `hosted_api` for `pyrua-coder-api.pku-dagroup.com` and `astra_eval` for `--api-protocol openai_tools`).
+- `--duplex-profile` / `PYRUALEAN_PROFILE`: preset selector (`auto`, `default`, `static_eval`, `astra_eval`, `astra_static`, `hosted_api`, `hosted_api_static`).
+- `PYRUALEAN_RESPONSE_REUSE=1`: enables prefix-digest-anchored SSE `previous_response_id` delta upload with single-shot HTTP 400 fallback (enabled by default on `hosted_api`).
+- `PYRUALEAN_HOSTED_AUTO_TUNE=1`: enforces hosted format-guard compatibility (`disable prefill/1-cell`, drop-only KV compaction without placeholder text).
 - `PYRUALEAN_DUPLEX=1`: enables PyRUA-Duplex in the RoboDojo XPolicyLab adapter.
 - `PYRUALEAN_TRANSIT_CHUNK=16` / `PYRUALEAN_CARRY_CHUNK=12`: RoboDojo transit & carry micro-chunk sizes (`1` disables chunking).
 - `PYRUALEAN_LAZY_VISION=1`: enables per-camera lazy vision materialization during micro-chunked transit.

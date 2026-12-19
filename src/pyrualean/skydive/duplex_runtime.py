@@ -34,6 +34,8 @@ full-duplex loop:
 from __future__ import annotations
 
 import base64
+import dataclasses
+import hashlib
 import json
 import os
 import queue
@@ -44,6 +46,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from ..arms import ArmResult, ArmToolkit
 from ..harness import CODER_NUDGE_TEXT
@@ -117,7 +120,36 @@ StreamTransport = Callable[
 ]
 
 
-def _image_part_mime(data: bytes, mime: str = "image/png") -> dict[str, Any]:
+HOSTED_PYRUA_API_HOSTS = frozenset({"pyrua-coder-api.pku-dagroup.com"})
+
+
+def is_hosted_pyrua_api(url: str) -> bool:
+    """Return True if ``url`` targets the official hosted PyRUA-Coder public API."""
+    if not url:
+        return False
+    try:
+        host = (urlparse(url).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return host in HOSTED_PYRUA_API_HOSTS
+
+
+def _image_part_mime(
+    data: bytes,
+    mime: str = "image/png",
+    *,
+    image_transport_format: str = "png",
+    jpeg_quality: int = 92,
+    jpeg_subsampling: int | None = None,
+) -> dict[str, Any]:
+    want_jpeg = image_transport_format.lower() in ("jpg", "jpeg")
+    if want_jpeg and not data.startswith(b"\xff\xd8\xff"):
+        data, mime = encode_image_fast(
+            data,
+            fmt="jpeg",
+            jpeg_quality=jpeg_quality,
+            jpeg_subsampling=jpeg_subsampling,
+        )
     return {
         "type": "image_url",
         "image_url": {"url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")},
@@ -126,6 +158,60 @@ def _image_part_mime(data: bytes, mime: str = "image/png") -> dict[str, Any]:
 
 def _mime_of(data: bytes) -> str:
     return "image/jpeg" if data.startswith(b"\xff\xd8\xff") else "image/png"
+
+
+@dataclass(frozen=True)
+class _ResponseAnchor:
+    """Verified server-side conversation prefix anchor for SSE ``previous_response_id`` reuse."""
+
+    response_id: str
+    n_msgs: int
+    prefix_digest: bytes
+
+
+def _messages_prefix_digest(messages: list[dict[str, Any]]) -> bytes:
+    """Deterministic SHA-256 digest of a message list prefix for anchor validation."""
+    h = hashlib.sha256()
+    h.update(f"n={len(messages)};".encode("ascii"))
+    for msg in messages:
+        h.update(str(msg.get("role", "")).encode("utf-8", "surrogatepass"))
+        h.update(b"\x00")
+        content = msg.get("content")
+        if isinstance(content, str):
+            h.update(b"S")
+            h.update(content.encode("utf-8", "surrogatepass"))
+        elif isinstance(content, list):
+            h.update(f"L{len(content)}:".encode("ascii"))
+            for part in content:
+                if isinstance(part, dict):
+                    ptype = str(part.get("type", ""))
+                    h.update(ptype.encode("utf-8", "surrogatepass"))
+                    h.update(b"\x01")
+                    if ptype == "text":
+                        h.update(str(part.get("text", "")).encode("utf-8", "surrogatepass"))
+                    elif ptype == "image_url":
+                        iu = part.get("image_url")
+                        url = iu.get("url", "") if isinstance(iu, dict) else str(iu)
+                        h.update(str(url).encode("utf-8", "surrogatepass"))
+                        if isinstance(iu, dict) and "content_hash" in iu:
+                            h.update(b"\x07")
+                            h.update(str(iu["content_hash"]).encode("utf-8", "surrogatepass"))
+                    else:
+                        h.update(repr(part).encode("utf-8", "surrogatepass"))
+                else:
+                    h.update(repr(part).encode("utf-8", "surrogatepass"))
+                h.update(b"\x02")
+        else:
+            h.update(b"O")
+            h.update(repr(content).encode("utf-8", "surrogatepass"))
+        extra_keys = sorted(k for k in msg.keys() if k not in ("role", "content"))
+        for k in extra_keys:
+            h.update(b"\x04")
+            h.update(str(k).encode("utf-8", "surrogatepass"))
+            h.update(b"=")
+            h.update(repr(msg[k]).encode("utf-8", "surrogatepass"))
+        h.update(b"\x03")
+    return h.digest()
 
 
 @dataclass
@@ -200,13 +286,33 @@ def _capture_lookahead_image(
 class _DuplexTranscript:
     """Append-only live transcript with hysteresis vision compaction & file recordings."""
 
-    def __init__(self, out_dir: Path, kv_window: HysteresisVisionWindow) -> None:
+    def __init__(
+        self,
+        out_dir: Path,
+        kv_window: HysteresisVisionWindow,
+        *,
+        image_transport_format: str = "png",
+        jpeg_quality: int = 92,
+        jpeg_subsampling: int | None = None,
+    ) -> None:
         self.messages: list[dict[str, Any]] = []
         self.recorded: list[dict[str, Any]] = []
         self.images_dir = out_dir / "images"
         self.images_dir.mkdir(parents=True, exist_ok=True)
         self._image_index = 0
         self._kv_window = kv_window
+        self._image_transport_format = str(image_transport_format or "png")
+        self._jpeg_quality = int(jpeg_quality)
+        self._jpeg_subsampling = jpeg_subsampling
+
+    def _make_image_part(self, data: bytes) -> dict[str, Any]:
+        return _image_part_mime(
+            data,
+            _mime_of(data),
+            image_transport_format=self._image_transport_format,
+            jpeg_quality=self._jpeg_quality,
+            jpeg_subsampling=self._jpeg_subsampling,
+        )
 
     def _save_image(self, data: bytes, name: str) -> str:
         self._image_index += 1
@@ -232,7 +338,7 @@ class _DuplexTranscript:
                 parts_sent.extend(text)
                 parts_recorded.extend(text)
             for name, data in images:
-                parts_sent.append(_image_part_mime(data, _mime_of(data)))
+                parts_sent.append(self._make_image_part(data))
                 parts_recorded.append(
                     {"type": "image_ref", "image_ref": self._save_image(data, name)}
                 )
@@ -242,7 +348,7 @@ class _DuplexTranscript:
         self.recorded.append(recorded)
 
     def add_observation(self, results: list[tuple[str, list[tuple[str, bytes]]]]) -> None:
-        sent = observation_parts(results, lambda img: _image_part_mime(img[1], _mime_of(img[1])))
+        sent = observation_parts(results, lambda img: self._make_image_part(img[1]))
         recorded = observation_parts(
             results,
             lambda img: {"type": "image_ref", "image_ref": self._save_image(img[1], img[0])},
@@ -290,7 +396,11 @@ def httpx_stream_transport(
     """Persistent keep-alive SSE streaming transport with instant mid-stream HTTP abort."""
     import httpx
 
-    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+        "User-Agent": "pyrua-duplex/1.0",
+    }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     limits = httpx.Limits(
@@ -346,52 +456,133 @@ def httpx_stream_transport(
                 cm.__exit__(None, None, None)
             return code, payload
 
-        def _iter() -> Iterator[dict[str, Any]]:
-            try:
-                for line in response.iter_lines():
-                    if abort_event.is_set():
-                        # Instant HTTP stream close: stop GPU decode of remaining tokens!
-                        return
-                    if not line:
-                        continue
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        return
-                    try:
-                        chunk = json.loads(data_str)
-                    except ValueError:
-                        continue
-                    delta_text = ""
-                    ct = ""
-                    rc = ""
-                    tc_deltas = None
-                    finish_reason = None
-                    choices = chunk.get("choices") or []
-                    if choices:
-                        c0 = choices[0]
-                        delta = c0.get("delta") or {}
-                        # Handle both raw content and servers that emit reasoning_content / tool_calls
-                        rc = delta.get("reasoning_content") or delta.get("reasoning") or ""
-                        ct = delta.get("content") or ""
-                        delta_text = f"{rc}{ct}" if (rc or ct) else ""
-                        tc_deltas = delta.get("tool_calls")
-                        finish_reason = c0.get("finish_reason")
-                    yield {
-                        "delta": delta_text,
-                        "content": ct,
-                        "reasoning": rc,
-                        "tool_calls": tc_deltas,
-                        "finish_reason": finish_reason,
-                        "usage": chunk.get("usage"),
-                        "pyrua_timing": chunk.get("pyrua_timing"),
-                        "id": chunk.get("id"),
-                    }
-            finally:
-                cm.__exit__(None, None, None)
+        import socket as _socket
 
-        return 200, _iter()
+        is_http2 = str(getattr(response, "http_version", "") or "").upper().startswith("HTTP/2")
+        net_stream = response.extensions.get("network_stream")
+        raw_sock = None
+        if net_stream is not None and not is_http2:
+            try:
+                raw_sock = net_stream.get_extra_info("socket")
+            except Exception:  # noqa: BLE001
+                raw_sock = None
+
+        class _SSEStreamIterator:
+            """SSE iterator that enforces chunk integrity, drains EOF for keep-alive, and supports ``abort()``."""
+
+            def __init__(self) -> None:
+                self._closed = False
+                self._seen_done = False
+                self.seen_done = False
+                self.protocol_error: str | None = None
+                self.response_id: str | None = None
+                self.id_unstable = False
+                self.choice_count_invalid = False
+                self._lock = threading.Lock()
+                self._gen = self._iterate()
+
+            def __iter__(self) -> Iterator[dict[str, Any]]:
+                return self
+
+            def __next__(self) -> dict[str, Any]:
+                return next(self._gen)
+
+            def _iterate(self) -> Iterator[dict[str, Any]]:
+                seen_done = False
+                try:
+                    for line in response.iter_lines():
+                        if seen_done:
+                            # Drain trailing blank lines until EOF so httpcore returns socket to keep-alive pool.
+                            continue
+                        if abort_event.is_set():
+                            # Instant HTTP stream close: stop GPU decode of remaining tokens!
+                            return
+                        if not line:
+                            continue
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            with self._lock:
+                                self._seen_done = True
+                                self.seen_done = True
+                            seen_done = True
+                            continue
+                        try:
+                            chunk = json.loads(data_str)
+                        except (ValueError, TypeError) as exc:
+                            self.protocol_error = f"malformed SSE JSON chunk: {exc}"
+                            raise RuntimeError(self.protocol_error) from exc
+                        if not isinstance(chunk, dict):
+                            self.protocol_error = f"non-object SSE chunk: {type(chunk).__name__}"
+                            raise RuntimeError(self.protocol_error)
+                        if chunk.get("error") is not None:
+                            self.protocol_error = f"SSE stream error: {chunk.get('error')}"
+                            raise RuntimeError(self.protocol_error)
+                        cid = chunk.get("id")
+                        if isinstance(cid, str) and cid:
+                            if self.response_id is None:
+                                self.response_id = cid
+                            elif cid != self.response_id:
+                                self.id_unstable = True
+                        delta_text = ""
+                        ct = ""
+                        rc = ""
+                        tc_deltas = None
+                        finish_reason = None
+                        choices = chunk.get("choices") or []
+                        if len(choices) > 1:
+                            self.choice_count_invalid = True
+                        if choices:
+                            c0 = choices[0]
+                            delta = c0.get("delta") or {}
+                            # Handle both raw content and servers that emit reasoning_content / tool_calls
+                            rc = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                            ct = delta.get("content") or ""
+                            delta_text = f"{rc}{ct}" if (rc or ct) else ""
+                            tc_deltas = delta.get("tool_calls")
+                            finish_reason = c0.get("finish_reason")
+                        yield {
+                            "delta": delta_text,
+                            "content": ct,
+                            "reasoning": rc,
+                            "tool_calls": tc_deltas,
+                            "finish_reason": finish_reason,
+                            "usage": chunk.get("usage"),
+                            "pyrua_timing": chunk.get("pyrua_timing"),
+                            "id": cid,
+                        }
+                finally:
+                    self.close()
+
+            def abort(self) -> None:
+                """Signal abort and immediately shut down an in-flight HTTP/1.x socket to unblock ``iter_lines()``."""
+                abort_event.set()
+                should_shutdown = False
+                with self._lock:
+                    if self._closed:
+                        return
+                    # Never shut down once [DONE] was observed: httpcore may already be returning
+                    # the socket to its keep-alive pool at EOF. Never shut down shared HTTP/2 sockets.
+                    should_shutdown = (not self._seen_done) and (not is_http2)
+                    self._closed = True
+                if should_shutdown and raw_sock is not None:
+                    try:
+                        raw_sock.shutdown(_socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+            def close(self) -> None:
+                with self._lock:
+                    if self._closed:
+                        return
+                    self._closed = True
+                try:
+                    cm.__exit__(None, None, None)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        return 200, _SSEStreamIterator()
 
     return post_stream
 
@@ -452,6 +643,33 @@ def run_skydive_duplex_agent(
     )
 
     cfg = duplex_config or DuplexConfig()
+    hosted_api = is_hosted_pyrua_api(base_url)
+    if hosted_api and cfg.hosted_api_auto_tune:
+        auto_updates: dict[str, Any] = {}
+        if cfg.enable_assistant_prefill:
+            auto_updates["enable_assistant_prefill"] = False
+        if cfg.enable_1cell_streaming:
+            auto_updates["enable_1cell_streaming"] = False
+        if cfg.kv_vision_omit_placeholder:
+            auto_updates["kv_vision_omit_placeholder"] = False
+        if cfg.kv_vision_hi < 48:
+            auto_updates["kv_vision_hi"] = 48
+        if auto_updates:
+            cfg = dataclasses.replace(cfg, **auto_updates)
+
+    # Resolve stateful SSE previous_response_id reuse (disabled if incompatible flags/modes are active).
+    want_reuse = hosted_api if cfg.enable_response_reuse is None else bool(cfg.enable_response_reuse)
+    extra_conflicts_reuse = bool(
+        extra_body
+        and ("previous_response_id" in extra_body or extra_body.get("store") is False)
+    )
+    reuse_responses = bool(
+        want_reuse
+        and not thinking
+        and not is_openai_tools
+        and not extra_conflicts_reuse
+    )
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     events_path = out_dir / "openai_events.jsonl"
@@ -532,6 +750,7 @@ def run_skydive_duplex_agent(
         hi_images=cfg.kv_vision_hi,
         lo_images=cfg.kv_vision_lo,
         max_prompt_tokens=cfg.kv_max_prompt_tokens,
+        omit_placeholder=cfg.kv_vision_omit_placeholder,
     )
 
     # Install non-invasive Skydive hooks onto robo / toolkit / SAM3
@@ -603,7 +822,13 @@ def run_skydive_duplex_agent(
         on_timeout()
 
     tools = openai_tools(arm_toolkit.get_tools_spec())
-    transcript = _DuplexTranscript(out_dir, kv_window)
+    transcript = _DuplexTranscript(
+        out_dir,
+        kv_window,
+        image_transport_format=cfg.image_transport_format,
+        jpeg_quality=cfg.jpeg_quality,
+        jpeg_subsampling=cfg.jpeg_subsampling,
+    )
     started = time.perf_counter()
 
     def event(kind: str, **fields: Any) -> None:
@@ -790,17 +1015,22 @@ def run_skydive_duplex_agent(
         return body
 
     req_lock = threading.Lock()
+    reuse_anchor: _ResponseAnchor | None = None
 
     def _open_stream(
         body: dict[str, Any],
         abort_event: threading.Event,
         *,
         is_speculative: bool = False,
+        fallback_body: dict[str, Any] | None = None,
+        fallback_state: dict[str, bool] | None = None,
     ) -> tuple[Iterator[dict[str, Any]] | None, float]:
         """Open a streaming chat request with retries; returns ``(chunk_iter, t0)``."""
-        nonlocal requests
+        nonlocal requests, reuse_anchor
         attempt = 0
         limited = 0
+        active_body = body
+        did_reuse_fallback = False
         while True:
             attempt += 1
             left = remaining()
@@ -808,7 +1038,7 @@ def run_skydive_duplex_agent(
                 return None, time.perf_counter()
             t0 = time.perf_counter()
             try:
-                code, stream_or_err = post_stream(url, body, min(request_timeout_s, left), abort_event)
+                code, stream_or_err = post_stream(url, active_body, min(request_timeout_s, left), abort_event)
             except Exception as exc:  # noqa: BLE001
                 code, stream_or_err = 0, f"{type(exc).__name__}: {exc}"
             with req_lock:
@@ -819,6 +1049,30 @@ def run_skydive_duplex_agent(
             if is_speculative:
                 return None, t0
             latency = time.perf_counter() - t0
+            # Single-shot clean fallback if server evicted/rejected previous_response_id
+            if (
+                code == 400
+                and fallback_body is not None
+                and not did_reuse_fallback
+                and (
+                    _error_code(stream_or_err) == "previous_response_not_found"
+                    or "previous_response" in str(stream_or_err).lower()
+                )
+            ):
+                did_reuse_fallback = True
+                if fallback_state is not None:
+                    fallback_state["used_fallback"] = True
+                reuse_anchor = None
+                telemetry.reuse_fallback_count += 1
+                event(
+                    "reuse_fallback",
+                    status_code=code,
+                    latency_s=round(latency, 3),
+                    error=str(stream_or_err)[:500],
+                )
+                active_body = fallback_body
+                attempt -= 1
+                continue
             event(
                 "request",
                 attempt=attempt,
@@ -887,6 +1141,15 @@ def run_skydive_duplex_agent(
         def _producer() -> None:
             try:
                 for chunk in stream_iter:
+                    if chunk.get("error") is not None:
+                        meta["protocol_error"] = f"SSE stream error: {chunk.get('error')}"
+                        raise RuntimeError(meta["protocol_error"])
+                    cid = chunk.get("id")
+                    if isinstance(cid, str) and cid:
+                        if meta.get("response_id") is None:
+                            meta["response_id"] = cid
+                        elif cid != meta["response_id"]:
+                            meta["id_unstable"] = True
                     if abort_ev.is_set():
                         break
                     if openai_parser is not None:
@@ -952,6 +1215,27 @@ def run_skydive_duplex_agent(
                 if not abort_ev.is_set():
                     meta["error"] = f"{type(exc).__name__}: {exc}"
             finally:
+                # Harvest strict SSE stream integrity signals before closing
+                if hasattr(stream_iter, "seen_done"):
+                    meta["seen_done"] = bool(getattr(stream_iter, "seen_done", False))
+                else:
+                    meta["seen_done"] = bool(not abort_ev.is_set() and meta.get("error") is None)
+                iter_proto_err = getattr(stream_iter, "protocol_error", None)
+                if iter_proto_err is not None and meta.get("protocol_error") is None:
+                    meta["protocol_error"] = str(iter_proto_err)
+                if getattr(stream_iter, "id_unstable", False):
+                    meta["id_unstable"] = True
+                if getattr(stream_iter, "choice_count_invalid", False):
+                    meta["choice_count_invalid"] = True
+                iter_resp_id = getattr(stream_iter, "response_id", None)
+                if iter_resp_id and meta.get("response_id") is None:
+                    meta["response_id"] = str(iter_resp_id)
+                close_fn = getattr(stream_iter, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:  # noqa: BLE001
+                        pass
                 meta["stream_done_t"] = time.perf_counter()
                 done_ev.set()
                 out_q.put(None)  # sentinel
@@ -1222,20 +1506,66 @@ def run_skydive_duplex_agent(
     def _append_notice_to_last_user(
         notice_text: str, extra_imgs: list[tuple[str, bytes]]
     ) -> None:
-        """Append text (+ optional images) to the latest user message, preserving role alternation."""
+        """Append text (+ optional images) to the latest user message, preserving role alternation
+        and Qwen ``<tool_response>...</tool_response>`` wrapping when appending to an observation."""
         if is_openai_tools:
             transcript.add({"role": "user", "content": notice_text}, extra_imgs)
             return
         if transcript.messages and transcript.messages[-1].get("role") == "user":
+            # When appending to a Qwen <tool_response> observation, wrap the appended notice
+            # as a second <tool_response>...</tool_response> block so the message still starts
+            # with <tool_response> and ends with </tool_response> (required by Qwen template
+            # and hosted PyRUA-Coder API format guard).
             last_content = transcript.messages[-1]["content"]
+            last_is_tool_obs = len(transcript.messages) > 1
+            if last_is_tool_obs:
+                sent_extra = observation_parts(
+                    [(notice_text, extra_imgs)],
+                    lambda img: transcript._make_image_part(img[1]),
+                )
+                if sent_extra and sent_extra[0].get("type") == "text":
+                    sent_extra[0] = {
+                        "type": "text",
+                        "text": "\n" + str(sent_extra[0].get("text", "")),
+                    }
+                if isinstance(last_content, list):
+                    last_content.extend(sent_extra)
+                else:
+                    transcript.messages[-1]["content"] = [
+                        {"type": "text", "text": str(last_content)},
+                        *sent_extra,
+                    ]
+
+                rec_extra = observation_parts(
+                    [(notice_text, extra_imgs)],
+                    lambda img: {
+                        "type": "image_ref",
+                        "image_ref": transcript._save_image(img[1], img[0]),
+                    },
+                )
+                if rec_extra and rec_extra[0].get("type") == "text":
+                    rec_extra[0] = {
+                        "type": "text",
+                        "text": "\n" + str(rec_extra[0].get("text", "")),
+                    }
+                last_rec = transcript.recorded[-1]["content"]
+                if isinstance(last_rec, list):
+                    last_rec.extend(rec_extra)
+                else:
+                    transcript.recorded[-1]["content"] = [
+                        {"type": "text", "text": str(last_rec)},
+                        *rec_extra,
+                    ]
+                return
+
             if isinstance(last_content, list):
                 last_content.append({"type": "text", "text": "\n" + notice_text})
                 for _name, img_bytes in extra_imgs:
-                    last_content.append(_image_part_mime(img_bytes, _mime_of(img_bytes)))
+                    last_content.append(transcript._make_image_part(img_bytes))
             elif extra_imgs:
                 parts = [{"type": "text", "text": str(last_content) + "\n" + notice_text}]
                 for _name, img_bytes in extra_imgs:
-                    parts.append(_image_part_mime(img_bytes, _mime_of(img_bytes)))
+                    parts.append(transcript._make_image_part(img_bytes))
                 transcript.messages[-1]["content"] = parts
             else:
                 transcript.messages[-1]["content"] = str(last_content) + "\n" + notice_text
@@ -1370,6 +1700,8 @@ def run_skydive_duplex_agent(
             )
 
             openai_parser: OpenAIToolCallStreamParser | None = None
+            used_reuse_delta = False
+            assistant_prefix = ""
             if promoted_lookahead is not None:
                 spec_now = promoted_lookahead
                 promoted_lookahead = None
@@ -1396,9 +1728,44 @@ def run_skydive_duplex_agent(
                 )
                 just_preempted = False
                 turn_clock.used_prefill = bool(assistant_prefix)
-                body = _build_request_body(temp_override, assistant_prefix=assistant_prefix)
+                req_messages_snap = list(transcript.messages)
+                full_body = _build_request_body(
+                    temp_override,
+                    messages_override=req_messages_snap,
+                    assistant_prefix=assistant_prefix,
+                )
+                body = full_body
+                fallback_body: dict[str, Any] | None = None
+                fallback_state = {"used_fallback": False}
+                if reuse_responses and not assistant_prefix:
+                    full_body["store"] = True
+                    if (
+                        reuse_anchor is not None
+                        and len(req_messages_snap) == reuse_anchor.n_msgs + 1
+                        and req_messages_snap[-1].get("role") == "user"
+                        and _messages_prefix_digest(req_messages_snap[: reuse_anchor.n_msgs])
+                        == reuse_anchor.prefix_digest
+                    ):
+                        delta_body = _build_request_body(
+                            temp_override,
+                            messages_override=[req_messages_snap[-1]],
+                            assistant_prefix="",
+                        )
+                        delta_body.pop("tools", None)
+                        delta_body["previous_response_id"] = reuse_anchor.response_id
+                        delta_body["store"] = True
+                        body = delta_body
+                        fallback_body = full_body
+                        used_reuse_delta = True
                 abort_stream = threading.Event()
-                stream_iter, req_t0 = _open_stream(body, abort_stream)
+                stream_iter, req_t0 = _open_stream(
+                    body,
+                    abort_stream,
+                    fallback_body=fallback_body,
+                    fallback_state=fallback_state,
+                )
+                if fallback_state["used_fallback"]:
+                    used_reuse_delta = False
                 if stream_iter is None:
                     if over():
                         pass
@@ -1407,6 +1774,11 @@ def run_skydive_duplex_agent(
                     else:
                         status, returncode = "error", 2
                     break
+                if reuse_responses and not assistant_prefix:
+                    if used_reuse_delta:
+                        telemetry.reuse_delta_sent += 1
+                    else:
+                        telemetry.reuse_full_sent += 1
 
                 # Producer-Consumer streaming execution!
                 parser = StreamingToolCallParser(thinking=thinking) if not is_openai_tools else None
@@ -1423,6 +1795,11 @@ def run_skydive_duplex_agent(
                     "finish_reason": None,
                     "pyrua_timing": None,
                     "error": None,
+                    "protocol_error": None,
+                    "response_id": None,
+                    "seen_done": False,
+                    "id_unstable": False,
+                    "choice_count_invalid": False,
                     "stream_done_t": None,
                     "ttft_t": None,
                     "prefetch_errors": [],
@@ -1876,6 +2253,7 @@ def run_skydive_duplex_agent(
                 stream_aborted=stream_aborted,
                 used_lookahead=turn_clock.used_lookahead,
                 used_prefill=turn_clock.used_prefill,
+                used_reuse_delta=used_reuse_delta,
                 error=stream_meta["error"],
                 **({"timing": timing} if timing else {}),
             )
@@ -2050,8 +2428,10 @@ def run_skydive_duplex_agent(
                 raw_text = parser.raw_text
                 stream_completed_cleanly = (
                     stream_meta["finish_reason"] == "stop"
+                    and bool(stream_meta.get("seen_done", False))
                     and not parser.truncated
                     and stream_meta["error"] is None
+                    and stream_meta.get("protocol_error") is None
                     and bool(raw_text)
                 )
                 need_truncation = (
@@ -2094,6 +2474,32 @@ def run_skydive_duplex_agent(
                 transcript.recorded.append(recorded)
                 if visible:
                     last_text = visible
+
+                if reuse_responses:
+                    resp_id = stream_meta.get("response_id")
+                    can_commit_anchor = (
+                        bool(resp_id)
+                        and not assistant_prefix
+                        and not turn_clock.used_lookahead
+                        and bool(stream_meta.get("seen_done", False))
+                        and stream_meta.get("finish_reason") == "stop"
+                        and stream_meta.get("error") is None
+                        and stream_meta.get("protocol_error") is None
+                        and not stream_meta.get("id_unstable", False)
+                        and not stream_meta.get("choice_count_invalid", False)
+                        and not parser.truncated
+                        and committed_text == raw_text
+                        and (not stream_aborted or preserved_completed_prefix)
+                    )
+                    if can_commit_anchor:
+                        reuse_anchor = _ResponseAnchor(
+                            response_id=str(resp_id),
+                            n_msgs=len(transcript.messages),
+                            prefix_digest=_messages_prefix_digest(transcript.messages),
+                        )
+                        telemetry.reuse_commit_count += 1
+                    else:
+                        reuse_anchor = None
 
                 event(
                     "assistant",
@@ -2758,6 +3164,9 @@ def run_skydive_duplex_agent(
             "enable_cross_turn_lookahead": cfg.enable_cross_turn_lookahead,
             "enable_bilingual_steering": cfg.enable_bilingual_steering,
             "enable_continuous_session": cfg.enable_continuous_session,
+            "image_transport_format": cfg.image_transport_format,
+            "enable_response_reuse": reuse_responses,
+            "enable_http2": bool(cfg.enable_http2),
         },
     }
 

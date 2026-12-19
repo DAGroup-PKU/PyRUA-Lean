@@ -99,6 +99,7 @@ class DuplexConfig:
 
     # --- Prefix-cache-preserving sliding vision window (hysteresis epoch compaction) ---
     enable_kv_vision_window: bool = True
+    kv_vision_omit_placeholder: bool = True
     # High-water mark: compact only when total vision images in transcript exceed this
     kv_vision_hi: int = 48
     # Low-water mark: keep card images + this many most-recent observation images after compaction
@@ -123,6 +124,10 @@ class DuplexConfig:
     # --- HTTP / serving ---
     http_pool_connections: int = 4
     enable_http2: bool = False  # auto-negotiate HTTP/2 on https:// endpoints when h2 is installed
+    # Stateful SSE previous_response_id delta upload (None = auto: ON for hosted PyRUA-Coder API, OFF locally)
+    enable_response_reuse: bool | None = None
+    # Guard hosted PyRUA-Coder API against server-rejected extensions (KV placeholder rewrite, S3 prefill/1-cell)
+    hosted_api_auto_tune: bool = True
     warmup_on_start: bool = False
     # Optional extra tags recorded in result.json
     profile_name: str = "skydive_duplex_v1"
@@ -204,8 +209,52 @@ class DuplexConfig:
         return cls(**base)  # type: ignore[arg-type]
 
     @classmethod
+    def for_hosted_api(cls, *, static: bool = False, **overrides: object) -> DuplexConfig:
+        """Optimized profile for the hosted PyRUA-Coder public API (HTTPS behind Cloudflare).
+
+        Combines prefix-digest-anchored SSE ``previous_response_id`` delta upload, compact
+        JPEG-85 4:2:0 image transport, HTTP/1.1 Keep-Alive, and format-guard compliance
+        (disabling S3 prefill, 1-cell prompt append, and ``<tool_response>`` placeholder rewriting).
+        Pass ``static=True`` (``hosted_api_static``) for static benchmarks to disable motion/scene
+        reflexes while keeping streaming execution and SAM3 prefetch.
+        """
+        base: dict[str, object] = {
+            "profile_name": "hosted_api_static" if static else "hosted_api",
+            "image_transport_format": "jpeg",
+            "jpeg_quality": 85,
+            "jpeg_subsampling": 2,
+            "png_compress_level": 6,
+            "enable_response_reuse": True,
+            "hosted_api_auto_tune": True,
+            "enable_http2": False,
+            "enable_kv_vision_window": False,
+            "kv_vision_omit_placeholder": False,
+            "enable_1cell_streaming": False,
+            "enable_assistant_prefill": False,
+            "coalesce_pure_python_stmts": False,
+            "enable_cross_turn_lookahead": False,
+            "preserve_completed_prefix_on_preempt": True,
+            "enable_visual_hand_safety": False,
+            "enable_bilingual_steering": False,
+            "enable_continuous_session": False,
+            "enable_finish_visual_verify": False,
+            "warmup_on_start": False,
+        }
+        if static:
+            base.update(
+                {
+                    "enable_slip_reflex": False,
+                    "enable_stall_reflex": False,
+                    "enable_visual_servo_reflex": False,
+                    "enable_scene_change_preempt": False,
+                }
+            )
+        base.update(overrides)
+        return cls(**base)  # type: ignore[arg-type]
+
+    @classmethod
     def from_profile(cls, name: str, **overrides: object) -> DuplexConfig:
-        """Resolve a named DuplexConfig profile (``default``, ``static_eval``, ``astra_eval``, ``astra_static``)."""
+        """Resolve a named DuplexConfig profile (``default``, ``static_eval``, ``astra_eval``, ``astra_static``, ``hosted_api``, ``hosted_api_static``)."""
         key = (name or "").strip().lower().replace("-", "_")
         if key in ("", "default", "skydive_duplex_v1"):
             return cls(**overrides)  # type: ignore[arg-type]
@@ -215,9 +264,13 @@ class DuplexConfig:
             return cls.for_astra_eval(static=False, **overrides)
         if key in ("astra_static", "frontier_static", "openai_tools_static"):
             return cls.for_astra_eval(static=True, **overrides)
+        if key in ("hosted_api", "hosted", "public_api", "api"):
+            return cls.for_hosted_api(static=False, **overrides)
+        if key in ("hosted_api_static", "hosted_static", "api_static"):
+            return cls.for_hosted_api(static=True, **overrides)
         raise ValueError(
             f"Unknown DuplexConfig profile {name!r}; expected one of: "
-            "default, static_eval, astra_eval, astra_static"
+            "default, static_eval, astra_eval, astra_static, hosted_api, hosted_api_static"
         )
 
     @classmethod
@@ -266,6 +319,25 @@ class DuplexConfig:
             kwargs["enable_http2"] = True
         if _env_off("PYRUALEAN_HTTP2"):
             kwargs["enable_http2"] = False
+        raw_reuse = _os.environ.get("PYRUA_REUSE_RESPONSES", "").strip().lower()
+        if raw_reuse in ("1", "true", "yes"):
+            kwargs["enable_response_reuse"] = True
+        elif raw_reuse in ("0", "false", "no"):
+            kwargs["enable_response_reuse"] = False
+        elif raw_reuse == "auto":
+            kwargs["enable_response_reuse"] = None
+        if _env_on("PYRUALEAN_HOSTED_API_AUTO_TUNE"):
+            kwargs["hosted_api_auto_tune"] = True
+        if _env_off("PYRUALEAN_HOSTED_API_AUTO_TUNE"):
+            kwargs["hosted_api_auto_tune"] = False
+        if _env_on("PYRUALEAN_KV_VISION_WINDOW"):
+            kwargs["enable_kv_vision_window"] = True
+        if _env_off("PYRUALEAN_KV_VISION_WINDOW"):
+            kwargs["enable_kv_vision_window"] = False
+        if _env_on("PYRUALEAN_KV_VISION_OMIT_PLACEHOLDER"):
+            kwargs["kv_vision_omit_placeholder"] = True
+        if _env_off("PYRUALEAN_KV_VISION_OMIT_PLACEHOLDER"):
+            kwargs["kv_vision_omit_placeholder"] = False
         if _env_on("PYRUALEAN_PREEMPT_ON_GLOBAL_SHIFT"):
             kwargs["preempt_on_global_shift"] = True
         if _env_off("PYRUALEAN_PREEMPT_ON_GLOBAL_SHIFT"):
@@ -299,6 +371,7 @@ class DuplexConfig:
             ("PYRUALEAN_KV_VISION_HI", "kv_vision_hi"),
             ("PYRUALEAN_KV_VISION_LO", "kv_vision_lo"),
             ("PYRUALEAN_KV_MAX_PROMPT_TOKENS", "kv_max_prompt_tokens"),
+            ("PYRUALEAN_PNG_COMPRESS_LEVEL", "png_compress_level"),
         ):
             raw_val = _os.environ.get(env_key, "").strip()
             if raw_val:

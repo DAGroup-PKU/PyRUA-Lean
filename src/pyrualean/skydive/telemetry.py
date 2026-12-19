@@ -113,6 +113,10 @@ class SixClockTelemetry:
     lookahead_overlap_saved_s: float = 0.0
     continuous_tasks_completed: int = 0
     finish_verify_triggers: int = 0
+    reuse_delta_sent: int = 0
+    reuse_full_sent: int = 0
+    reuse_fallback_count: int = 0
+    reuse_commit_count: int = 0
     voice_summary: dict[str, Any] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -229,6 +233,10 @@ class SixClockTelemetry:
                 "lookahead_overlap_saved_s": round(self.lookahead_overlap_saved_s, 3),
                 "continuous_tasks_completed": self.continuous_tasks_completed,
                 "finish_verify_triggers": self.finish_verify_triggers,
+                "reuse_delta_sent": self.reuse_delta_sent,
+                "reuse_full_sent": self.reuse_full_sent,
+                "reuse_fallback_count": self.reuse_fallback_count,
+                "reuse_commit_count": self.reuse_commit_count,
                 **({"voice": self.voice_summary} if self.voice_summary is not None else {}),
                 "per_turn": [t.to_dict() for t in self.turns],
                 "reflex_events": list(self.reflex_events),

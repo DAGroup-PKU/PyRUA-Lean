@@ -32,6 +32,7 @@
 - **Mid-motion redirects.** Across 15 paired redirects, both harnesses solved **15/15**. After a goal change the old cell continued for a mean of 17.53 extra simulator steps with the turn-based harness and zero with Duplex (mean time to next tool call 2.303 s to 0.567 s).
 - **Zero privileged state for target poses.** The non-privileged target tracker estimates object motion from RGB-D and SAM3. The policy receives no simulator-provided target position, velocity or displacement vector. [Observation protocol](docs/PYRUA_DUPLEX.md#observations)
 - **Frontier LLM APIs (`gpt-6.3-astra`).** Native `--api-protocol openai_tools` support with automatic JPEG 92 (4:4:4) wire transport, HTTP/2 negotiation, and vision-window KV compaction (zero HTTP 413 failures). See paired results vs. **The original PyRUA-Lean Harness** below.
+- **Official Hosted API (`PyRUA-Coder-1.0`, 600 paired episodes).** Auto-enables `hosted_api` (JPEG-85 + prefix-digest-anchored SSE `previous_response_id` delta upload + full-duplex reflexes): **+9.2 pp** SR / **3.20×** faster on LIBERO-MAX (`n=240`), **+13.3 pp** SR / **2.57×** faster on RT-Bench (`n=60`), up to **+46.7 pp** SR / **5.04×** faster on real-time relocation & moving targets, and **2.8–3.2×** lower TTFA & reaction latency (`0` errors, `0` HTTP 429).
 
 [Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
 
@@ -155,6 +156,38 @@ LIBERO-MAX samples 30 cases per event type, with 1–12 cases per task. TTFA mea
 
 The RoboDojo finish check gives 78/100 and 79/100 across the ten core tasks (10/10 tasks faster in policy time). LIBERO-MAX and LIBERO-Long report paired complete runs with matched weights and layouts. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
 
+### Official Hosted API Results (`PyRUA-Coder-1.0`, 600 Paired Episodes)
+
+Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identical weights, tasks, seeds, and `360 s` budget (`0` errors, `0` HTTP 429). Overall: **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX (`240` pairs) and **+13.3 pp** SR / **2.57×** on RT-Bench (`60` pairs); real-time relocation & moving targets gain **+33.3 to +46.7 pp** SR and **4.29–5.04×** speed; TTFA and reaction latency drop **2.8–3.2×** (`1.77 s` median TTFT).
+
+<p align="center">
+  <img src="assets/duplex/hosted_coder_api_results.svg" width="100%" alt="PyRUA-Duplex vs. PyRUA Coder Harness on Official Hosted API (PyRUA-Coder-1.0)">
+</p>
+
+#### 1. Overall & Real-Time Dynamic Scenarios (SR + Completion Speed)
+
+| Benchmark / Dynamic Scenario | Pairs | PyRUA Coder Harness<br><sub>SR · Med Wall (Mean)</sub> | **PyRUA-Duplex (`hosted_api`)**<br><sub>SR · Med Wall (Mean)</sub> | Direct Gain |
+| :--- | ---: | ---: | ---: | ---: |
+| **LIBERO-MAX Dynamic** (all 8 events) | 240 | 57.5% (138/240) · 134.4 s (166.4 s) | **66.7% (160/240)** · **41.9 s** (71.6 s) | **+9.2 pp** (`p=0.0046`) · **3.20×** (2.32×) |
+| **RT-Bench** (all 4 suites · 3 seeds) | 60 | 80.0% (48/60) · 90.7 s (116.7 s) | **93.3% (56/60)** · **35.2 s** (67.6 s) | **+13.3 pp** (`p=0.077`) · **2.57×** (1.73×) |
+| **Target Relocation** (`LIBERO-MAX`) | 30 | 36.7% (11/30) · 229.8 s | **70.0% (21/30)** · **45.6 s** | **+33.3 pp** (`p=0.0020`) · **5.04×** |
+| **Receptacle Relocation** (`LIBERO-MAX`) | 30 | 10.0% (3/30) · 169.4 s | **50.0% (15/30)** · **39.5 s** | **+40.0 pp** (`p=0.0005`) · **4.29×** |
+| **Moving Target** (`RT-Bench`) | 15 | 53.3% (8/15) · 120.8 s | **100.0% (15/15)** · **27.6 s** | **+46.7 pp** (`p=0.0156`) · **4.37×** |
+| **Live Goal Redirect** (`RT-Bench`) | 15 | 73.3% (11/15) · 90.2 s · 17.1 wasted | **86.7% (13/15)** · **43.6 s** · **0 wasted** | **+13.3 pp** · **2.07×** · **0 wasted steps** |
+| **Safety Hazard** (`RT-Bench`) | 15 | 100.0% (15/15) · 67.2 s · 12.2 viol. | **100.0% (15/15)** · **29.2 s** · **0 viol.** | **2.30×** (`15/15` faster) · **0 violations** |
+
+#### 2. Latency & Responsiveness (TTFT · TTFA · Reaction Latency)
+
+| Metric (Median across paired episodes) | PyRUA Coder Harness | **PyRUA-Duplex (`hosted_api`)** | Speedup |
+| :--- | ---: | ---: | ---: |
+| **TTFT** (streaming first token, RT-Bench `n=60`) | *(turn-based blocking)* | **1.77 s** (`1.41 s` moving target) | Live streaming |
+| **Episode TTFA** · LIBERO-MAX (`n=231`) | 18.33 s (mean 33.90 s) | **5.75 s** (mean **12.54 s**) | **3.19×** (`90.5%` faster) |
+| **Episode TTFA** · RT-Bench (`n=59`) | 14.85 s | **5.36 s** (`4.25 s` moving target) | **2.77×** |
+| **Event Reaction Latency** · RT-Bench (`n=43`) | 8.11 s | **2.73 s** (`2.13 s` moving / `3.10 s` redirect) | **2.97×** |
+| **Per-Turn LLM Wait** · LIBERO-MAX (`n=240`) | 10.36 s / turn | **3.24 s / turn** (+2.17 s/ep overlap saved) | **3.20×** |
+
+<sub>Zero-timeout sensitivity: excluding pairs where either arm hit the 360 s cap gives LIBERO-MAX `n=198` (`70.7% vs 68.2%`, **2.74×** med wall; receptacle `58.3% vs 12.5%`, `p=0.0010`) and RT-Bench `n=53` (`94.3% vs 88.7%`, **2.48×** med wall). Speed gains come jointly from JPEG-85 + SSE `previous_response_id` delta upload + streaming overlap; dynamic SR and zero-wasted/zero-violation gains come from Duplex visual servo, instant preemption, and `ReleaseGate`. Full 8-event and 4-suite breakdowns: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) and [`docs/benchmarks/`](docs/benchmarks/).</sub>
+
 ### Frontier LLM API Results (`gpt-6.3-astra`)
 
 Paired evaluations comparing **PyRUA-Duplex** against **The original PyRUA-Lean Harness** under identical model, tools, and task layouts (`--api-protocol openai_tools`):
@@ -173,7 +206,7 @@ Paired evaluations comparing **PyRUA-Duplex** against **The original PyRUA-Lean 
 
 ## Quick Start
 
-[Set up LIBERO and start SAM3](docs/GETTING_STARTED.md#setup), then set `PYRUA_CODER_API_KEY` with your [PyRUA-Coder API key](https://pyrua-coder-api.pku-dagroup.com/).
+[Set up LIBERO and start SAM3](docs/GETTING_STARTED.md#setup), then set `PYRUA_CODER_API_KEY` with your [PyRUA-Coder API key](https://pyrua-coder-api.pku-dagroup.com/) (`--duplex` auto-enables `hosted_api` JPEG-85 + SSE `previous_response_id` delta upload; pass `--duplex-profile hosted_api_static` for static sweeps):
 
 ```bash
 source envs/libero/pyrua-libero.env

@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="490" viewBox="0 0 1140 490">
+<rect width="100%" height="100%" fill="#ffffff" rx="10"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
+<text x="24" y="34" font-size="18.5" font-weight="700" fill="#172333" letter-spacing="-0.3">PyRUA-Duplex vs. PyRUA Coder Harness — Official Hosted API (PyRUA-Coder-1.0)</text>
+<text x="24" y="55" font-size="12.5" fill="#4f6173">600 paired episodes (240 LIBERO-MAX + 60 RT-Bench) on pyrua-coder-api.pku-dagroup.com · 0 error episodes · 0 HTTP 429</text>
+<rect x="24" y="70" width="13" height="13" rx="3" fill="#6482a3"/>
+<text x="43" y="81" font-size="12.5" font-weight="500" fill="#172333">PyRUA Coder Harness</text>
+<rect x="206" y="70" width="13" height="13" rx="3" fill="#9d1d30"/>
+<text x="225" y="81" font-size="12.5" font-weight="650" fill="#9d1d30">PyRUA-Duplex+Coder (hosted_api)</text>
+<rect x="456" y="68" width="56" height="17" rx="8.5" fill="#e6f4f1"/>
+<text x="484" y="80" font-size="10.5" font-weight="700" fill="#0f766e" text-anchor="middle">Gain</text>
+<text x="520" y="81" font-size="12" fill="#4f6173">Paired improvement over PyRUA Coder Harness</text>
+<text x="204" y="114" font-size="13.5" font-weight="700" fill="#172333">Success Rate (%) ↑</text>
+<line x1="204.0" y1="126" x2="204.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="204.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">0</text>
+<line x1="284.0" y1="126" x2="284.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="284.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">50</text>
+<line x1="364.0" y1="126" x2="364.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="364.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">100</text>
+<text x="518" y="114" font-size="13.5" font-weight="700" fill="#172333">Median Wall Time (s) ↓</text>
+<line x1="518.0" y1="126" x2="518.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="518.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">0</text>
+<line x1="598.0" y1="126" x2="598.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="598.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">125</text>
+<line x1="678.0" y1="126" x2="678.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="678.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">250</text>
+<text x="832" y="114" font-size="13.5" font-weight="700" fill="#172333">Median TTFA (s) ↓</text>
+<line x1="832.0" y1="126" x2="832.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="832.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">0</text>
+<line x1="912.0" y1="126" x2="912.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="912.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">12.5</text>
+<line x1="992.0" y1="126" x2="992.0" y2="458" stroke="#e2e8f0" stroke-width="1"/>
+<text x="992.0" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">25</text>
+<text x="24" y="146" font-size="13.5" font-weight="650" fill="#172333">LIBERO-MAX Dynamic</text>
+<text x="24" y="163" font-size="11.2" fill="#64748b">240 pairs · 8 events</text>
+<rect x="204" y="132" width="92.0" height="15" rx="3" fill="#6482a3"/>
+<text x="302.0" y="143.5" font-size="11.2" fill="#475569">57.5%</text>
+<rect x="204" y="151" width="106.7" height="15" rx="3" fill="#9d1d30"/>
+<text x="316.7" y="162.5" font-size="11.2" font-weight="700" fill="#9d1d30">66.7%</text>
+<rect x="428" y="140" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="460.0" y="154" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">+9.2 pp</text>
+<rect x="518" y="132" width="86.0" height="15" rx="3" fill="#6482a3"/>
+<text x="610.0" y="143.5" font-size="11.2" fill="#475569">134.4s</text>
+<rect x="518" y="151" width="26.8" height="15" rx="3" fill="#9d1d30"/>
+<text x="550.8" y="162.5" font-size="11.2" font-weight="700" fill="#9d1d30">41.9s</text>
+<rect x="742" y="140" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="774.0" y="154" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">3.20×</text>
+<rect x="832" y="132" width="117.1" height="15" rx="3" fill="#6482a3"/>
+<text x="955.1" y="143.5" font-size="11.2" fill="#475569">18.3s</text>
+<rect x="832" y="151" width="37.1" height="15" rx="3" fill="#9d1d30"/>
+<text x="875.1" y="162.5" font-size="11.2" font-weight="700" fill="#9d1d30">5.8s</text>
+<rect x="1056" y="140" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="1088.0" y="154" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">3.19×</text>
+<line x1="24" y1="180" x2="1116" y2="180" stroke="#f1f5f9" stroke-width="1"/>
+<text x="24" y="202" font-size="13.5" font-weight="650" fill="#172333">Receptacle Reloc.</text>
+<text x="24" y="219" font-size="11.2" fill="#64748b">LIBERO-MAX · 30 pairs</text>
+<rect x="204" y="188" width="16.0" height="15" rx="3" fill="#6482a3"/>
+<text x="226.0" y="199.5" font-size="11.2" fill="#475569">10.0%</text>
+<rect x="204" y="207" width="80.0" height="15" rx="3" fill="#9d1d30"/>
+<text x="290.0" y="218.5" font-size="11.2" font-weight="700" fill="#9d1d30">50.0%</text>
+<rect x="428" y="196" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="460.0" y="210" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">+40.0 pp</text>
+<rect x="518" y="188" width="108.4" height="15" rx="3" fill="#6482a3"/>
+<text x="632.4" y="199.5" font-size="11.2" fill="#475569">169.4s</text>
+<rect x="518" y="207" width="25.3" height="15" rx="3" fill="#9d1d30"/>
+<text x="549.3" y="218.5" font-size="11.2" font-weight="700" fill="#9d1d30">39.5s</text>
+<rect x="742" y="196" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="774.0" y="210" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">4.29×</text>
+<rect x="832" y="188" width="113.3" height="15" rx="3" fill="#6482a3"/>
+<text x="951.3" y="199.5" font-size="11.2" fill="#475569">17.7s</text>
+<rect x="832" y="207" width="33.3" height="15" rx="3" fill="#9d1d30"/>
+<text x="871.3" y="218.5" font-size="11.2" font-weight="700" fill="#9d1d30">5.2s</text>
+<rect x="1056" y="196" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="1088.0" y="210" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">3.37×</text>
+<line x1="24" y1="236" x2="1116" y2="236" stroke="#f1f5f9" stroke-width="1"/>
+<text x="24" y="258" font-size="13.5" font-weight="650" fill="#172333">Target Relocation</text>
+<text x="24" y="275" font-size="11.2" fill="#64748b">LIBERO-MAX · 30 pairs</text>
+<rect x="204" y="244" width="58.7" height="15" rx="3" fill="#6482a3"/>
+<text x="268.7" y="255.5" font-size="11.2" fill="#475569">36.7%</text>
+<rect x="204" y="263" width="112.0" height="15" rx="3" fill="#9d1d30"/>
+<text x="322.0" y="274.5" font-size="11.2" font-weight="700" fill="#9d1d30">70.0%</text>
+<rect x="428" y="252" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="460.0" y="266" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">+33.3 pp</text>
+<rect x="518" y="244" width="147.1" height="15" rx="3" fill="#6482a3"/>
+<text x="671.1" y="255.5" font-size="11.2" fill="#475569">229.8s</text>
+<rect x="518" y="263" width="29.2" height="15" rx="3" fill="#9d1d30"/>
+<text x="553.2" y="274.5" font-size="11.2" font-weight="700" fill="#9d1d30">45.6s</text>
+<rect x="742" y="252" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="774.0" y="266" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">5.04×</text>
+<rect x="832" y="244" width="145.3" height="15" rx="3" fill="#6482a3"/>
+<text x="983.3" y="255.5" font-size="11.2" fill="#475569">22.7s</text>
+<rect x="832" y="263" width="39.0" height="15" rx="3" fill="#9d1d30"/>
+<text x="877.0" y="274.5" font-size="11.2" font-weight="700" fill="#9d1d30">6.1s</text>
+<rect x="1056" y="252" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="1088.0" y="266" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">3.74×</text>
+<line x1="24" y1="292" x2="1116" y2="292" stroke="#f1f5f9" stroke-width="1"/>
+<text x="24" y="314" font-size="13.5" font-weight="650" fill="#172333">RT-Bench (Overall)</text>
+<text x="24" y="331" font-size="11.2" fill="#64748b">60 pairs · 4 suites</text>
+<rect x="204" y="300" width="128.0" height="15" rx="3" fill="#6482a3"/>
+<text x="338.0" y="311.5" font-size="11.2" fill="#475569">80.0%</text>
+<rect x="204" y="319" width="149.3" height="15" rx="3" fill="#9d1d30"/>
+<text x="359.3" y="330.5" font-size="11.2" font-weight="700" fill="#9d1d30">93.3%</text>
+<rect x="428" y="308" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="460.0" y="322" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">+13.3 pp</text>
+<rect x="518" y="300" width="58.0" height="15" rx="3" fill="#6482a3"/>
+<text x="582.0" y="311.5" font-size="11.2" fill="#475569">90.7s</text>
+<rect x="518" y="319" width="22.5" height="15" rx="3" fill="#9d1d30"/>
+<text x="546.5" y="330.5" font-size="11.2" font-weight="700" fill="#9d1d30">35.2s</text>
+<rect x="742" y="308" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="774.0" y="322" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">2.57×</text>
+<rect x="832" y="300" width="95.4" height="15" rx="3" fill="#6482a3"/>
+<text x="933.4" y="311.5" font-size="11.2" fill="#475569">14.9s</text>
+<rect x="832" y="319" width="34.6" height="15" rx="3" fill="#9d1d30"/>
+<text x="872.6" y="330.5" font-size="11.2" font-weight="700" fill="#9d1d30">5.4s</text>
+<rect x="1056" y="308" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="1088.0" y="322" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">2.77×</text>
+<line x1="24" y1="348" x2="1116" y2="348" stroke="#f1f5f9" stroke-width="1"/>
+<text x="24" y="370" font-size="13.5" font-weight="650" fill="#172333">RT-Moving Target</text>
+<text x="24" y="387" font-size="11.2" fill="#64748b">RT-Bench · 15 pairs</text>
+<rect x="204" y="356" width="85.3" height="15" rx="3" fill="#6482a3"/>
+<text x="295.3" y="367.5" font-size="11.2" fill="#475569">53.3%</text>
+<rect x="204" y="375" width="160.0" height="15" rx="3" fill="#9d1d30"/>
+<text x="370.0" y="386.5" font-size="11.2" font-weight="700" fill="#9d1d30">100.0%</text>
+<rect x="428" y="364" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="460.0" y="378" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">+46.7 pp</text>
+<rect x="518" y="356" width="77.3" height="15" rx="3" fill="#6482a3"/>
+<text x="601.3" y="367.5" font-size="11.2" fill="#475569">120.8s</text>
+<rect x="518" y="375" width="17.7" height="15" rx="3" fill="#9d1d30"/>
+<text x="541.7" y="386.5" font-size="11.2" font-weight="700" fill="#9d1d30">27.6s</text>
+<rect x="742" y="364" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="774.0" y="378" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">4.37×</text>
+<rect x="832" y="356" width="81.3" height="15" rx="3" fill="#6482a3"/>
+<text x="919.3" y="367.5" font-size="11.2" fill="#475569">12.7s</text>
+<rect x="832" y="375" width="27.5" height="15" rx="3" fill="#9d1d30"/>
+<text x="865.5" y="386.5" font-size="11.2" font-weight="700" fill="#9d1d30">4.3s</text>
+<rect x="1056" y="364" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="1088.0" y="378" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">2.98×</text>
+<line x1="24" y1="404" x2="1116" y2="404" stroke="#f1f5f9" stroke-width="1"/>
+<text x="24" y="426" font-size="13.5" font-weight="650" fill="#172333">RT-Live Redirect</text>
+<text x="24" y="443" font-size="11.2" fill="#64748b">RT-Bench · 15 pairs</text>
+<rect x="204" y="412" width="117.3" height="15" rx="3" fill="#6482a3"/>
+<text x="327.3" y="423.5" font-size="11.2" fill="#475569">73.3%</text>
+<rect x="204" y="431" width="138.7" height="15" rx="3" fill="#9d1d30"/>
+<text x="348.7" y="442.5" font-size="11.2" font-weight="700" fill="#9d1d30">86.7%</text>
+<rect x="428" y="420" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="460.0" y="434" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">+13.3 pp</text>
+<rect x="518" y="412" width="57.7" height="15" rx="3" fill="#6482a3"/>
+<text x="581.7" y="423.5" font-size="11.2" fill="#475569">90.2s</text>
+<rect x="518" y="431" width="27.9" height="15" rx="3" fill="#9d1d30"/>
+<text x="551.9" y="442.5" font-size="11.2" font-weight="700" fill="#9d1d30">43.6s</text>
+<rect x="742" y="420" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="774.0" y="434" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">2.07×</text>
+<rect x="832" y="412" width="96.0" height="15" rx="3" fill="#6482a3"/>
+<text x="934.0" y="423.5" font-size="11.2" fill="#475569">15.0s</text>
+<rect x="832" y="431" width="36.5" height="15" rx="3" fill="#9d1d30"/>
+<text x="874.5" y="442.5" font-size="11.2" font-weight="700" fill="#9d1d30">5.7s</text>
+<rect x="1056" y="420" width="64" height="20" rx="10" fill="#e6f4f1"/>
+<text x="1088.0" y="434" font-size="10.8" font-weight="700" fill="#0f766e" text-anchor="middle">2.64×</text>
+</g></svg>

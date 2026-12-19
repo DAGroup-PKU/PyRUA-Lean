@@ -84,7 +84,11 @@ def main() -> int:
     request = urllib.request.Request(
         args.base_url.rstrip("/") + "/chat/completions",
         data=data,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {os.environ[args.api_key_env] if args.api_key_env else args.api_key}"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {os.environ[args.api_key_env] if args.api_key_env else args.api_key}",
+            "User-Agent": "pyrualean-check-server/1.0",
+        },
     )
     started = time.perf_counter()
     with urllib.request.urlopen(request, timeout=600) as response:  # noqa: S310 - a local server

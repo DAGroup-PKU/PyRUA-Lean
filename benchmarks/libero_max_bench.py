@@ -436,6 +436,7 @@ def run_single_episode(
             extra_opts["max_tokens"] = int(max_tokens)
         elif api_protocol == "openai_tools" and reasoning_effort in ("high", "xhigh"):
             extra_opts["max_tokens"] = 16384
+        api_key_val = os.environ.get("PYRUA_CODER_API_KEY") or os.environ.get("OPENAI_API_KEY", "local")
         if not is_duplex:
             generation = run_openai_agent(
                 prompt_text=prompt_text,
@@ -443,7 +444,7 @@ def run_single_episode(
                 arm_toolkit=arm_toolkit,
                 model=model,
                 base_url=base_url,
-                api_key=os.environ.get("OPENAI_API_KEY", "local"),
+                api_key=api_key_val,
                 max_turns=max_turns,
                 out_dir=out_dir,
                 budget_s=budget_s,
@@ -452,34 +453,46 @@ def run_single_episode(
                 **extra_opts,
             )
         else:
-            is_s3 = mode in ("pyrua_duplex_s3", "pyrua_duplex_s3_la")
-            is_s3_la = mode == "pyrua_duplex_s3_la"
-            dcfg = DuplexConfig(
-                enable_streaming_exec=True,
-                enable_stream_abort=True,
-                enable_speculative_prefetch=True,
-                enable_sam3_cache=True,
-                enable_async_step_io=True,
-                enable_steering_preemption=True,
-                enable_slip_reflex=True,
-                enable_stall_reflex=True,
-                enable_visual_servo_reflex=True,
-                enable_receptacle_visual_servo=True,
-                enable_scene_change_preempt=True,
-                enable_quality_gated_restore=True,
-                enable_1cell_streaming=is_s3,
-                enable_assistant_prefill=is_s3,
-                prefill_turn0_locate=False,
-                coalesce_pure_python_stmts=is_s3,
-                enable_cross_turn_lookahead=is_s3_la,
-                preserve_completed_prefix_on_preempt=is_s3,
-                enable_finish_visual_verify=(is_s3 or mode == "pyrua_duplex_verify"),
-                visual_servo_stride=4,
-                kv_vision_hi=64 if api_protocol == "openai_tools" else 48,
-                kv_vision_lo=16,
-                kv_max_prompt_tokens=200000 if api_protocol == "openai_tools" else 128000,
-                profile_name="pyrua_duplex_libero_max_s3" if is_s3 else "pyrua_duplex_libero_max",
-            )
+            if mode in ("hosted_api", "pyrua_duplex_hosted_api"):
+                dcfg = DuplexConfig.for_hosted_api(
+                    static=False,
+                    enable_receptacle_visual_servo=True,
+                    enable_quality_gated_restore=True,
+                    visual_servo_stride=4,
+                    kv_vision_hi=64 if api_protocol == "openai_tools" else 48,
+                    kv_vision_lo=16,
+                    kv_max_prompt_tokens=200000 if api_protocol == "openai_tools" else 128000,
+                    profile_name="hosted_api_libero_max",
+                )
+            else:
+                is_s3 = mode in ("pyrua_duplex_s3", "pyrua_duplex_s3_la")
+                is_s3_la = mode == "pyrua_duplex_s3_la"
+                dcfg = DuplexConfig(
+                    enable_streaming_exec=True,
+                    enable_stream_abort=True,
+                    enable_speculative_prefetch=True,
+                    enable_sam3_cache=True,
+                    enable_async_step_io=True,
+                    enable_steering_preemption=True,
+                    enable_slip_reflex=True,
+                    enable_stall_reflex=True,
+                    enable_visual_servo_reflex=True,
+                    enable_receptacle_visual_servo=True,
+                    enable_scene_change_preempt=True,
+                    enable_quality_gated_restore=True,
+                    enable_1cell_streaming=is_s3,
+                    enable_assistant_prefill=is_s3,
+                    prefill_turn0_locate=False,
+                    coalesce_pure_python_stmts=is_s3,
+                    enable_cross_turn_lookahead=is_s3_la,
+                    preserve_completed_prefix_on_preempt=is_s3,
+                    enable_finish_visual_verify=(is_s3 or mode == "pyrua_duplex_verify"),
+                    visual_servo_stride=4,
+                    kv_vision_hi=64 if api_protocol == "openai_tools" else 48,
+                    kv_vision_lo=16,
+                    kv_max_prompt_tokens=200000 if api_protocol == "openai_tools" else 128000,
+                    profile_name="pyrua_duplex_libero_max_s3" if is_s3 else "pyrua_duplex_libero_max",
+                )
             gate = ReleaseGate()
             steering = SteeringChannel(gate=gate)
             generation = run_skydive_duplex_agent(
@@ -488,7 +501,7 @@ def run_single_episode(
                 arm_toolkit=arm_toolkit,
                 model=model,
                 base_url=base_url,
-                api_key=os.environ.get("OPENAI_API_KEY", "local"),
+                api_key=api_key_val,
                 max_turns=max_turns,
                 out_dir=out_dir,
                 budget_s=budget_s,
@@ -633,6 +646,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "wall_s_mean": round(statistics.mean(walls), 2) if walls else None,
             "wall_s_median": round(statistics.median(walls), 2) if walls else None,
             "ttfa_s_mean": round(statistics.mean(ttfas), 3) if ttfas else None,
+            "ttfa_s_median": round(statistics.median(ttfas), 3) if ttfas else None,
             "turns_mean": round(statistics.mean(r["turns"] for r in sub), 2),
             "steps_mean": round(statistics.mean(r["env_steps"] for r in sub), 1),
             "error_episodes": err_eps,
@@ -708,9 +722,15 @@ def _run_worker_subproc(
     mode: str,
     out_dir: Path,
     args: argparse.Namespace,
+    *,
+    job_idx: int = 0,
 ) -> dict[str, Any]:
     """Run one episode in an isolated child process so MuJoCo EGL contexts stay 100% clean."""
     ep_dir = out_dir / "episodes" / f"{case_id}__{arm}__{mode}"
+    renders = [r.strip() for r in str(args.render).split(",") if r.strip()] or ["cpu"]
+    sam3s = [s.strip() for s in str(args.sam3_endpoint).split(",") if s.strip()] or [""]
+    chosen_render = renders[job_idx % len(renders)]
+    chosen_sam3 = sam3s[job_idx % len(sam3s)]
     cmd = [
         sys.executable,
         str(script_path),
@@ -733,9 +753,9 @@ def _run_worker_subproc(
         "--model",
         args.model,
         "--sam3-endpoint",
-        args.sam3_endpoint,
+        chosen_sam3,
         "--render",
-        args.render,
+        chosen_render,
         "--max-turns",
         str(args.max_turns),
         "--budget-s",
@@ -756,7 +776,23 @@ def _run_worker_subproc(
     if shards > 1 and not env.get("PYRUALEAN_PROMPT_CACHE_KEY"):
         shard_id = sum(ord(ch) for ch in case_id) % shards
         env["PYRUALEAN_PROMPT_CACHE_KEY"] = f"pyrua-lm-s{shard_id}"
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.budget_s + 90, env=env)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.budget_s + 90, env=env)
+    except subprocess.TimeoutExpired:
+        return {
+            "case_id": case_id,
+            "change_type": "unknown",
+            "arm": arm,
+            "mode": mode,
+            "success": False,
+            "any_solved": False,
+            "env_steps": 0,
+            "turns": 0,
+            "wall_s": float(args.budget_s),
+            "triggered": False,
+            "status": "worker_timeout",
+            "error": f"worker exceeded subprocess timeout ({args.budget_s + 90}s)",
+        }
     res_path = ep_dir / "lm_result.json"
     if proc.returncode == 0 and res_path.is_file():
         return json.loads(res_path.read_text(encoding="utf-8"))
@@ -918,12 +954,22 @@ def main() -> int:
     completed = 0
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = {
-            pool.submit(_run_worker_subproc, script_path, manifest_path, c["case_id"], arm, mode, out_dir, args): (
+            pool.submit(
+                _run_worker_subproc,
+                script_path,
+                manifest_path,
+                c["case_id"],
+                arm,
+                mode,
+                out_dir,
+                args,
+                job_idx=j_idx,
+            ): (
                 c,
                 arm,
                 mode,
             )
-            for c, arm, mode in jobs
+            for j_idx, (c, arm, mode) in enumerate(jobs)
         }
         for fut in as_completed(futs):
             c, arm, mode = futs[fut]
