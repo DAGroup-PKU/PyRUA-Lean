@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyRUA-Daily · 2026-12-20 社区日报</title>
+<meta name="description" content="本期聚焦两项机器人控制进展：一是 PyRUA-Coder 1.0 预告线上分享，披露 27B 模型基于残差上下文推理在 RoboTwin 2.0 达到 57.1% 零样本成功率及单卡 48GB RTX 4090 约 1 秒推理的实测数据；二是社区热议 144K（带先验 3.7K）参数卷积加残差 MLP 模型在 LIBE">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261220.pdf" download>下载 PDF</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    
+    <a href="#themes">核心讨论 (2)</a>
+    <a class="toc-sub" href="#theme-1">01 · PyRUA-Coder 1.0：代码</a><a class="toc-sub" href="#theme-2">02 · 极小参数卷积加残差 MLP 模型刷分</a>
+    
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="active" href="../2026-12-20/">2026-12-20</a><a class="" href="../2026-12-19/">2026-12-19</a><a class="" href="../2026-12-18/">2026-12-18</a><a class="" href="../2026-12-17/">2026-12-17</a><a class="" href="../2026-12-16/">2026-12-16</a><a class="" href="../2026-12-15/">2026-12-15</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
+
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">开源社区日报 · 第 20261220 期</div>
+      <h1>PyRUA 社区日报</h1>
+      <p class="sub">北京时间 12-19 06:00 至 12-20 06:00 前 · 一群 51 条，二群 14 条，纯文本 31 条，引用 7 条，图片 3 张</p>
+
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill current" href="../2026-12-20/">2026-12-20</a><a class="issue-pill" href="../2026-12-19/">2026-12-19</a><a class="issue-pill" href="../2026-12-18/">2026-12-18</a><a class="issue-pill" href="../2026-12-17/">2026-12-17</a><a class="issue-pill" href="../2026-12-16/">2026-12-16</a><a class="issue-pill" href="../2026-12-15/">2026-12-15</a><a class="issue-pill" href="../2026-12-14/">2026-12-14</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
+
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261220.pdf" download>↓ 下载手机大字版 PDF</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">2</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">12</div><div class="metric-lbl">发言席位<br>（按群计）</div></div>
+        <div class="metric-card"><div class="metric-val">0</div><div class="metric-lbl">精选资源</div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="tldr"><div class="tldr-card"><div class="tldr-label">本日社区速览</div><p class="tldr-text">本期聚焦两项机器人控制进展：一是 PyRUA-Coder 1.0 预告线上分享，披露 27B 模型基于残差上下文推理在 RoboTwin 2.0 达到 57.1% 零样本成功率及单卡 48GB RTX 4090 约 1 秒推理的实测数据；二是社区热议 144K（带先验 3.7K）参数卷积加残差 MLP 模型在 LIBERO 分布内达到 94% 成功率的实验，作者明确其无泛化预期并计划次日开源。</p></div></section>
+    
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">讨论</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-20_01_topic_heat.png" alt="图 1 — 各议题引用的讨论消息数" loading="lazy"><figcaption>图 1 — 各议题引用的讨论消息数（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">PyRUA-Coder 1.0：代码动作表示与残差上下文推理的实时零样本方案</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">动作表示与推理机制</span>社区预告次日举办 PyRUA-Coder 专题线上分享。根据预告海报，PyRUA-Coder 1.0 放弃逐步输出孤立末端位姿的做法，改用可执行代码直接表达空间关系、动作顺序和组合逻辑；对于代码未涵盖但后续决策仍需保留的关键信息，则通过简短的行内注释记录，该方法被称为残差上下文推理（RCR），将动作、推理和记忆统一在代码表示中。</li><li class="voice-item"><span class="speaker">仿真训练与零样本实测</span>该方法通过残差上下文蒸馏与多仿真强化学习，仅在仿真环境中训练一个 27B 参数的机器人智能体。海报公布的测试结果显示：在两个未见过的基准测试中，相比纯代码生成，加入 RCR 使零样本任务成功率分别提升 6.6 和 12.1 个百分点；在机器人构型未见过的 RoboTwin 2.0 基准上取得 57.1% 的成功率，达到主流 VLA 与世界动作模型最好成绩的 3.8 倍。</li><li class="voice-item"><span class="speaker">本地推理速度与真机迁移</span>在本地单张 48GB RTX 4090 显卡上，该 27B 模型每轮推理耗时约 1 秒，比直接控制机械臂的 GPT-6 Astra 快 24 倍。同一策略无需微调即可迁移至训练中从未见过的双臂真机，实现零样本实时操作。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>PyRUA-Coder 1.0 以可执行代码加行内注释的残差上下文推理替代孤立位姿输出，在单卡 48GB RTX 4090 上实现约 1 秒级本地推理与跨构型零样本迁移。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-20_02_community_voice.png" alt="图 2 — 双群消息分布" loading="lazy"><figcaption>图 2 — 双群消息分布（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">极小参数卷积加残差 MLP 模型刷分 LIBERO 的结构与泛化边界</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">模型结构与参数规模</span>社区分享了一项极小参数端到端模型在 LIBERO 基准上的实验结果：采用卷积加 2 层残差 MLP 结构、不依赖查询固定轨迹，仅 144K 参数即可完成 LIBERO 任务；引入先验信息的版本进一步压缩至 3.7K 参数，在 LIBERO 上达到 94% 的成功率。</li><li class="voice-item"><span class="speaker">开源计划与泛化边界</span>实验作者说明该项目偏向娱乐性质，计划次日开源代码，目前尚未在真机上测试但表示后续可以尝试。针对社区关注的泛化能力，作者明确指出不期待该极小模型具备泛化性，仅在 LIBERO 分布内表现可行，一旦更换指令措辞或场景布局预计就会失效。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>144K 及 3.7K 带先验的卷积加残差 MLP 模型可在 LIBERO 分布内取得高分，但作者明确其缺乏跨指令与跨布局泛化能力。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-20_03_rhythm.png" alt="图 3 — 从截稿前一天到当日的讨论节奏" loading="lazy"><figcaption>图 3 — 从截稿前一天到当日的讨论节奏（点击图表放大预览）</figcaption></figure>
+    </section>
+
+    
+
+    <footer class="site-footer">
+      <span>PyRUA 社区日报 · 北京大学 DAGroup 开源社区（每日北京时间 06:00 截稿）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
+<script>
+document.querySelectorAll('.fig-card img').forEach(function(img){
+  img.addEventListener('click', function(){
+    document.getElementById('lb-img').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+});
+</script>
+</body>
+</html>

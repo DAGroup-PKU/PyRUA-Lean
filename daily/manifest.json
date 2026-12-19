@@ -3,6 +3,36 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-20",
+      "window_start": "2026-12-19T06:00:00+08:00",
+      "window_end": "2026-12-20T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 51,
+        "pyrua-community-v2": 14
+      },
+      "text_count": 31,
+      "pdf_sha256": "3ca78f195e07f0ddeb01949f10145b3a7e11ca38869e84901b7751a34cafee8e",
+      "quality_passed": true,
+      "editorial_mode": "llm",
+      "title": "PyRUA 社区日报 · 2026-12-20",
+      "tldr": "本期聚焦两项机器人控制进展：一是 PyRUA-Coder 1.0 预告线上分享，披露 27B 模型基于残差上下文推理在 RoboTwin 2.0 达到 57.1% 零样本成功率及单卡 48GB RTX 4090 约 1 秒推理的实测数据；二是社区热议 144K（带先验 3.7K）参数卷积加残差 MLP 模型在 LIBERO 分布内达到 94% 成功率的实验，作者明确其无泛化预期并计划次日开源。",
+      "theme_count": 2,
+      "member_count": 12,
+      "resource_count": 0,
+      "theme_titles": [
+        "PyRUA-Coder 1.0：代码动作表示与残差上下文推理的实时零样本方案",
+        "极小参数卷积加残差 MLP 模型刷分 LIBERO 的结构与泛化边界"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261220.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-20/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-20/PyRUA社区日报_20261220.pdf"
+    },
+    {
       "day": "2026-12-19",
       "window_start": "2026-12-18T06:00:00+08:00",
       "window_end": "2026-12-19T06:00:00+08:00",
