@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1140" height="546" viewBox="0 0 1140 546">
 <rect width="100%" height="100%" fill="#ffffff" rx="10"/>
 <g font-family="Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
-<text x="24" y="34" font-size="18.5" font-weight="700" fill="#172333" letter-spacing="-0.3">PyRUA-Duplex vs. PyRUA Coder Harness — Official Hosted API (PyRUA-Coder-1.0)</text>
-<text x="24" y="55" font-size="12.5" fill="#4f6173">600 paired episodes (240 LIBERO-MAX + 60 RT-Bench) on pyrua-coder-api.pku-dagroup.com · 0 error episodes · 0 HTTP 429</text>
+<text x="24" y="34" font-size="18.5" font-weight="700" fill="#172333" letter-spacing="-0.3">PyRUA-Duplex vs. PyRUA Coder Harness — Official Coder API (PyRUA-Coder-1.0)</text>
+<text x="24" y="55" font-size="12.5" fill="#4f6173">600 paired episodes (240 LIBERO-MAX + 60 RT-Bench) on pyrua-coder-api.pku-dagroup.com</text>
 <rect x="24" y="70" width="13" height="13" rx="3" fill="#6482a3"/>
 <text x="43" y="81" font-size="12.5" font-weight="500" fill="#172333">PyRUA Coder Harness</text>
 <rect x="206" y="70" width="13" height="13" rx="3" fill="#9d1d30"/>

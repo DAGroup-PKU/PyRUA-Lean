@@ -155,12 +155,12 @@ LIBERO-MAX samples 30 cases per event type, with 1–12 cases per task. TTFA mea
 
 The RoboDojo finish check gives 78/100 and 79/100 across the ten core tasks (10/10 tasks faster in policy time). LIBERO-MAX and LIBERO-Long report paired complete runs with matched weights and layouts. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
 
-### Official Hosted API Results (`PyRUA-Coder-1.0`, 600 Paired Episodes)
+### Official Coder API (`PyRUA-Coder-1.0`) Results
 
-Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identical weights, tasks, seeds, and `360 s` budget (`0` errors, `0` HTTP 429). Overall: **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX (`p=0.0046`, `240` pairs) and **+13.3 pp** SR / **2.57×** on RT-Bench (`60` pairs); real-time relocation & moving targets gain **+33.3 to +46.7 pp** SR and **4.29–5.04×** speed; TTFA drops **2.8–3.2×**.
+Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identical weights, tasks, seeds, and `360 s` budget. Overall: **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX (`p=0.0046`, `240` pairs) and **+13.3 pp** SR / **2.57×** on RT-Bench (`60` pairs); real-time relocation & moving targets gain **+33.3 to +46.7 pp** SR and **4.29–5.04×** speed; TTFA drops **2.8–3.2×**.
 
 <p align="center">
-  <img src="assets/duplex/hosted_coder_api_results.svg" width="100%" alt="PyRUA-Duplex vs. PyRUA Coder Harness on Official Hosted API (PyRUA-Coder-1.0)">
+  <img src="assets/duplex/hosted_coder_api_results.svg" width="100%" alt="PyRUA-Duplex vs. PyRUA Coder Harness on Official Coder API (PyRUA-Coder-1.0)">
 </p>
 
 | Latency & Real-Time Control (metrics not in chart) | PyRUA Coder Harness | **PyRUA-Duplex (`hosted_api`)** | Gain |
@@ -173,7 +173,7 @@ Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identic
 
 <sub>Full 8-event / 4-suite breakdowns and protocol notes: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) · [`docs/benchmarks/`](docs/benchmarks/).</sub>
 
-### Frontier LLM API Results (`gpt-6.3-astra`)
+### Frontier LLM APIs (`gpt-6.3-astra`) Results
 
 Paired evaluations comparing **PyRUA-Duplex** against **The original PyRUA-Lean Harness** under identical model, tools, and task layouts (`--api-protocol openai_tools`):
 
