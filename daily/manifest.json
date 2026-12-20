@@ -3,6 +3,36 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-21",
+      "window_start": "2026-12-20T06:00:00+08:00",
+      "window_end": "2026-12-21T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 14,
+        "pyrua-community-v2": 60
+      },
+      "text_count": 24,
+      "pdf_sha256": "5fa6be9980c079fcfa463eb04123e1176a840c0fcb7a4720bde64aa1b892ccb2",
+      "quality_passed": true,
+      "editorial_mode": "llm",
+      "title": "PyRUA 社区日报 · 2026-12-21",
+      "tldr": "社区同步了 Robot-Use Agent 系列讲座第 04 期回放与 PyRUA-Coder 分享内容，并对比了小红书、B站与抖音在科研成果传播中的浏览效率与受众定位。",
+      "theme_count": 2,
+      "member_count": 9,
+      "resource_count": 0,
+      "theme_titles": [
+        "Robot-Use Agent 系列讲座 04 回放与 PyRUA-Coder 分享",
+        "科研工作传播平台选择：小红书图文效率与 B站、抖音定位差异"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261221.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-21/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-21/PyRUA社区日报_20261221.pdf"
+    },
+    {
       "day": "2026-12-20",
       "window_start": "2026-12-19T06:00:00+08:00",
       "window_end": "2026-12-20T06:00:00+08:00",
