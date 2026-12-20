@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="504" viewBox="0 0 1140 504">
+<rect width="100%" height="100%" fill="#ffffff" rx="10"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
+<text x="24" y="34" font-size="18.5" font-weight="700" fill="#172333" letter-spacing="-0.3">PyRUA-Duplex Full-Envelope Gains — Official Coder API &amp; Frontier LLM APIs</text>
+<text x="24" y="55" font-size="12" fill="#4f6173">Outer is better: Success Rates (0–100%) and reciprocals (1/t, 1/TTFA, 1/Lat, 1/$) normalized to best (= 100%). Exact values in bar charts below.</text>
+
+<rect x="24" y="70" width="13" height="13" rx="3" fill="#9d1d30"/>
+<text x="43" y="81" font-size="12.2" font-weight="650" fill="#9d1d30">PyRUA-Duplex (full enclosure on all axes)</text>
+<rect x="330" y="70" width="13" height="13" rx="3" fill="#6482a3"/>
+<text x="349" y="81" font-size="12.2" font-weight="500" fill="#172333">Baseline Harness (PyRUA Coder / Original PyRUA-Lean)</text>
+
+<rect x="20" y="94" width="540" height="394" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="580" y="94" width="540" height="394" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+
+<text x="290" y="116" font-size="14.5" font-weight="700" fill="#172333" text-anchor="middle">Official Coder API (PyRUA-Coder-1.0)</text>
+<text x="290" y="134" font-size="11.5" fill="#64748b" text-anchor="middle">600 paired episodes · hosted_api vs. PyRUA Coder Harness</text>
+<polygon points="294.0,280.5 319.5,295.2 319.5,324.8 294.0,339.5 268.5,324.8 268.5,295.2" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<polygon points="294.0,251.0 345.1,280.5 345.1,339.5 294.0,369.0 242.9,339.5 242.9,280.5" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<polygon points="294.0,221.5 370.6,265.8 370.6,354.2 294.0,398.5 217.4,354.2 217.4,265.8" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<polygon points="294.0,192.0 396.2,251.0 396.2,369.0 294.0,428.0 191.8,369.0 191.8,251.0" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<line x1="294.0" y1="310.0" x2="294.0" y2="192.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="294.0" y1="310.0" x2="396.2" y2="251.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="294.0" y1="310.0" x2="396.2" y2="369.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="294.0" y1="310.0" x2="294.0" y2="428.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="294.0" y1="310.0" x2="191.8" y2="369.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="294.0" y1="310.0" x2="191.8" y2="251.0" stroke="#e2e8f0" stroke-width="1"/>
+<polygon points="294.0,199.9 396.2,251.0 362.2,349.4 294.0,428.0 191.8,369.0 191.8,251.0" fill="#9d1d30" fill-opacity="0.18" stroke="#9d1d30" stroke-width="2.6" stroke-linejoin="round"/>
+<polygon points="294.0,215.6 348.5,278.6 352.8,343.9 294.0,346.8 262.1,328.4 259.6,290.1" fill="#6482a3" fill-opacity="0.22" stroke="#6482a3" stroke-width="2.0" stroke-dasharray="5,3" stroke-linejoin="round"/>
+<text x="306.8" y="290.9" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">25%</text>
+<text x="319.5" y="268.8" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">50%</text>
+<text x="332.3" y="246.6" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">75%</text>
+<text x="345.1" y="224.5" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">100%</text>
+<circle cx="294.0" cy="199.9" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="396.2" cy="251.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="362.2" cy="349.4" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="294.0" cy="428.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="191.8" cy="369.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="191.8" cy="251.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="294.0" cy="215.6" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="348.5" cy="278.6" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="352.8" cy="343.9" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="294.0" cy="346.8" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="262.1" cy="328.4" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="259.6" cy="290.1" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<text x="294.0" y="168.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="middle">RT-Bench SR</text>
+<text x="294.0" y="182.5" font-size="10.4" fill="#64748b" text-anchor="middle">60 pairs · <tspan font-weight="700" fill="#0f766e">+13.3 pp</tspan></text>
+<text x="410.2" y="245.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="start">Moving Target SR</text>
+<text x="410.2" y="259.5" font-size="10.4" fill="#64748b" text-anchor="start">15 pairs · <tspan font-weight="700" fill="#0f766e">+46.7 pp</tspan></text>
+<text x="410.2" y="379.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="start">LIBERO-MAX SR</text>
+<text x="410.2" y="393.5" font-size="10.4" fill="#64748b" text-anchor="start">240 pairs · <tspan font-weight="700" fill="#0f766e">+9.2 pp</tspan></text>
+<text x="294.0" y="450.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="middle">Wall Speed (1/t)</text>
+<text x="294.0" y="464.5" font-size="10.4" fill="#64748b" text-anchor="middle">LIBERO-MAX · <tspan font-weight="700" fill="#0f766e">3.20×</tspan></text>
+<text x="177.8" y="379.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="end">TTFA Speed (1/TTFA)</text>
+<text x="177.8" y="393.5" font-size="10.4" fill="#64748b" text-anchor="end">LIBERO-MAX · <tspan font-weight="700" fill="#0f766e">3.19×</tspan></text>
+<text x="177.8" y="245.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="end">Reaction Speed (1/Lat)</text>
+<text x="177.8" y="259.5" font-size="10.4" fill="#64748b" text-anchor="end">RT-Bench · <tspan font-weight="700" fill="#0f766e">2.97×</tspan></text>
+<text x="850" y="116" font-size="14.5" font-weight="700" fill="#172333" text-anchor="middle">Frontier LLM APIs (gpt-6.3-astra)</text>
+<text x="850" y="134" font-size="11.5" fill="#64748b" text-anchor="middle">Paired evaluations · PyRUA-Duplex vs. Original PyRUA-Lean Harness</text>
+<polygon points="854.0,280.5 879.5,295.2 879.5,324.8 854.0,339.5 828.5,324.8 828.5,295.2" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<polygon points="854.0,251.0 905.1,280.5 905.1,339.5 854.0,369.0 802.9,339.5 802.9,280.5" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<polygon points="854.0,221.5 930.6,265.8 930.6,354.2 854.0,398.5 777.4,354.2 777.4,265.8" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<polygon points="854.0,192.0 956.2,251.0 956.2,369.0 854.0,428.0 751.8,369.0 751.8,251.0" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<line x1="854.0" y1="310.0" x2="854.0" y2="192.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="854.0" y1="310.0" x2="956.2" y2="251.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="854.0" y1="310.0" x2="956.2" y2="369.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="854.0" y1="310.0" x2="854.0" y2="428.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="854.0" y1="310.0" x2="751.8" y2="369.0" stroke="#e2e8f0" stroke-width="1"/>
+<line x1="854.0" y1="310.0" x2="751.8" y2="251.0" stroke="#e2e8f0" stroke-width="1"/>
+<polygon points="854.0,205.1 949.3,255.0 933.2,355.7 854.0,428.0 751.8,369.0 751.8,251.0" fill="#9d1d30" fill-opacity="0.18" stroke="#9d1d30" stroke-width="2.6" stroke-linejoin="round"/>
+<polygon points="854.0,214.3 901.7,282.4 928.1,352.8 854.0,389.7 814.3,332.9 799.7,278.7" fill="#6482a3" fill-opacity="0.22" stroke="#6482a3" stroke-width="2.0" stroke-dasharray="5,3" stroke-linejoin="round"/>
+<text x="866.8" y="290.9" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">25%</text>
+<text x="879.5" y="268.8" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">50%</text>
+<text x="892.3" y="246.6" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">75%</text>
+<text x="905.1" y="224.5" font-size="9.2" font-weight="600" fill="#64748b" text-anchor="middle" paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">100%</text>
+<circle cx="854.0" cy="205.1" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="949.3" cy="255.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="933.2" cy="355.7" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="854.0" cy="428.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="751.8" cy="369.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="751.8" cy="251.0" r="4.2" fill="#9d1d30" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="854.0" cy="214.3" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="901.7" cy="282.4" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="928.1" cy="352.8" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="854.0" cy="389.7" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="814.3" cy="332.9" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<circle cx="799.7" cy="278.7" r="3.6" fill="#6482a3" stroke="#ffffff" stroke-width="1.3"/>
+<text x="854.0" y="168.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="middle">RT-Bench SR</text>
+<text x="854.0" y="182.5" font-size="10.4" fill="#64748b" text-anchor="middle">90 pairs · <tspan font-weight="700" fill="#0f766e">+7.8 pp</tspan></text>
+<text x="970.2" y="245.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="start">RT-Safety SR</text>
+<text x="970.2" y="259.5" font-size="10.4" fill="#64748b" text-anchor="start">15 pairs · <tspan font-weight="700" fill="#0f766e">+46.6 pp</tspan></text>
+<text x="970.2" y="379.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="start">LIBERO-MAX SR</text>
+<text x="970.2" y="393.5" font-size="10.4" fill="#64748b" text-anchor="start">40 pairs · <tspan font-weight="700" fill="#0f766e">+5.0 pp</tspan></text>
+<text x="854.0" y="450.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="middle">LIBERO-MAX Speed (1/t)</text>
+<text x="854.0" y="464.5" font-size="10.4" fill="#64748b" text-anchor="middle">Dynamic · <tspan font-weight="700" fill="#0f766e">1.48×</tspan></text>
+<text x="737.8" y="379.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="end">Cost Efficiency (1/$)</text>
+<text x="737.8" y="393.5" font-size="10.4" fill="#64748b" text-anchor="end">RT-Bench · <tspan font-weight="700" fill="#0f766e">2.57×</tspan></text>
+<text x="737.8" y="245.0" font-size="11.8" font-weight="700" fill="#172333" text-anchor="end">RT-Bench Speed (1/t)</text>
+<text x="737.8" y="259.5" font-size="10.4" fill="#64748b" text-anchor="end">90 pairs · <tspan font-weight="700" fill="#0f766e">1.88×</tspan></text>
+</g>
+</svg>

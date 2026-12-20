@@ -25,167 +25,158 @@
 
 </div>
 
-**PyRUA-Duplex** lets [PyRUA-Coder 1.0](https://dagroup-pku.github.io/PyRUA-Lean/coder/) run complete Python statements while the model is still writing code, track moving objects and interrupt an action when the goal changes. Both harnesses use the same model weights and robot tools.
+**PyRUA-Duplex** executes Python robot statements while the VLM is still decoding, tracks moving objects from RGB-D + SAM3 (zero privileged target state), and interrupts actions mid-motion when the goal or workspace changes—using the exact same model weights and tools.
 
-- **Faster execution.** On the ten core RoboDojo tasks, mean policy time fell from 121.9 s to 83.6 s (**1.46×**). All ten task means improved.
-- **Moving targets.** On RT-Bench, PyRUA-Duplex+Coder solved **13/15** trials versus **7/15** for the baseline, and median episode time fell from 23.53 s to 9.71 s (**2.42×**; mean 26.96 s to 11.88 s, **2.27×**). Duplex was faster on all seven pairs both solved. In a [post-hoc analysis](docs/PYRUA_DUPLEX.md#rt-bench), 11/15 Duplex episodes finished successfully with a single gripper close cycle, compared with 0/15 for the baseline.
-- **Mid-motion redirects.** Across 15 paired redirects, both harnesses solved **15/15**. After a goal change the old cell continued for a mean of 17.53 extra simulator steps with the turn-based harness and zero with Duplex (mean time to next tool call 2.303 s to 0.567 s).
-- **Zero privileged state for target poses.** The non-privileged target tracker estimates object motion from RGB-D and SAM3. The policy receives no simulator-provided target position, velocity or displacement vector. [Observation protocol](docs/PYRUA_DUPLEX.md#observations)
-- **Hosted & Frontier APIs.** Auto-optimizes for the official **PyRUA-Coder API** (`hosted_api`: **+9.2 pp** SR / **3.20×** on LIBERO-MAX, **+13.3 pp** / **2.57×** on RT-Bench, up to **+46.7 pp** / **5.04×** on moving & relocated targets) and **Frontier LLM APIs** (`gpt-6.3-astra` via `--api-protocol openai_tools`, zero HTTP 413). See paired results below.
+- **Faster execution:** **1.46×** policy speedup across all 10 core RoboDojo tasks (`121.9 s → 83.6 s`); **1.40×–1.72×** faster TTFA on LIBERO.
+- **In-flight visual servo:** **13/15 vs. 7/15** solved on RT-Bench moving targets (**2.42×** median speedup; 11/15 vs. 0/15 single-close grasps) with no simulator-provided target poses ([observation protocol](docs/PYRUA_DUPLEX.md#observations)).
+- **Instant preemption & safety:** **0 vs. 17.5** wasted steps after mid-motion redirects and **0** workspace violations during active safety pauses.
+- **Official Coder & Frontier APIs:** Auto-optimizes for the official **PyRUA-Coder API** (`hosted_api`: up to **+46.7 pp** SR / **5.04×** speed) and **Frontier LLM APIs** (`gpt-6.3-astra`: up to **+46.6 pp** SR / **2.03×** speed / **−61%** cost, zero HTTP 413).
 
-[Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
+[Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Benchmarks](#simulation-benchmark-results) · [Quick start](#quick-start) · [Citation](#citation)
+
+---
 
 ## Side-by-Side Simulation Demos
 
-**Left** · PyRUA Coder Harness &nbsp; **Right** · PyRUA-Duplex+Coder
-
-These are individual replays. Their clocks show elapsed time. The tables below report aggregate results.
-
-### 1. `LIBERO-MAX` Dynamic Interventions (Release FAIL → PyRUA-Duplex PASS)
+**Left** · PyRUA Coder Harness &nbsp;|&nbsp; **Right** · PyRUA-Duplex+Coder
 
 <table>
 <tr>
 <td align="center" valign="top" width="50%">
   <img src="assets/duplex/demo_libero_max_receptacle_relocation.gif" width="100%" alt="LIBERO-MAX Receptacle Relocation"><br>
   <b>Receptacle Relocated Mid-Task</b><br>
-  <sub>Release <b>FAIL</b> (54.5s) · PyRUA-Duplex <b>PASS</b> (<b>16.2s</b> · <b>3.37×</b>)</sub>
+  <sub>Release <b>FAIL</b> (54.5s) · Duplex <b>PASS</b> (<b>16.2s · 3.37×</b>)</sub>
 </td>
 <td align="center" valign="top" width="50%">
-  <img src="assets/duplex/demo_libero_max_target_relocation.gif" width="100%" alt="LIBERO-MAX Target Relocation"><br>
-  <b>Target Relocated +12 cm Mid-Approach</b><br>
-  <sub>Release <b>FAIL</b> (43.1s) · PyRUA-Duplex <b>PASS</b> (<b>15.6s</b> · <b>2.77×</b>)</sub>
+  <img src="assets/duplex/demo_2b_moving_target.gif" width="100%" alt="RGB-D Visual Servo on Moving Target"><br>
+  <b>RGB-D Visual Servo (5.7 cm Slide)</b><br>
+  <sub>Tracks without extra LLM turn · <b>8.38s</b> vs 28.28s (<b>3.37×</b>)</sub>
 </td>
 </tr>
 <tr>
-<td align="center" valign="top" colspan="2">
-  <img src="assets/duplex/demo_libero_max_camera_shift.gif" width="66%" alt="LIBERO-MAX Camera Shift"><br>
-  <b>Sudden Camera Viewpoint Shift (+18°)</b><br>
-  <sub>Release <b>FAIL</b> (48.1s) · PyRUA-Duplex <b>PASS</b> (<b>26.6s</b> · <b>1.81×</b>)</sub>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_2a_midflight_redirect.gif" width="100%" alt="Mid-Flight Goal Redirect"><br>
+  <b>Mid-Flight Goal Redirect (0.2 ms Preemption)</b><br>
+  <sub>0 vs 19 wasted steps · <b>10.56s</b> vs 16.85s</sub>
 </td>
-</tr>
-</table>
-
-### 2. `RoboDojo` & `LIBERO` Speed Races
-
-<table>
-<tr>
 <td align="center" valign="top" width="50%">
   <img src="assets/duplex/demo_robodojo_conveyor_l1.gif" width="100%" alt="RoboDojo Conveyor Pick"><br>
   <b>RoboDojo · Moving Conveyor Pick</b><br>
-  <sub>51.4s vs 128.3s (<b>2.50× faster</b>)</sub>
-</td>
-<td align="center" valign="top" width="50%">
-  <img src="assets/duplex/demo_robodojo_stack_blocks_l2.gif" width="100%" alt="RoboDojo Stack Blocks"><br>
-  <b>RoboDojo · Stack Three Blocks</b><br>
-  <sub>41.6s vs 61.9s (<b>1.49× faster</b>)</sub>
-</td>
-</tr>
-<tr>
-<td align="center" valign="top" width="50%">
-  <img src="assets/duplex/demo_robodojo_cover_blocks_l2.gif" width="100%" alt="RoboDojo Cover Blocks"><br>
-  <b>RoboDojo · Cover Blocks</b><br>
-  <sub>67.1s vs 122.1s (<b>1.82× faster</b>)</sub>
-</td>
-<td align="center" valign="top" width="50%">
-  <img src="assets/duplex/demo_1_libero_speed_race.gif" width="100%" alt="LIBERO Speed Race"><br>
-  <b>LIBERO · Static Speed Race</b><br>
-  <sub>8.84s vs 12.04s (<b>1.36×</b> · TTFA <b>2.15×</b>)</sub>
+  <sub><b>51.4s</b> vs 128.3s (<b>2.50× faster</b>)</sub>
 </td>
 </tr>
 </table>
 
-### 3. Full-Duplex Capability Demos (Visual Servo · Preemption · Safety Halt)
-
+<details>
+<summary><b>More side-by-side replays</b> (6 more demos: Target Relocation, Camera Shift, Safety Halt, RoboDojo &amp; LIBERO)</summary>
+<br>
 <table>
 <tr>
 <td align="center" valign="top" width="50%">
-  <img src="assets/duplex/demo_2b_moving_target.gif" width="100%" alt="5 Hz Visual Servo on Moving Target"><br>
-  <b>RGB-D Visual Servo (5.7 cm Slide)</b><br>
-  <sub>Updates the target without an extra LLM call · 8.38s vs 28.28s (<b>3.37×</b>)</sub>
+  <img src="assets/duplex/demo_libero_max_target_relocation.gif" width="100%" alt="LIBERO-MAX Target Relocation"><br>
+  <b>Target Relocated +12 cm</b> · <sub>FAIL (43.1s) vs <b>PASS (15.6s · 2.77×)</b></sub>
 </td>
 <td align="center" valign="top" width="50%">
-  <img src="assets/duplex/demo_2a_midflight_redirect.gif" width="100%" alt="Mid-Flight Goal Redirect"><br>
-  <b>Mid-Flight User Goal Redirect (0.2 ms Software Preemption)</b><br>
-  <sub>Aborts SSE stream mid-turn · 0 vs 19 wasted steps · 10.56s vs 16.85s</sub>
+  <img src="assets/duplex/demo_libero_max_camera_shift.gif" width="100%" alt="LIBERO-MAX Camera Shift"><br>
+  <b>Camera Viewpoint Shift (+18°)</b> · <sub>FAIL (48.1s) vs <b>PASS (26.6s · 1.81×)</b></sub>
 </td>
 </tr>
 <tr>
-<td align="center" valign="top" colspan="2">
-  <img src="assets/duplex/demo_2c_safety_hazard.gif" width="66%" alt="Human Hand Intrusion Safety Halt"><br>
-  <b><code>ReleaseGate</code> Workspace Safety Halt</b><br>
-  <sub>Injected pause signal · 0 vs 28 action steps while active (13.30s vs 15.01s)</sub>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_robodojo_stack_blocks_l2.gif" width="100%" alt="RoboDojo Stack Blocks"><br>
+  <b>RoboDojo · Stack Three Blocks</b> · <sub><b>41.6s</b> vs 61.9s (<b>1.49×</b>)</sub>
+</td>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_robodojo_cover_blocks_l2.gif" width="100%" alt="RoboDojo Cover Blocks"><br>
+  <b>RoboDojo · Cover Blocks</b> · <sub><b>67.1s</b> vs 122.1s (<b>1.82×</b>)</sub>
+</td>
+</tr>
+<tr>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_1_libero_speed_race.gif" width="100%" alt="LIBERO Speed Race"><br>
+  <b>LIBERO · Static Speed Race</b> · <sub><b>8.84s</b> vs 12.04s (<b>1.36×</b> · TTFA <b>2.15×</b>)</sub>
+</td>
+<td align="center" valign="top" width="50%">
+  <img src="assets/duplex/demo_2c_safety_hazard.gif" width="100%" alt="Workspace Safety Halt"><br>
+  <b><code>ReleaseGate</code> Safety Halt</b> · <sub><b>0</b> vs 28 action steps during pause</sub>
 </td>
 </tr>
 </table>
+</details>
 
 ---
 
 ## Architecture Overview
 
-PyRUA-Duplex implements the Skydive-style full-duplex and streaming RUA harness under [`src/pyrualean/skydive/`](src/pyrualean/skydive/):
+Implemented under [`src/pyrualean/skydive/`](src/pyrualean/skydive/) ([full architecture docs](docs/PYRUA_DUPLEX.md)):
 
 <p align="center">
-  <a href="assets/duplex/architecture_timeline.svg"><img src="assets/duplex/architecture_timeline.svg" width="100%" alt="When the goal changes, PyRUA Coder Harness completes its old cell while PyRUA-Duplex+Coder interrupts the reach and replans."></a><br>
-  <a href="assets/duplex/architecture_timeline.svg">Vector diagram (SVG)</a> · <a href="assets/duplex/architecture_timeline.png">High-resolution PNG (4000 × 1680)</a>
+  <a href="assets/duplex/architecture_timeline.svg"><img src="assets/duplex/architecture_timeline.svg" width="100%" alt="Execution and interruption timeline comparing PyRUA Coder Harness and PyRUA-Duplex+Coder."></a>
 </p>
 
-| Layer | Module | Role |
+| Layer | Modules | Role |
 | :--- | :--- | :--- |
-| **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Incrementally parses live SSE tokens into executable statements and dispatches robot calls while later tokens are still decoding (`1.40×–1.72×` TTFA speedup on the LIBERO rows below). |
-| **Speculative Perception** | `perception.py` | Extracts `robo.locate(...)` / `robo.segment(...)` prompts mid-stream and prefetches SAM3 asynchronously (`97.8%` LIBERO hit rate), with per-camera lazy vision and async PNG persistence. |
-| **In-Flight Reflexes** | `reflex.py`, `hooks.py`, `frame_diff.py` | RGB-D visual servo (`VisualTargetTracker`), carry-aware `SceneChangeMonitor`, per-step `SlipMonitor`, and RoboDojo `step_chunk` micro-chunking. |
-| **Preemption & Visual Safety** | `safety.py`, `reflex.py` | `SteeringChannel` interrupts the current program, non-privileged RGB-D `HumanHandSafetyMonitor` / `VisualSafetyWatcher` detects entering human hands for instant `0 mm/s` halt, and `ReleaseGate` auto-resumes once the workspace clears. |
-| **Pipelined Streaming & Voice** | `streaming_prompts.py`, `voice.py` | 1-cell Move-First streaming, assistant prefill, motion-boundary coalescing, opt-in cross-turn lookahead with Arrival Consistency Gate, post-action visual verification, and two-phase EN/ZH voice steering + continuous sessions. |
-| **Hysteresis KV Cache** | `kv_window.py` | Append-only prefix preservation with high-ceiling hysteresis vision windowing to preserve long-horizon visual memory and prevent multi-turn KV cache thrashing. |
+| **Streaming Execution** | `duplex_runtime.py`, `stream_parser.py` | Parses SSE tokens incrementally and dispatches complete robot statements during decoding. |
+| **Speculative Perception** | `perception.py` | Prefetches SAM3 `locate`/`segment` calls mid-stream (`97.8%` LIBERO hit rate) with lazy vision. |
+| **In-Flight Reflexes** | `reflex.py`, `hooks.py`, `frame_diff.py` | Non-privileged RGB-D visual servo, carry-aware scene-change detection, slip recovery, and micro-chunking. |
+| **Preemption & Safety** | `safety.py`, `reflex.py` | Instant `SteeringChannel` interruption, RGB-D hand-intrusion halt (`0 mm/s`), and `ReleaseGate` auto-resume. |
+| **Pipelining, Voice & KV** | `streaming_prompts.py`, `voice.py`, `kv_window.py` | Move-first streaming, EN/ZH voice steering, and append-only hysteresis KV windowing. |
 
 ---
 
 ## Simulation Benchmark Results
 
-Each pair runs the same case once per harness with identical PyRUA-Coder 1.0 weights. Counts and mean times are per harness.
+All comparisons are paired under identical model weights, tools, and task layouts ([protocols & raw JSONL](docs/PYRUA_DUPLEX.md) · [`docs/benchmarks/`](docs/benchmarks/)).
 
-| Benchmark | Tasks and sampling | PyRUA Coder Harness | PyRUA-Duplex+Coder | Gain |
+### Local `PyRUA-Coder-1.0`
+
+| Benchmark | Sampling | PyRUA Coder Harness | **PyRUA-Duplex+Coder** | Gain |
 | :--- | :--- | ---: | ---: | ---: |
-| **RoboDojo core** | 10 tasks × 10 layouts | 79/100 in budget<br>121.9 s policy | **81/100** in budget<br>**83.6 s** policy | **+2.0 pp** success<br>**1.46×** policy · **1.36×** E2E |
-| **LIBERO-MAX**<br>Lite-PRO · dynamic | 8 events × 30 cases<br><sub>40 tasks · 1 seed</sub> | 158/240<br>1.914 s TTFA | **172/240**<br>**1.364 s** TTFA | **+5.8 pp** success<br>**1.40×** TTFA |
-| **LIBERO-Long** | 10 tasks × 5 seeds | 38/50<br>1.50 s TTFA · 45.7 s wall | **39/50**<br>**0.87 s** TTFA · **36.3 s** wall | **+2.0 pp** success<br>**1.72×** TTFA · **1.26×** E2E |
-| **LIBERO**<br>Four suites | 20 tasks × 1 seed<br><sub>5 tasks per suite</sub> | 19/20<br>0.799 s TTFA | **19/20**<br>**0.476 s** TTFA | **1.68×** TTFA<br>(**1.59×** E2E with streaming) |
+| **RoboDojo core** | 10 tasks × 10 layouts | 79/100 · 121.9 s policy | **81/100** · **83.6 s** policy | **+2.0 pp** · **1.46×** policy (**1.36×** E2E) |
+| **LIBERO-MAX** (dynamic) | 8 events × 30 cases | 158/240 · 1.914 s TTFA | **172/240** · **1.364 s** TTFA | **+5.8 pp** · **1.40×** TTFA |
+| **LIBERO-Long** | 10 tasks × 5 seeds | 38/50 · 1.50 s TTFA · 45.7 s | **39/50** · **0.87 s** TTFA · **36.3 s** | **+2.0 pp** · **1.72×** TTFA · **1.26×** E2E |
+| **LIBERO** (4 suites) | 20 tasks × 1 seed | 19/20 · 0.799 s TTFA | **19/20** · **0.476 s** TTFA | **1.68×** TTFA (**1.59×** E2E streaming) |
 
-LIBERO-MAX samples 30 cases per event type, with 1–12 cases per task. TTFA measures time to the first tool call, including `locate` or `segment`, which can precede motion.
+### API Benchmark Overview (Official Coder API & Frontier LLM APIs)
 
-The RoboDojo finish check gives 78/100 and 79/100 across the ten core tasks (10/10 tasks faster in policy time). LIBERO-MAX and LIBERO-Long report paired complete runs with matched weights and layouts. See the [protocols and breakdowns](docs/PYRUA_DUPLEX.md) and [archived measurements](docs/benchmarks/).
+<p align="center">
+  <img src="assets/duplex/api_radar_overview.svg" width="100%" alt="Radar chart showing PyRUA-Duplex full-envelope gains over baseline harnesses on Official Coder API (PyRUA-Coder-1.0) and Frontier LLM APIs (gpt-6.3-astra)">
+</p>
 
 ### Official Coder API (`PyRUA-Coder-1.0`) Results
-
-Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identical weights, tasks, seeds, and `360 s` budget. Overall: **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX (`p=0.0046`, `240` pairs) and **+13.3 pp** SR / **2.57×** on RT-Bench (`60` pairs); real-time relocation & moving targets gain **+33.3 to +46.7 pp** SR and **4.29–5.04×** speed; TTFA drops **2.8–3.2×**.
 
 <p align="center">
   <img src="assets/duplex/hosted_coder_api_results.svg" width="100%" alt="PyRUA-Duplex vs. PyRUA Coder Harness on Official Coder API (PyRUA-Coder-1.0)">
 </p>
 
-| Latency & Real-Time Control (metrics not in chart) | PyRUA Coder Harness | **PyRUA-Duplex (`hosted_api`)** | Gain |
+<details>
+<summary><b>Additional latency &amp; real-time control metrics</b> (TTFT, reaction latency, per-turn wait, zero wasted/hazard steps)</summary>
+<br>
+
+| Metric | PyRUA Coder Harness | **PyRUA-Duplex (`hosted_api`)** | Gain |
 | :--- | ---: | ---: | ---: |
 | **TTFT** · streaming first token (`RT-Bench n=60`) | *(turn-based blocking)* | **1.77 s** (`1.41 s` moving target) | Live streaming |
 | **Event Reaction Latency** · median (`RT-Bench n=43`) | 8.11 s | **2.73 s** (`2.13 s` moving / `3.10 s` redirect) | **2.97×** |
-| **Per-Turn LLM Wait** · median (`LIBERO-MAX n=240`) | 10.36 s / turn | **3.24 s / turn** (+2.17 s/ep overlap saved) | **3.20×** |
+| **Per-Turn LLM Wait** · median (`LIBERO-MAX n=240`) | 10.36 s / turn | **3.24 s / turn** (+2.17 s/ep overlap) | **3.20×** |
 | **Wasted Steps After Redirect** (`RT-Bench n=15`) | 17.1 steps | **0.0 steps** | **−100%** |
 | **Hazard Violations During Pause** (`RT-Bench n=15`) | 12.2 steps | **0.0 steps** | **−100%** |
 
-<sub>Full 8-event / 4-suite breakdowns and protocol notes: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) · [`docs/benchmarks/`](docs/benchmarks/).</sub>
+<sub>Full 8-event / 4-suite breakdowns: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) · [`docs/benchmarks/`](docs/benchmarks/).</sub>
+</details>
 
 ### Frontier LLM APIs (`gpt-6.3-astra`) Results
-
-Paired evaluations comparing **PyRUA-Duplex** against **The original PyRUA-Lean Harness** under identical model, tools, and task layouts (`--api-protocol openai_tools`):
 
 <p align="center">
   <img src="assets/duplex/frontier_astra_results.svg" width="100%" alt="PyRUA-Duplex vs. The Original PyRUA-Lean Harness on Frontier LLM API (gpt-6.3-astra)">
 </p>
 
-<sub>Additional details not shown in chart: **RT-Safety Hazard** cuts workspace violations from `11.7` to **`0`**; on **LIBERO-PRO Static** (`240` pairs), full Duplex achieves **`92.1%` (`221/240`) vs. `91.7%` (`220/240`)** with **`0` vs. `6` HTTP 413** errors (chart shows the `static` profile: `88.3%`, **2.03×** mean / **2.89×** median wall, **−53%** cost).</sub>
+<sub>Additional highlights: **RT-Safety Hazard** reduces workspace violations from `11.7` to **`0`**; on **LIBERO-PRO Static** (`240` pairs), full Duplex achieves **`92.1%` vs. `91.7%`** with **`0` vs. `6` HTTP 413** errors (chart shows `static` profile: `88.3%`, **2.03×** wall, **−53%** cost).</sub>
+
+---
 
 ## Quick Start
 
-[Set up LIBERO and start SAM3](docs/GETTING_STARTED.md#setup), then set `PYRUA_CODER_API_KEY` with your [PyRUA-Coder API key](https://pyrua-coder-api.pku-dagroup.com/) (`--duplex` auto-enables `hosted_api` JPEG-85 + SSE `previous_response_id` delta upload; pass `--duplex-profile hosted_api_static` for static sweeps):
+[Set up LIBERO & SAM3](docs/GETTING_STARTED.md#setup), then run with the [Official PyRUA-Coder API](https://pyrua-coder-api.pku-dagroup.com/) (auto-enables `hosted_api`):
 
 ```bash
 source envs/libero/pyrua-libero.env
@@ -194,7 +185,7 @@ pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
   --out runs/duplex-demo --duplex
 ```
 
-With **Frontier LLM APIs** (e.g., `gpt-6.3-astra`; auto-enables `astra_eval` JPEG 92 + HTTP/2 + vision window):
+Or with **Frontier LLM APIs** (e.g., `gpt-6.3-astra`; auto-enables `astra_eval`):
 
 ```bash
 pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
@@ -205,41 +196,20 @@ pyrualean play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
 
 [Live steering](docs/GETTING_STARTED.md#live-steering) · [Benchmarks](docs/GETTING_STARTED.md#benchmarks) · [Tests](docs/GETTING_STARTED.md#tests)
 
-## Contributors
+---
 
-Duplex code and documentation by [Yintianrun Zhang (@ytr-zhang)](https://github.com/ytr-zhang), [Kewei Zhang (@xiwen1)](https://github.com/xiwen1) and [Wenbo Huang (@hwbhwbhwb)](https://github.com/hwbhwbhwb).
+## Contributors & Acknowledgment
 
-[Full author list](https://dagroup-pku.github.io/pyrua-duplex/#top) · [Commit history](https://github.com/DAGroup-PKU/PyRUA-Lean/commits/Duplex/)
-
-## Acknowledgment
-
-PyRUA-Coder is built on [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) and uses
-[SAM3](https://github.com/facebookresearch/sam3) for segmentation. Its robot classes follow the
-tool schemas of [RPent](https://github.com/RLinf/RPent), and it is evaluated through
-[XPolicyLab](https://github.com/XPolicyLab/XPolicyLab) and the supported simulation suites.
-
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for third-party software notices.
+Duplex code and docs by [Yintianrun Zhang (@ytr-zhang)](https://github.com/ytr-zhang), [Kewei Zhang (@xiwen1)](https://github.com/xiwen1) and [Wenbo Huang (@hwbhwbhwb)](https://github.com/hwbhwbhwb) ([full author list](https://dagroup-pku.github.io/pyrua-duplex/#top)). Built on [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), [SAM3](https://github.com/facebookresearch/sam3), [RPent](https://github.com/RLinf/RPent), and [XPolicyLab](https://github.com/XPolicyLab/XPolicyLab). Licensed under [Apache 2.0](LICENSE) ([NOTICE](NOTICE)).
 
 ## Citation
 
 ```bibtex
 @misc{zhang2026pyruaduplex,
   title  = {{PyRUA-Duplex}},
-  author = {Zhang, Yintianrun and
-            Zhang, Kewei and
-            Huang, Wenbo and
-            Lv, Guodong and
-            Si, Ruiyang and
-            Huang, Ye and
-            Gong, Shukai and
-            Ruan, Feixiang and
-            Huang, Jiayu and
-            Chen, Hao and
-            Liu, Yichen and
-            Deng, Yufan and
-            Zhou, Daquan},
+  author = {Zhang, Yintianrun and Zhang, Kewei and Huang, Wenbo and Lv, Guodong and
+            Si, Ruiyang and Huang, Ye and Gong, Shukai and Ruan, Feixiang and
+            Huang, Jiayu and Chen, Hao and Liu, Yichen and Deng, Yufan and Zhou, Daquan},
   year   = {2026},
   note   = {Research preview, DAGroup, Peking University},
   url    = {https://dagroup-pku.github.io/pyrua-duplex/}
@@ -259,8 +229,6 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for third-party 
 
 ## Community
 
-Join the PyRUA community group on WeChat:
-
 <p align="center">
-  <img src="assets/wechat-group.jpg" width="240" alt="PyRUA community WeChat group">
+  <img src="assets/wechat-group.jpg" width="220" alt="PyRUA community WeChat group">
 </p>
