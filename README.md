@@ -158,35 +158,21 @@ The RoboDojo finish check gives 78/100 and 79/100 across the ten core tasks (10/
 
 ### Official Hosted API Results (`PyRUA-Coder-1.0`, 600 Paired Episodes)
 
-Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identical weights, tasks, seeds, and `360 s` budget (`0` errors, `0` HTTP 429). Overall: **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX (`240` pairs) and **+13.3 pp** SR / **2.57×** on RT-Bench (`60` pairs); real-time relocation & moving targets gain **+33.3 to +46.7 pp** SR and **4.29–5.04×** speed; TTFA and reaction latency drop **2.8–3.2×** (`1.77 s` median TTFT).
+Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identical weights, tasks, seeds, and `360 s` budget (`0` errors, `0` HTTP 429). Overall: **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX (`p=0.0046`, `240` pairs) and **+13.3 pp** SR / **2.57×** on RT-Bench (`60` pairs); real-time relocation & moving targets gain **+33.3 to +46.7 pp** SR and **4.29–5.04×** speed; TTFA drops **2.8–3.2×**.
 
 <p align="center">
   <img src="assets/duplex/hosted_coder_api_results.svg" width="100%" alt="PyRUA-Duplex vs. PyRUA Coder Harness on Official Hosted API (PyRUA-Coder-1.0)">
 </p>
 
-#### 1. Overall & Real-Time Dynamic Scenarios (SR + Completion Speed)
-
-| Benchmark / Dynamic Scenario | Pairs | PyRUA Coder Harness<br><sub>SR · Med Wall (Mean)</sub> | **PyRUA-Duplex (`hosted_api`)**<br><sub>SR · Med Wall (Mean)</sub> | Direct Gain |
-| :--- | ---: | ---: | ---: | ---: |
-| **LIBERO-MAX Dynamic** (all 8 events) | 240 | 57.5% (138/240) · 134.4 s (166.4 s) | **66.7% (160/240)** · **41.9 s** (71.6 s) | **+9.2 pp** (`p=0.0046`) · **3.20×** (2.32×) |
-| **RT-Bench** (all 4 suites · 3 seeds) | 60 | 80.0% (48/60) · 90.7 s (116.7 s) | **93.3% (56/60)** · **35.2 s** (67.6 s) | **+13.3 pp** (`p=0.077`) · **2.57×** (1.73×) |
-| **Target Relocation** (`LIBERO-MAX`) | 30 | 36.7% (11/30) · 229.8 s | **70.0% (21/30)** · **45.6 s** | **+33.3 pp** (`p=0.0020`) · **5.04×** |
-| **Receptacle Relocation** (`LIBERO-MAX`) | 30 | 10.0% (3/30) · 169.4 s | **50.0% (15/30)** · **39.5 s** | **+40.0 pp** (`p=0.0005`) · **4.29×** |
-| **Moving Target** (`RT-Bench`) | 15 | 53.3% (8/15) · 120.8 s | **100.0% (15/15)** · **27.6 s** | **+46.7 pp** (`p=0.0156`) · **4.37×** |
-| **Live Goal Redirect** (`RT-Bench`) | 15 | 73.3% (11/15) · 90.2 s · 17.1 wasted | **86.7% (13/15)** · **43.6 s** · **0 wasted** | **+13.3 pp** · **2.07×** · **0 wasted steps** |
-| **Safety Hazard** (`RT-Bench`) | 15 | 100.0% (15/15) · 67.2 s · 12.2 viol. | **100.0% (15/15)** · **29.2 s** · **0 viol.** | **2.30×** (`15/15` faster) · **0 violations** |
-
-#### 2. Latency & Responsiveness (TTFT · TTFA · Reaction Latency)
-
-| Metric (Median across paired episodes) | PyRUA Coder Harness | **PyRUA-Duplex (`hosted_api`)** | Speedup |
+| Latency & Real-Time Control (metrics not in chart) | PyRUA Coder Harness | **PyRUA-Duplex (`hosted_api`)** | Gain |
 | :--- | ---: | ---: | ---: |
-| **TTFT** (streaming first token, RT-Bench `n=60`) | *(turn-based blocking)* | **1.77 s** (`1.41 s` moving target) | Live streaming |
-| **Episode TTFA** · LIBERO-MAX (`n=231`) | 18.33 s (mean 33.90 s) | **5.75 s** (mean **12.54 s**) | **3.19×** (`90.5%` faster) |
-| **Episode TTFA** · RT-Bench (`n=59`) | 14.85 s | **5.36 s** (`4.25 s` moving target) | **2.77×** |
-| **Event Reaction Latency** · RT-Bench (`n=43`) | 8.11 s | **2.73 s** (`2.13 s` moving / `3.10 s` redirect) | **2.97×** |
-| **Per-Turn LLM Wait** · LIBERO-MAX (`n=240`) | 10.36 s / turn | **3.24 s / turn** (+2.17 s/ep overlap saved) | **3.20×** |
+| **TTFT** · streaming first token (`RT-Bench n=60`) | *(turn-based blocking)* | **1.77 s** (`1.41 s` moving target) | Live streaming |
+| **Event Reaction Latency** · median (`RT-Bench n=43`) | 8.11 s | **2.73 s** (`2.13 s` moving / `3.10 s` redirect) | **2.97×** |
+| **Per-Turn LLM Wait** · median (`LIBERO-MAX n=240`) | 10.36 s / turn | **3.24 s / turn** (+2.17 s/ep overlap saved) | **3.20×** |
+| **Wasted Steps After Redirect** (`RT-Bench n=15`) | 17.1 steps | **0.0 steps** | **−100%** |
+| **Hazard Violations During Pause** (`RT-Bench n=15`) | 12.2 steps | **0.0 steps** | **−100%** |
 
-<sub>Zero-timeout sensitivity: excluding pairs where either arm hit the 360 s cap gives LIBERO-MAX `n=198` (`70.7% vs 68.2%`, **2.74×** med wall; receptacle `58.3% vs 12.5%`, `p=0.0010`) and RT-Bench `n=53` (`94.3% vs 88.7%`, **2.48×** med wall). Speed gains come jointly from JPEG-85 + SSE `previous_response_id` delta upload + streaming overlap; dynamic SR and zero-wasted/zero-violation gains come from Duplex visual servo, instant preemption, and `ReleaseGate`. Full 8-event and 4-suite breakdowns: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) and [`docs/benchmarks/`](docs/benchmarks/).</sub>
+<sub>Exact McNemar `p`: LIBERO-MAX `0.0046`, receptacle `0.0005`, target `0.0020`, moving target `0.0156`. Zero-timeout sensitivity: LIBERO-MAX `n=198` (`70.7% vs 68.2%`, **2.74×** med wall; receptacle `58.3% vs 12.5%`, `p=0.0010`), RT-Bench `n=53` (`94.3% vs 88.7%`, **2.48×** med wall). Speed gains come jointly from JPEG-85 + SSE `previous_response_id` delta upload + streaming overlap; dynamic SR and zero-wasted/zero-violation gains come from Duplex visual servo, preemption, and `ReleaseGate`. Full 8-event / 4-suite breakdowns: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) · [`docs/benchmarks/`](docs/benchmarks/).</sub>
 
 ### Frontier LLM API Results (`gpt-6.3-astra`)
 
@@ -196,13 +182,7 @@ Paired evaluations comparing **PyRUA-Duplex** against **The original PyRUA-Lean 
   <img src="assets/duplex/frontier_astra_results.svg" width="100%" alt="PyRUA-Duplex vs. The Original PyRUA-Lean Harness on Frontier LLM API (gpt-6.3-astra)">
 </p>
 
-| Benchmark (`gpt-6.3-astra`) | Protocol | Original PyRUA-Lean Harness | **PyRUA-Duplex** | Gain |
-| :--- | :--- | ---: | ---: | ---: |
-| **RT-Bench** (all 5 scenarios) | `high` · 90 pairs | 73/90 (81.1%) · 90.6 s · $0.38 | **80/90 (88.9%)** · **48.1 s** · **$0.15** | **+7.8 pp** · **1.88×** · **−61% cost** |
-| **RT-Bench · Safety Hazard** | `high` · 15 pairs | 7/15 (46.7%) · 11.7 violations | **14/15 (93.3%)** · **0 violations** | **+46.6 pp** · **1.42×** · **0 violations** |
-| **LIBERO-MAX Dynamic** | `xhigh` · 40 pairs | 29/40 (72.5%) · 246.3 s · $1.37 | **31/40 (77.5%)** · **166.4 s** · **$0.80** | **+5.0 pp** · **1.48×** · **−42% cost** |
-| **LIBERO-MAX Base** | `xhigh` · 40 pairs | 29/40 (72.5%) · 245.7 s · $1.37 | **30/40 (75.0%)** · **157.1 s** · **$0.78** | **+2.5 pp** · **1.56×** · **−43% cost** |
-| **LIBERO-PRO Static** | `high` · 240 pairs | 220/240 (91.7%) · 107.1 s · 6 err (413) | **221/240 (92.1%)** · 0 err<br><sub>Static profile: 88.3% · **52.8 s** (med **27.7 s**) · **$0.23**</sub> | **0 vs 6 HTTP 413**<br><sub>Static profile: **2.03×** (med **2.89×**) · **−53% cost**</sub> |
+<sub>Additional details not shown in chart: **RT-Safety Hazard** cuts workspace violations from `11.7` to **`0`**; on **LIBERO-PRO Static** (`240` pairs), full Duplex achieves **`92.1%` (`221/240`) vs. `91.7%` (`220/240`)** with **`0` vs. `6` HTTP 413** errors (chart shows the `static` profile: `88.3%`, **2.03×** mean / **2.89×** median wall, **−53%** cost).</sub>
 
 ## Quick Start
 
