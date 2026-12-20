@@ -31,8 +31,7 @@
 - **Moving targets.** On RT-Bench, PyRUA-Duplex+Coder solved **13/15** trials versus **7/15** for the baseline, and median episode time fell from 23.53 s to 9.71 s (**2.42×**; mean 26.96 s to 11.88 s, **2.27×**). Duplex was faster on all seven pairs both solved. In a [post-hoc analysis](docs/PYRUA_DUPLEX.md#rt-bench), 11/15 Duplex episodes finished successfully with a single gripper close cycle, compared with 0/15 for the baseline.
 - **Mid-motion redirects.** Across 15 paired redirects, both harnesses solved **15/15**. After a goal change the old cell continued for a mean of 17.53 extra simulator steps with the turn-based harness and zero with Duplex (mean time to next tool call 2.303 s to 0.567 s).
 - **Zero privileged state for target poses.** The non-privileged target tracker estimates object motion from RGB-D and SAM3. The policy receives no simulator-provided target position, velocity or displacement vector. [Observation protocol](docs/PYRUA_DUPLEX.md#observations)
-- **Frontier LLM APIs (`gpt-6.3-astra`).** Native `--api-protocol openai_tools` support with automatic JPEG 92 (4:4:4) wire transport, HTTP/2 negotiation, and vision-window KV compaction (zero HTTP 413 failures). See paired results vs. **The original PyRUA-Lean Harness** below.
-- **Official Hosted API (`PyRUA-Coder-1.0`, 600 paired episodes).** Auto-enables `hosted_api` (JPEG-85 + prefix-digest-anchored SSE `previous_response_id` delta upload + full-duplex reflexes): **+9.2 pp** SR / **3.20×** faster on LIBERO-MAX (`n=240`), **+13.3 pp** SR / **2.57×** faster on RT-Bench (`n=60`), up to **+46.7 pp** SR / **5.04×** faster on real-time relocation & moving targets, and **2.8–3.2×** lower TTFA & reaction latency (`0` errors, `0` HTTP 429).
+- **Hosted & Frontier APIs.** Auto-optimizes for the official **PyRUA-Coder API** (`hosted_api`: **+9.2 pp** SR / **3.20×** on LIBERO-MAX, **+13.3 pp** / **2.57×** on RT-Bench, up to **+46.7 pp** / **5.04×** on moving & relocated targets) and **Frontier LLM APIs** (`gpt-6.3-astra` via `--api-protocol openai_tools`, zero HTTP 413). See paired results below.
 
 [Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Simulation results](#simulation-benchmark-results) · [Quick start](#quick-start) · [Contributors](#contributors) · [Citation](#citation)
 
@@ -172,7 +171,7 @@ Paired evaluations on `https://pyrua-coder-api.pku-dagroup.com/v1` under identic
 | **Wasted Steps After Redirect** (`RT-Bench n=15`) | 17.1 steps | **0.0 steps** | **−100%** |
 | **Hazard Violations During Pause** (`RT-Bench n=15`) | 12.2 steps | **0.0 steps** | **−100%** |
 
-<sub>Exact McNemar `p`: LIBERO-MAX `0.0046`, receptacle `0.0005`, target `0.0020`, moving target `0.0156`. Zero-timeout sensitivity: LIBERO-MAX `n=198` (`70.7% vs 68.2%`, **2.74×** med wall; receptacle `58.3% vs 12.5%`, `p=0.0010`), RT-Bench `n=53` (`94.3% vs 88.7%`, **2.48×** med wall). Speed gains come jointly from JPEG-85 + SSE `previous_response_id` delta upload + streaming overlap; dynamic SR and zero-wasted/zero-violation gains come from Duplex visual servo, preemption, and `ReleaseGate`. Full 8-event / 4-suite breakdowns: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) · [`docs/benchmarks/`](docs/benchmarks/).</sub>
+<sub>Full 8-event / 4-suite breakdowns and protocol notes: [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md#35-official-hosted-api-pyrua-coder-10-600-paired-episodes) · [`docs/benchmarks/`](docs/benchmarks/).</sub>
 
 ### Frontier LLM API Results (`gpt-6.3-astra`)
 
