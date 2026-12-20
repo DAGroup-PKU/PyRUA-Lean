@@ -2,7 +2,7 @@
 
 # PyRUA-Duplex
 
-### A Skydive-Style Full-Duplex & Streaming RUA Harness for PyRUA-Coder 1.0
+### A Skydive-Style Full-Duplex & Streaming RUA Harness
 
 <p align="center">
   Yintianrun Zhang<sup>*</sup> · <a href="https://xiwen1.github.io/">Kewei Zhang</a><sup>*</sup> · Wenbo Huang · Guodong Lv · <a href="https://ruiyangsi.github.io/">Ruiyang Si</a> · <a href="https://yeyeah.life/">Ye Huang</a> · <a href="https://gongshukai.github.io/">Shukai Gong</a><br>
