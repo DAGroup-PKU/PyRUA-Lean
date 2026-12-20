@@ -122,8 +122,8 @@ def parse_rpent_run(
             notes.append("tokens recomputed from the SDK stream (unique model requests)")
             if not exact["exact_output"]:
                 notes.append(
-                    "output tokens are the stream's partial snapshots (lower bound): "
-                    "no Claude Code transcript found"
+                    "output tokens include partial stream snapshots (lower bound): "
+                    "transcript counts are missing for one or more requests"
                 )
     return EpisodeMetrics(
         system="rpent",
@@ -160,7 +160,7 @@ def claude_stream_usage(run_dir: Path) -> dict[str, int] | None:
     partial snapshots, so the output count comes from Claude Code's own
     transcript of the session when one is found (``claude_*.transcript.jsonl``
     beside the stream, else ``~/.claude/projects/*/<session>.jsonl``) and
-    ``exact_output`` says whether it was.  ``None`` when the run has no stream.
+    ``exact_output`` says whether it covered every request.  ``None`` when the run has no stream.
     """
 
     streams = sorted(Path(run_dir).glob("claude_*.stream.jsonl"))
@@ -197,7 +197,7 @@ def claude_stream_usage(run_dir: Path) -> dict[str, int] | None:
     keys = ("input", "cache_read", "cache_creation", "output")
     totals = {key: sum(entry[key] for entry in per_message.values()) for key in keys}
     totals["requests"] = len(per_message)
-    totals["exact_output"] = int(bool(exact_output))
+    totals["exact_output"] = int(per_message.keys() <= exact_output.keys())
     return totals
 
 
@@ -226,9 +226,10 @@ def claude_transcript_output(run_dir: Path, session_id: str = "") -> dict[str, i
         message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
         usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
         message_id = str(message.get("id") or "")
-        if message_id:
+        tokens = _int(usage.get("output_tokens"))
+        if message_id and tokens is not None:
             seen = output.get(message_id, 0)
-            output[message_id] = max(seen, int(usage.get("output_tokens") or 0))
+            output[message_id] = max(seen, tokens)
     return output
 
 
