@@ -170,7 +170,7 @@ All comparisons are paired under identical model weights, tools, and task layout
   <img src="assets/duplex/frontier_astra_results.svg" width="100%" alt="PyRUA-Duplex vs. The Original PyRUA-Lean Harness on Frontier LLM API (gpt-6.3-astra)">
 </p>
 
-<sub>Additional highlights: **RT-Safety Hazard** reduces workspace violations from `11.7` to **`0`**; on **LIBERO-PRO Static** (`240` pairs), full Duplex achieves **`92.1%` vs. `91.7%`** with **`0` vs. `6` HTTP 413** errors (chart shows `static` profile: `88.3%`, **2.03×** wall, **−53%** cost).</sub>
+<sub>Not in chart: **RT-Safety** cuts violations from `11.7` to **`0`**; full Duplex on **LIBERO-PRO Static** reaches **`92.1%` vs. `91.7%`** (**`0` vs. `6` HTTP 413**).</sub>
 
 ---
 
