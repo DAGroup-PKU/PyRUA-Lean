@@ -49,11 +49,12 @@
 <!-- Newest first. An entry of another PyRUA project names the project in bold and links its page and paper. -->
 
 - [2026/12/16] ⚡ **PyRUA-Duplex: blog, project page and code are out.** A Skydive-style full-duplex and streaming
-  harness for PyRUA-Coder 1.0 that executes complete Python statements while the model is still writing code, tracks
-  moving objects without privileged target poses and interrupts motions on mid-flight goal changes. With identical
-  model weights and robot tools, it speeds up mean policy time on ten core RoboDojo tasks from 121.9 s to **83.6 s
-  (1.46×)**, cuts median RT-Bench moving-target episode time from 19.39 s to **9.04 s (2.14×)**, and lifts dynamic
-  LIBERO-MAX success from 158/240 to **172/240 (+5.8 pp)**.
+  harness for [PyRUA-Coder 1.0](https://dagroup-pku.github.io/PyRUA-Lean/coder/) and Frontier LLM APIs that executes
+  complete Python statements while the model is still writing code, tracks moving objects without privileged target
+  poses, and interrupts motions on mid-flight goal changes. Under identical weights and tools, it delivers **+9.2 pp**
+  SR / **3.20×** median speedup on LIBERO-MAX (240 pairs) and **100%** (15/15 vs. 8/15) / **4.37×** speedup on
+  RT-Bench moving targets via the Official Coder API, **+7.8 pp** / **1.88×** / **−61%** cost on RT-Bench with
+  `gpt-6.3-astra`, and **1.46×** policy speedup across all ten core RoboDojo tasks (`121.9 s → 83.6 s`).
   [[Page]](https://dagroup-pku.github.io/pyrua-duplex/)
   [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex)
   [[Docs]](https://github.com/DAGroup-PKU/PyRUA-Lean/blob/Duplex/docs/PYRUA_DUPLEX.md)
@@ -212,19 +213,19 @@ Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/C
     basket, stack cubes, write "Dex" with a brush and play piano with both hands; with the piano skill, a new piece
     from sheet music takes as little as 30 minutes.
 - **[PyRUA-Duplex](https://dagroup-pku.github.io/pyrua-duplex/)**: a Skydive-style full-duplex and streaming harness
-  for [PyRUA-Coder 1.0](https://dagroup-pku.github.io/PyRUA-Lean/coder/) that executes complete Python statements
-  while the model is still writing code, tracks moving objects and interrupts an action when the goal changes, using
-  identical model weights and robot tools. Code on the
+  for [PyRUA-Coder 1.0](https://dagroup-pku.github.io/PyRUA-Lean/coder/) and Frontier LLM APIs that executes complete
+  Python statements while the model is still writing code, tracks moving objects, and interrupts actions on goal
+  changes or workspace hazards—using identical model weights and robot tools. Code on the
   [`Duplex` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex).
-  - **Streaming & reflexes.** Incremental AST statement dispatch overlaps token decoding with robot execution
-    (**1.40×–1.72×** faster TTFA on LIBERO), mid-stream speculative SAM3 prefetch hides perception latency,
-    non-privileged RGB-D tracking adapts to moving targets, and sub-millisecond preemption interrupts a motion on
-    goal changes with zero extra simulator steps (against a mean of 15.6 for the turn-based harness).
-  - **RoboDojo core.** Across 10 core tasks (100 layouts), mean policy time falls from 121.9 s to **83.6 s (1.46×)**
-    with **81/100** solved in budget (vs. 79/100), improving all ten task means.
-  - **Moving targets & dynamic interventions.** On RT-Bench, median episode time drops from 19.39 s to **9.04 s
-    (2.14×)** with 12/15 single-grasp successes (vs. 0/15 for baseline); on dynamic LIBERO-MAX Lite-PRO (240 cases),
-    success rises from 158/240 to **172/240 (+5.8 pp)** with **1.40×** faster TTFA.
+  - **Official Coder API (`PyRUA-Coder-1.0`).** Across 600 paired episodes (`hosted_api`), Duplex delivers **+9.2 pp**
+    SR / **3.20×** median speedup on LIBERO-MAX (240 pairs), **+13.3 pp** / **2.57×** on RT-Bench (60 pairs), and
+    **100%** (15/15 vs. 8/15) / **4.37×** faster completion on moving targets, with **0** wasted redirect steps and
+    **0** workspace pause violations.
+  - **Frontier LLM APIs (`gpt-6.3-astra`).** Achieves **+7.8 pp** SR / **1.88×** faster / **−61%** API cost on
+    RT-Bench, **+46.6 pp** (`0` vs. `11.7` violations) on RT-Safety, **+5.0 pp** / **1.48×** / **−42%** cost on
+    LIBERO-MAX Dynamic, and **0** vs. `6` HTTP 413 errors on LIBERO-PRO Static.
+  - **RoboDojo core (Isaac Sim 5.1).** Across 10 core tasks (100 layouts, local `PyRUA-Coder-1.0`), mean policy time
+    falls from 121.9 s to **83.6 s (1.46×)** with **81/100** solved in budget (vs. 79/100), improving all ten tasks.
 
 ## 🚀 Quick start
 

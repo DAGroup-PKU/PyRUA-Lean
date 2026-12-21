@@ -1,6 +1,6 @@
 # PyRUA-Duplex
 
-<p align="center"><b>PyRUA-Duplex: A Skydive-Style Full-Duplex &amp; Streaming RUA Harness for PyRUA-Coder 1.0</b></p>
+<p align="center"><b>PyRUA-Duplex: A Skydive-Style Full-Duplex &amp; Streaming RUA Harness</b></p>
 
 <p align="center">
   <a href="https://dagroup-pku.github.io/pyrua-duplex/"><img src="https://img.shields.io/badge/Blog%20%26%20Project%20Page-PyRUA--Duplex-8C0000.svg" alt="Blog & Project Page"></a>
@@ -15,13 +15,14 @@ This page summarizes **PyRUA-Duplex**, a Skydive-style full-duplex and streaming
 
 ??? abstract "Overview"
 
-    **PyRUA-Duplex** lets PyRUA-Coder 1.0 execute complete Python statements while the model is still writing code,
-    track moving objects using non-privileged RGB-D and SAM3 perception, and interrupt an action immediately when the
-    goal changes or a workspace hazard appears. Both the turn-based PyRUA Coder harness and PyRUA-Duplex run with
-    identical model weights and robot tools. Across ten core RoboDojo tasks, mean policy time falls from 121.9 s to
-    83.6 s (1.46×); on RT-Bench moving targets, median episode time drops from 19.39 s to 9.04 s (2.14×); on dynamic
-    LIBERO-MAX Lite-PRO, success rises from 158/240 to 172/240 (+5.8 pp); and after a mid-motion goal redirect,
-    the old cell continues for zero extra simulator steps (against a mean of 15.6 for the turn-based harness).
+    **PyRUA-Duplex** executes complete Python statements while the VLM is still decoding, tracks moving objects using
+    non-privileged RGB-D and SAM3 perception, and interrupts actions immediately when the goal changes or a workspace
+    hazard appears—using identical model weights and robot tools. On the **Official Coder API** (`PyRUA-Coder-1.0`,
+    600 paired episodes), it gains **+9.2 pp** SR / **3.20×** median speedup on LIBERO-MAX and **100%** (15/15 vs.
+    8/15) / **4.37×** speedup on RT-Bench moving targets with **0** wasted redirect steps and **0** pause violations.
+    On **Frontier LLM APIs** (`gpt-6.3-astra`), it gains **+7.8 pp** SR / **1.88×** speed / **−61%** cost on RT-Bench
+    and **+46.6 pp** on RT-Safety with zero HTTP 413 failures. Across ten core **RoboDojo** tasks in Isaac Sim 5.1,
+    mean policy time falls from 121.9 s to **83.6 s (1.46×)**.
 
 ![PyRUA-Duplex architecture timeline: when the goal changes, PyRUA Coder Harness completes its old cell while PyRUA-Duplex+Coder interrupts the reach and replans](https://raw.githubusercontent.com/DAGroup-PKU/PyRUA-Lean/Duplex/assets/duplex/architecture_timeline.png)
 
@@ -53,18 +54,23 @@ ______________________________________________________________________
 
 ## Results
 
-Each paired benchmark runs the same layouts once per harness with identical PyRUA-Coder 1.0 weights.
+Each paired benchmark runs the same layouts once per harness with identical model weights and robot tools.
 
-| Benchmark | Tasks and sampling | PyRUA Coder Harness | PyRUA-Duplex+Coder | Gain |
+![PyRUA-Duplex Full-Envelope Gains — Official Coder API & Frontier LLM APIs](https://raw.githubusercontent.com/DAGroup-PKU/PyRUA-Lean/Duplex/assets/duplex/api_radar_overview.svg)
+
+| Evaluation | Sampling | Baseline Harness | **PyRUA-Duplex** | Gain |
 | :--- | :--- | ---: | ---: | ---: |
-| **RoboDojo core** | 10 tasks × 10 layouts | 79/100 in budget · 121.9 s policy | **81/100** in budget · **83.6 s** policy | **+2.0 pp** · **1.46×** policy · **1.36×** E2E |
-| **RT-Bench** | 15 moving-target cases | 12/15 · 19.39 s median · 0/15 single-grasp | **12/15** · **9.04 s** median · **12/15** single-grasp | **2.14×** median episode time |
-| **LIBERO-MAX** (Lite-PRO dynamic) | 8 events × 30 cases (40 tasks, 1 seed) | 158/240 · 1.914 s TTFA | **172/240** · **1.364 s** TTFA | **+5.8 pp** · **1.40×** TTFA |
-| **LIBERO-Long** | 10 tasks × 5 seeds | 38/50 · 1.50 s TTFA · 45.7 s wall | **39/50** · **0.87 s** TTFA · **36.3 s** wall | **+2.0 pp** · **1.72×** TTFA · **1.26×** E2E |
-| **LIBERO** (Four suites) | 20 tasks × 1 seed (5 per suite) | 19/20 · 0.799 s TTFA | **19/20** · **0.476 s** TTFA | **1.68×** TTFA (**1.59×** E2E w/ streaming) |
+| **Official Coder API · LIBERO-MAX** (`PyRUA-Coder-1.0`) | 240 pairs · 8 events | 57.5% · 134.4 s med | **66.7%** · **41.9 s** med | **+9.2 pp** · **3.20×** wall · **3.19×** TTFA |
+| **Official Coder API · RT-Bench** (`PyRUA-Coder-1.0`) | 60 pairs · 4 suites | 80.0% · 90.7 s med | **93.3%** · **35.2 s** med | **+13.3 pp** · **2.57×** wall · **0** wasted/viol. |
+| **Official Coder API · Moving Target** (`PyRUA-Coder-1.0`) | 15 pairs · RT-Bench | 53.3% · 120.8 s med | **100.0%** · **27.6 s** med | **+46.7 pp** · **4.37×** wall |
+| **Frontier API · RT-Bench** (`gpt-6.3-astra`) | 90 pairs · `high` | 81.1% · 90.6 s · $0.38 | **88.9%** · **48.1 s** · **$0.15** | **+7.8 pp** · **1.88×** · **−61%** cost |
+| **Frontier API · RT-Safety** (`gpt-6.3-astra`) | 15 pairs · `high` | 46.7% · 11.7 viol. | **93.3%** · **0** viol. | **+46.6 pp** · **1.42×** · **−52%** cost |
+| **Frontier API · LIBERO-MAX Dynamic** (`gpt-6.3-astra`) | 40 pairs · `xhigh` | 72.5% · 246.3 s · $1.37 | **77.5%** · **166.4 s** · **$0.80** | **+5.0 pp** · **1.48×** · **−42%** cost |
+| **RoboDojo core** (Isaac Sim 5.1, local `PyRUA-Coder-1.0`) | 10 tasks × 10 layouts | 79/100 · 121.9 s policy | **81/100** · **83.6 s** policy | **+2.0 pp** · **1.46×** policy · **1.36×** E2E |
 
-Real-robot videos and side-by-side replays are available on the
-[Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/#real).
+Detailed bar charts, real-robot videos, and side-by-side replays are available on the
+[Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) and the
+[`Duplex` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex).
 
 ______________________________________________________________________
 
