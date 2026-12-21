@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/favicon.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -57,7 +57,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1575,7 +1575,7 @@
 
 
 <h1 id="pyrua-duplex">PyRUA-Duplex<a class="headerlink" href="#pyrua-duplex" title="Permanent link">&para;</a></h1>
-<p align="center"><b>PyRUA-Duplex: A Skydive-Style Full-Duplex &amp; Streaming RUA Harness for PyRUA-Coder 1.0</b></p>
+<p align="center"><b>PyRUA-Duplex: A Skydive-Style Full-Duplex &amp; Streaming RUA Harness</b></p>
 
 <p align="center">
   <a href="https://dagroup-pku.github.io/pyrua-duplex/"><img src="https://img.shields.io/badge/Blog%20%26%20Project%20Page-PyRUA--Duplex-8C0000.svg" alt="Blog & Project Page"></a>
@@ -1589,13 +1589,14 @@
 <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex"><code>Duplex</code> branch</a>.</p>
 <details class="abstract">
 <summary>Overview</summary>
-<p><strong>PyRUA-Duplex</strong> lets PyRUA-Coder 1.0 execute complete Python statements while the model is still writing code,
-track moving objects using non-privileged RGB-D and SAM3 perception, and interrupt an action immediately when the
-goal changes or a workspace hazard appears. Both the turn-based PyRUA Coder harness and PyRUA-Duplex run with
-identical model weights and robot tools. Across ten core RoboDojo tasks, mean policy time falls from 121.9 s to
-83.6 s (1.46×); on RT-Bench moving targets, median episode time drops from 19.39 s to 9.04 s (2.14×); on dynamic
-LIBERO-MAX Lite-PRO, success rises from 158/240 to 172/240 (+5.8 pp); and after a mid-motion goal redirect,
-the old cell continues for zero extra simulator steps (against a mean of 15.6 for the turn-based harness).</p>
+<p><strong>PyRUA-Duplex</strong> executes complete Python statements while the VLM is still decoding, tracks moving objects using
+non-privileged RGB-D and SAM3 perception, and interrupts actions immediately when the goal changes or a workspace
+hazard appears—using identical model weights and robot tools. On the <strong>Official Coder API</strong> (<code>PyRUA-Coder-1.0</code>,
+600 paired episodes), it gains <strong>+9.2 pp</strong> SR / <strong>3.20×</strong> median speedup on LIBERO-MAX and <strong>100%</strong> (15/15 vs.
+8/15) / <strong>4.37×</strong> speedup on RT-Bench moving targets with <strong>0</strong> wasted redirect steps and <strong>0</strong> pause violations.
+On <strong>Frontier LLM APIs</strong> (<code>gpt-6.3-astra</code>), it gains <strong>+7.8 pp</strong> SR / <strong>1.88×</strong> speed / <strong>−61%</strong> cost on RT-Bench
+and <strong>+46.6 pp</strong> on RT-Safety with zero HTTP 413 failures. Across ten core <strong>RoboDojo</strong> tasks in Isaac Sim 5.1,
+mean policy time falls from 121.9 s to <strong>83.6 s (1.46×)</strong>.</p>
 </details>
 <p><img alt="PyRUA-Duplex architecture timeline: when the goal changes, PyRUA Coder Harness completes its old cell while PyRUA-Duplex+Coder interrupts the reach and replans" src="https://raw.githubusercontent.com/DAGroup-PKU/PyRUA-Lean/Duplex/assets/duplex/architecture_timeline.png" /></p>
 <hr />
@@ -1621,57 +1622,73 @@ changing model weights or tool schemas:</p>
 <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/blob/Duplex/docs/PYRUA_DUPLEX.md"><code>docs/PYRUA_DUPLEX.md</code></a>.</p>
 <hr />
 <h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
-<p>Each paired benchmark runs the same layouts once per harness with identical PyRUA-Coder 1.0 weights.</p>
+<p>Each paired benchmark runs the same layouts once per harness with identical model weights and robot tools.</p>
+<p><img alt="PyRUA-Duplex Full-Envelope Gains — Official Coder API &amp; Frontier LLM APIs" src="https://raw.githubusercontent.com/DAGroup-PKU/PyRUA-Lean/Duplex/assets/duplex/api_radar_overview.svg" /></p>
 <table>
 <thead>
 <tr>
-<th style="text-align: left;">Benchmark</th>
-<th style="text-align: left;">Tasks and sampling</th>
-<th style="text-align: right;">PyRUA Coder Harness</th>
-<th style="text-align: right;">PyRUA-Duplex+Coder</th>
+<th style="text-align: left;">Evaluation</th>
+<th style="text-align: left;">Sampling</th>
+<th style="text-align: right;">Baseline Harness</th>
+<th style="text-align: right;"><strong>PyRUA-Duplex</strong></th>
 <th style="text-align: right;">Gain</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align: left;"><strong>RoboDojo core</strong></td>
+<td style="text-align: left;"><strong>Official Coder API · LIBERO-MAX</strong> (<code>PyRUA-Coder-1.0</code>)</td>
+<td style="text-align: left;">240 pairs · 8 events</td>
+<td style="text-align: right;">57.5% · 134.4 s med</td>
+<td style="text-align: right;"><strong>66.7%</strong> · <strong>41.9 s</strong> med</td>
+<td style="text-align: right;"><strong>+9.2 pp</strong> · <strong>3.20×</strong> wall · <strong>3.19×</strong> TTFA</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Official Coder API · RT-Bench</strong> (<code>PyRUA-Coder-1.0</code>)</td>
+<td style="text-align: left;">60 pairs · 4 suites</td>
+<td style="text-align: right;">80.0% · 90.7 s med</td>
+<td style="text-align: right;"><strong>93.3%</strong> · <strong>35.2 s</strong> med</td>
+<td style="text-align: right;"><strong>+13.3 pp</strong> · <strong>2.57×</strong> wall · <strong>0</strong> wasted/viol.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Official Coder API · Moving Target</strong> (<code>PyRUA-Coder-1.0</code>)</td>
+<td style="text-align: left;">15 pairs · RT-Bench</td>
+<td style="text-align: right;">53.3% · 120.8 s med</td>
+<td style="text-align: right;"><strong>100.0%</strong> · <strong>27.6 s</strong> med</td>
+<td style="text-align: right;"><strong>+46.7 pp</strong> · <strong>4.37×</strong> wall</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Frontier API · RT-Bench</strong> (<code>gpt-6.3-astra</code>)</td>
+<td style="text-align: left;">90 pairs · <code>high</code></td>
+<td style="text-align: right;">81.1% · 90.6 s · $0.38</td>
+<td style="text-align: right;"><strong>88.9%</strong> · <strong>48.1 s</strong> · <strong>$0.15</strong></td>
+<td style="text-align: right;"><strong>+7.8 pp</strong> · <strong>1.88×</strong> · <strong>−61%</strong> cost</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Frontier API · RT-Safety</strong> (<code>gpt-6.3-astra</code>)</td>
+<td style="text-align: left;">15 pairs · <code>high</code></td>
+<td style="text-align: right;">46.7% · 11.7 viol.</td>
+<td style="text-align: right;"><strong>93.3%</strong> · <strong>0</strong> viol.</td>
+<td style="text-align: right;"><strong>+46.6 pp</strong> · <strong>1.42×</strong> · <strong>−52%</strong> cost</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Frontier API · LIBERO-MAX Dynamic</strong> (<code>gpt-6.3-astra</code>)</td>
+<td style="text-align: left;">40 pairs · <code>xhigh</code></td>
+<td style="text-align: right;">72.5% · 246.3 s · $1.37</td>
+<td style="text-align: right;"><strong>77.5%</strong> · <strong>166.4 s</strong> · <strong>$0.80</strong></td>
+<td style="text-align: right;"><strong>+5.0 pp</strong> · <strong>1.48×</strong> · <strong>−42%</strong> cost</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>RoboDojo core</strong> (Isaac Sim 5.1, local <code>PyRUA-Coder-1.0</code>)</td>
 <td style="text-align: left;">10 tasks × 10 layouts</td>
-<td style="text-align: right;">79/100 in budget · 121.9 s policy</td>
-<td style="text-align: right;"><strong>81/100</strong> in budget · <strong>83.6 s</strong> policy</td>
+<td style="text-align: right;">79/100 · 121.9 s policy</td>
+<td style="text-align: right;"><strong>81/100</strong> · <strong>83.6 s</strong> policy</td>
 <td style="text-align: right;"><strong>+2.0 pp</strong> · <strong>1.46×</strong> policy · <strong>1.36×</strong> E2E</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong>RT-Bench</strong></td>
-<td style="text-align: left;">15 moving-target cases</td>
-<td style="text-align: right;">12/15 · 19.39 s median · 0/15 single-grasp</td>
-<td style="text-align: right;"><strong>12/15</strong> · <strong>9.04 s</strong> median · <strong>12/15</strong> single-grasp</td>
-<td style="text-align: right;"><strong>2.14×</strong> median episode time</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong>LIBERO-MAX</strong> (Lite-PRO dynamic)</td>
-<td style="text-align: left;">8 events × 30 cases (40 tasks, 1 seed)</td>
-<td style="text-align: right;">158/240 · 1.914 s TTFA</td>
-<td style="text-align: right;"><strong>172/240</strong> · <strong>1.364 s</strong> TTFA</td>
-<td style="text-align: right;"><strong>+5.8 pp</strong> · <strong>1.40×</strong> TTFA</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong>LIBERO-Long</strong></td>
-<td style="text-align: left;">10 tasks × 5 seeds</td>
-<td style="text-align: right;">38/50 · 1.50 s TTFA · 45.7 s wall</td>
-<td style="text-align: right;"><strong>39/50</strong> · <strong>0.87 s</strong> TTFA · <strong>36.3 s</strong> wall</td>
-<td style="text-align: right;"><strong>+2.0 pp</strong> · <strong>1.72×</strong> TTFA · <strong>1.26×</strong> E2E</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong>LIBERO</strong> (Four suites)</td>
-<td style="text-align: left;">20 tasks × 1 seed (5 per suite)</td>
-<td style="text-align: right;">19/20 · 0.799 s TTFA</td>
-<td style="text-align: right;"><strong>19/20</strong> · <strong>0.476 s</strong> TTFA</td>
-<td style="text-align: right;"><strong>1.68×</strong> TTFA (<strong>1.59×</strong> E2E w/ streaming)</td>
 </tr>
 </tbody>
 </table>
-<p>Real-robot videos and side-by-side replays are available on the
-<a href="https://dagroup-pku.github.io/pyrua-duplex/#real">Blog &amp; Project Page</a>.</p>
+<p>Detailed bar charts, real-robot videos, and side-by-side replays are available on the
+<a href="https://dagroup-pku.github.io/pyrua-duplex/">Blog &amp; Project Page</a> and the
+<a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Duplex"><code>Duplex</code> branch</a>.</p>
 <hr />
 <h2 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
 <p>Set up LIBERO and SAM3 following the <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/blob/Duplex/docs/GETTING_STARTED.md#setup"><code>Duplex</code> getting started guide</a>,
