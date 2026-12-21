@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyRUA-Daily · 2026-12-22 社区日报</title>
+<meta name="description" content="今日讨论聚焦 PyRUA 小模型后训练的成本与路线取舍（Stage 1 蒸馏受限于 API 费用，Stage 2 Agentic RL 受限于算力，对 Qwen 直接做 RL 性价比极低，需先蒸馏 Astra 的高效代码 pattern），并抛出 skydive 按需加载 skill 导致 harness 变厚的架构问">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261222.pdf" download>下载 PDF</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    
+    <a href="#themes">核心讨论 (2)</a>
+    <a class="toc-sub" href="#theme-1">01 · PyRUA 小模型训练：Stage </a><a class="toc-sub" href="#theme-2">02 · skydive 按需读取 skill</a>
+    
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="active" href="../2026-12-22/">2026-12-22</a><a class="" href="../2026-12-21/">2026-12-21</a><a class="" href="../2026-12-20/">2026-12-20</a><a class="" href="../2026-12-19/">2026-12-19</a><a class="" href="../2026-12-18/">2026-12-18</a><a class="" href="../2026-12-17/">2026-12-17</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
+
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">开源社区日报 · 第 20261222 期</div>
+      <h1>PyRUA 社区日报</h1>
+      <p class="sub">北京时间 12-21 06:00 至 12-22 06:00 前 · 一群 36 条，二群 6 条，纯文本 21 条，引用 11 条，图片 0 张</p>
+
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill current" href="../2026-12-22/">2026-12-22</a><a class="issue-pill" href="../2026-12-21/">2026-12-21</a><a class="issue-pill" href="../2026-12-20/">2026-12-20</a><a class="issue-pill" href="../2026-12-19/">2026-12-19</a><a class="issue-pill" href="../2026-12-18/">2026-12-18</a><a class="issue-pill" href="../2026-12-17/">2026-12-17</a><a class="issue-pill" href="../2026-12-16/">2026-12-16</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
+
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261222.pdf" download>↓ 下载手机大字版 PDF</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">2</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">12</div><div class="metric-lbl">发言席位<br>（按群计）</div></div>
+        <div class="metric-card"><div class="metric-val">0</div><div class="metric-lbl">精选资源</div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="tldr"><div class="tldr-card"><div class="tldr-label">本日社区速览</div><p class="tldr-text">今日讨论聚焦 PyRUA 小模型后训练的成本与路线取舍（Stage 1 蒸馏受限于 API 费用，Stage 2 Agentic RL 受限于算力，对 Qwen 直接做 RL 性价比极低，需先蒸馏 Astra 的高效代码 pattern），并抛出 skydive 按需加载 skill 导致 harness 变厚的架构问题。</p></div></section>
+    
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">讨论</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-22_01_topic_heat.png" alt="图 1 — 各议题引用的讨论消息数" loading="lazy"><figcaption>图 1 — 各议题引用的讨论消息数（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">PyRUA 小模型训练：Stage 1 蒸馏与 Stage 2 Agentic RL 的成本及路线取舍</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">成本瓶颈与蒸馏源</span>面对外部 API 在新任务、新场景失败后难以定位和修改，以及从零训练 27B 成本过高的问题，有开发者考虑转向 4B/9B 方案，并探讨以私有化部署的 DeepSeek-V4.1-Flash（无额外 token 费用，但无法为每台机器人独立部署）作为蒸馏源。项目方说明目前尚未做 4B/9B 适配；训练开销的瓶颈在两阶段截然不同：Stage 1 的主要瓶颈是蒸馏 API 费用，Stage 2（Agentic RL）的瓶颈则是算力。资源分配取决于预算结构，API 充足时可通过蒸馏拉高模型上限，除项目方 API 外也可尝试 DeepSeek。</li><li class="voice-item"><span class="speaker">基座能力与性价比</span>Stage 1 与 Stage 2 的投入产出比高度依赖基座模型能力。项目方指出，对 Qwen 直接做 Agentic RL 性价比极低；相比之下，先蒸馏 Astra 的核心价值在于其不仅能力强，而且生成的代码效率高，能让开源模型先学到优质的代码 pattern，在此基础上再考虑通过 Agentic RL 进一步提升。</li><li class="voice-item"><span class="speaker">数据采集与后训练路线</span>在数据获取与路线选择上，社区补充了三点观察：一是通过 Codex 订阅调用 Astra 获取数据成本较低，但存在概率性降智风险；二是针对小模型是否只需蒸馏的讨论，有观点认为直接基于大模型做 OPD 是更优路线，只是外部无法获取 Astra 权重，由 Astra 自身做小模型 OPD 效果应最好；三是现有的 LIBERO、RoboDojo 等仿真基础设施并非专为蒸馏 Astra 与 RL 后训练 Qwen 设计，仍有改进空间。</li></ul><div class="consensus"><span class="consensus-lbl">讨论小结</span>围绕小模型落地，明确了蒸馏与 Agentic RL 的成本瓶颈差异、先蒸馏优质代码 pattern 的必要性，以及 OPD 与仿真基建的现实约束。</div></article><figure class="fig-card"><img src="charts/pyrua_2026-12-22_02_community_voice.png" alt="图 2 — 双群消息分布" loading="lazy"><figcaption>图 2 — 双群消息分布（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">skydive 按需读取 skill 与 harness 复杂度权衡</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">框架设计权衡</span>有开发者提出，skydive 目前无法像其他 agent 那样根据任务按需读取 skill；若在外部自行补齐按需加载机制，又担心导致 harness 越来越厚，该架构取舍问题在群内被抛出待解。</li></ul></article><figure class="fig-card"><img src="charts/pyrua_2026-12-22_03_rhythm.png" alt="图 3 — 从截稿前一天到当日的讨论节奏" loading="lazy"><figcaption>图 3 — 从截稿前一天到当日的讨论节奏（点击图表放大预览）</figcaption></figure>
+    </section>
+
+    
+
+    <footer class="site-footer">
+      <span>PyRUA 社区日报 · 北京大学 DAGroup 开源社区（每日北京时间 06:00 截稿）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
+<script>
+document.querySelectorAll('.fig-card img').forEach(function(img){
+  img.addEventListener('click', function(){
+    document.getElementById('lb-img').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+});
+</script>
+</body>
+</html>

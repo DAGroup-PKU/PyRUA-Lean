@@ -3,6 +3,36 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-22",
+      "window_start": "2026-12-21T06:00:00+08:00",
+      "window_end": "2026-12-22T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 36,
+        "pyrua-community-v2": 6
+      },
+      "text_count": 21,
+      "pdf_sha256": "3e21bc105f163f26b78d6c5c34b73b18d24c45f9562d6b4104a060c208093764",
+      "quality_passed": true,
+      "editorial_mode": "llm",
+      "title": "PyRUA 社区日报 · 2026-12-22",
+      "tldr": "今日讨论聚焦 PyRUA 小模型后训练的成本与路线取舍（Stage 1 蒸馏受限于 API 费用，Stage 2 Agentic RL 受限于算力，对 Qwen 直接做 RL 性价比极低，需先蒸馏 Astra 的高效代码 pattern），并抛出 skydive 按需加载 skill 导致 harness 变厚的架构问题。",
+      "theme_count": 2,
+      "member_count": 12,
+      "resource_count": 0,
+      "theme_titles": [
+        "PyRUA 小模型训练：Stage 1 蒸馏与 Stage 2 Agentic RL 的成本及路线取舍",
+        "skydive 按需读取 skill 与 harness 复杂度权衡"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261222.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-22/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-22/PyRUA社区日报_20261222.pdf"
+    },
+    {
       "day": "2026-12-21",
       "window_start": "2026-12-20T06:00:00+08:00",
       "window_end": "2026-12-21T06:00:00+08:00",
