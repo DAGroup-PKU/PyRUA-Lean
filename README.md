@@ -27,10 +27,10 @@
 
 **PyRUA-Duplex** executes Python robot statements while the VLM is still decoding, tracks moving objects from RGB-D + SAM3 (zero privileged target state), and interrupts actions mid-motion when the goal or workspace changes—using the exact same model weights and tools.
 
-- **Faster execution:** **1.46×** policy speedup across all 10 core RoboDojo tasks (`121.9 s → 83.6 s`); **1.40×–1.72×** faster TTFA on LIBERO.
-- **In-flight visual servo:** **13/15 vs. 7/15** solved on RT-Bench moving targets (**2.42×** median speedup; 11/15 vs. 0/15 single-close grasps) with no simulator-provided target poses ([observation protocol](docs/PYRUA_DUPLEX.md#observations)).
-- **Instant preemption & safety:** **0 vs. 17.5** wasted steps after mid-motion redirects and **0** workspace violations during active safety pauses.
-- **Official Coder & Frontier APIs:** Auto-optimizes for the official **PyRUA-Coder API** (`hosted_api`: up to **+46.7 pp** SR / **5.04×** speed) and **Frontier LLM APIs** (`gpt-6.3-astra`: up to **+46.6 pp** SR / **2.03×** speed / **−61%** cost, zero HTTP 413).
+- **Official Coder API (`PyRUA-Coder-1.0`):** **+9.2 pp** SR / **3.20×** faster on LIBERO-MAX (240 pairs), **+13.3 pp** / **2.57×** on RT-Bench (60 pairs), and **100%** (15/15) / **4.37×** faster on moving targets with zero privileged target poses ([observation protocol](docs/PYRUA_DUPLEX.md#observations)).
+- **Frontier LLM APIs (`gpt-6.3-astra`):** **+7.8 pp** SR / **1.88×** faster / **−61%** cost on RT-Bench, **+46.6 pp** on RT-Safety (`0` violations), and **0** HTTP 413 errors across all episodes.
+- **Instant preemption & safety:** **0** wasted steps after mid-motion redirects and **0** workspace violations during active safety pauses.
+- **Cross-simulator speed (RoboDojo):** **1.46×** policy speedup across all 10 core Isaac Sim 5.1 tasks (`121.9 s → 83.6 s`, local `PyRUA-Coder-1.0`).
 
 [Blog & Project Page](https://dagroup-pku.github.io/pyrua-duplex/) · [Real robot videos](https://dagroup-pku.github.io/pyrua-duplex/#real) · [Benchmarks](#simulation-benchmark-results) · [Quick start](#quick-start) · [Citation](#citation)
 
@@ -126,16 +126,7 @@ Implemented under [`src/pyrualean/skydive/`](src/pyrualean/skydive/) ([full arch
 
 ## Simulation Benchmark Results
 
-All comparisons are paired under identical model weights, tools, and task layouts ([protocols & raw JSONL](docs/PYRUA_DUPLEX.md) · [`docs/benchmarks/`](docs/benchmarks/)).
-
-### Local `PyRUA-Coder-1.0`
-
-| Benchmark | Sampling | PyRUA Coder Harness | **PyRUA-Duplex+Coder** | Gain |
-| :--- | :--- | ---: | ---: | ---: |
-| **RoboDojo core** | 10 tasks × 10 layouts | 79/100 · 121.9 s policy | **81/100** · **83.6 s** policy | **+2.0 pp** · **1.46×** policy (**1.36×** E2E) |
-| **LIBERO-MAX** (dynamic) | 8 events × 30 cases | 158/240 · 1.914 s TTFA | **172/240** · **1.364 s** TTFA | **+5.8 pp** · **1.40×** TTFA |
-| **LIBERO-Long** | 10 tasks × 5 seeds | 38/50 · 1.50 s TTFA · 45.7 s | **39/50** · **0.87 s** TTFA · **36.3 s** | **+2.0 pp** · **1.72×** TTFA · **1.26×** E2E |
-| **LIBERO** (4 suites) | 20 tasks × 1 seed | 19/20 · 0.799 s TTFA | **19/20** · **0.476 s** TTFA | **1.68×** TTFA (**1.59×** E2E streaming) |
+All comparisons are paired under identical model weights, tools, and task layouts ([full protocols & archived local/API JSONL](docs/PYRUA_DUPLEX.md) · [`docs/benchmarks/`](docs/benchmarks/)).
 
 ### API Benchmark Overview (Official Coder API & Frontier LLM APIs)
 
@@ -171,6 +162,10 @@ All comparisons are paired under identical model weights, tools, and task layout
 </p>
 
 <sub>Not in chart: **RT-Safety** cuts violations from `11.7` to **`0`**; full Duplex on **LIBERO-PRO Static** reaches **`92.1%` vs. `91.7%`** (**`0` vs. `6` HTTP 413**).</sub>
+
+### Cross-Simulator · RoboDojo Core (Isaac Sim 5.1)
+
+Paired local `PyRUA-Coder-1.0` evaluation across **10 tasks × 10 layouts** (100 pairs): **81/100 vs. 79/100** solved in budget, mean policy time **83.6 s vs. 121.9 s** (**1.46×** policy · **1.36×** E2E, faster on all 10/10 tasks). Local ckpt LIBERO/RT-Bench archives are in [`docs/PYRUA_DUPLEX.md`](docs/PYRUA_DUPLEX.md).
 
 ---
 
