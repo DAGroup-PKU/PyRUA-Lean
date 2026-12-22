@@ -1,7 +1,13 @@
 # Running Episodes
 
-`pyrualean play` runs one episode: it boots the robot, gives the agent the task and serves its code until the
-episode is over.
+For [Coder episodes and batches](../robots/coder.md#run-an-episode-or-a-subset), use
+`pyrualean coder play` or `pyrualean coder eval`. To try [Uni](../robots/uni.md), start
+with `pyrualean probe` and then run `pyrualean play --robot uni_gripper` with a task source.
+
+## Lean on RPent
+
+The following example assumes the [LIBERO-PRO environment](../getting-started/rpent.md).
+`pyrualean play` boots the robot, gives the agent the task and runs the generated code.
 
 ```bash
 pyrualean play --arm cells --suite libero_spatial_swap --task 7 --seed 2 \

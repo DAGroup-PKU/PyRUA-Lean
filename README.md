@@ -5,46 +5,130 @@
   </picture>
 </p>
 
-<!-- PyRUA projects: PyRUA-Lean and PyRUA-Coder stay on the first line. Every other project adds
-     ` | <a href="<its project page>"><b>🌐 PyRUA-Name</b></a>` to the second line,
-     in the order of "More PyRUA papers" in Introduction -->
-<h3 align="center">
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/docs/"><b>📚 Docs</b></a> |
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/"><b>🌐 PyRUA-Lean</b></a> |
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/"><b>🌐 PyRUA-Coder</b></a>
-</h3>
-<h4 align="center">
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/"><b>🌐 PyRUA-DataFarm</b></a> |
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/real/"><b>🌐 PyRUA-REAL</b></a> |
-<a href="https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/"><b>🌐 PyRUA-RSIJudge</b></a> |
-<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a> |
-<a href="https://dagroup-pku.github.io/pyrua-duplex/"><b>🌐 PyRUA-Duplex</b></a>
-</h4>
-
 <p align="center">
-  <a href="https://dagroup-pku.github.io/PyRUA-Lean/"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg"></a> &ensp;
-  <a href="https://arxiv.org/abs/2610.01939"><img src="https://img.shields.io/badge/arXiv-2610.01939-b31b1b.svg"></a> &ensp;
-  <a href="https://huggingface.co/DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B"><img src="https://img.shields.io/badge/🤗%20HuggingFace-Model-yellow.svg"></a> &ensp;
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg"></a> &ensp;
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white"></a>
-</p>
-
-<!-- WeChat group QR code. WeChat expires it 7 days after it is made (this one on 2026/12/21):
-     to renew it, overwrite docs/assets/wechat-group.jpg with the new code and keep the file name -->
-<p align="center">
-  <img src="docs/assets/wechat-group.jpg" width="240" alt="WeChat QR code of the PyRUA community group (PyRUA 社区交流群)"><br>
-  <sub>微信扫码加入 PyRUA 社区交流群<br>Scan with WeChat to join the PyRUA community group</sub>
+  <strong>PyRUA-Lean</strong> lets a vision model control a robot by writing Python.<br>
+  Run a Lean policy, try PyRUA-Coder 1.0, or connect your own multimodal model.
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
-    <img src="docs/assets/overview.png" width="100%"
-         alt="PyRUA-Lean at a glance. Top: against tool calling with the same planner and primitives, success rate 63.1% to 71.7% overall, 65% fewer input tokens and 2.2x cheaper per solved episode. Bottom left: RoboDojo, 51.6% average success rate against 32.3% for the best entry of the public leaderboard. Bottom right: PyRUA-Lean Coder v0.1-4B, 18.8% to 44.1% on unseen task instances after GRPO training on 45 LIBERO-PRO instances">
-  </picture>
+  <a href="https://pypi.org/project/pyrualean/"><img src="https://img.shields.io/pypi/v/pyrualean?logo=pypi&amp;logoColor=white&amp;color=8C0000" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/pyrualean/"><img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&amp;logoColor=white" alt="Python 3.10 and up"></a>
+  <a href="https://dagroup-pku.github.io/PyRUA-Lean/docs/"><img src="https://img.shields.io/badge/Docs-Quick%20start-295E91" alt="Documentation"></a>
+  <a href="https://dagroup-pku.github.io/PyRUA-Lean/"><img src="https://img.shields.io/badge/Project-Page-8C0000" alt="Project page"></a>
+  <a href="https://arxiv.org/abs/2610.01939"><img src="https://img.shields.io/badge/arXiv-2610.01939-b31b1b.svg" alt="Paper"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License"></a>
 </p>
+
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="docs/robots/coder.md">PyRUA-Coder</a> ·
+  <a href="docs/robots/uni.md">Uni simulations</a> ·
+  <a href="#robots">Robots</a> ·
+  <a href="#research">Papers &amp; models</a> ·
+  <a href="docs/guide/cli.md">CLI reference</a>
+</p>
+
+**New in [0.1.0](https://pypi.org/project/pyrualean/0.1.0/)** · One CLI now runs Lean and Coder.
+Preview any of 1,755 Coder episodes or test a Uni simulation without calling a model.
+
+<a id="quick-start"></a>
+
+## 🚀 Quick start
+
+**1. Install and check Lean.** Use a fresh Python 3.10+ environment. These commands need no GPU,
+simulator or API key. Use `uv pip install` in place of `python -m pip install` if you use uv.
+
+```bash
+python -m pip install pyrualean
+pyrualean doctor
+pyrualean list robots
+pyrualean api
+```
+
+`doctor` reports the active Python and package versions. `api` shows the methods a Lean agent can call on `robo`.
+
+**2. Preview a Coder evaluation.** The Coder extra adds a second command group in the same environment.
+
+```bash
+python -m pip install 'pyrualean[coder]'
+pyrualean coder doctor
+pyrualean coder list benchmarks
+pyrualean coder eval --bench libero --limit 2 --dry-run
+```
+
+The preview prints two task IDs and seeds as JSON. It starts no simulator, sends no requests and writes no files.
+Coder includes LIBERO, LIBERO-PRO, RoboTwin, RoboLab and RoboDojo protocols.
+
+**3. Choose what to run.**
+
+| Goal | First step | Guide |
+| --- | --- | --- |
+| Use the hosted PyRUA-Coder 1.0 model | Set `PYRUA_CODER_API_KEY` and run `pyrualean coder check-server` | [Model setup](docs/robots/coder.md#select-the-model) |
+| Use your own vision model | Run `pyrualean coder check-server --base-url http://127.0.0.1:8000/v1 --model my-model` | [Chat Completions and tool calls](docs/robots/coder.md#select-the-model) |
+| Test a simulator without a model | Install `'pyrualean[uni,robouse]'` on Python 3.11 and run the probe below | [Uni Direct and Clean](docs/robots/uni.md) |
+| Run a Lean agent with Codex, Claude or an OpenAI-compatible service | Configure a robot stack, then use `pyrualean play` | [First Lean episode](docs/getting-started/rpent.md) |
+
+Both server checks send a one-token test request and may consume quota. For a private endpoint,
+add `--api-key-env MY_MODEL_KEY` to name the variable holding its key. A custom URL receives no key by default.
+
+<details>
+<summary><strong>Try a MuJoCo simulation without a model</strong></summary>
+
+Use a fresh Python 3.11 environment with a working MuJoCo rendering backend.
+
+```bash
+python -m pip install 'pyrualean[uni,robouse]'
+pyrualean doctor --profile robouse
+pyrualean probe --robouse-task libero-style/libero-push-block-to-pad \
+  --seed 0 --out runs/first-probe
+```
+
+Check `runs/first-probe/probe.json` for two steps and two RGB views (`front` and `top`).
+Expect `task_success=false` because the probe holds the arm still. Use a new output directory for each run.
+
+</details>
+
+<details>
+<summary><strong>Run a Lean policy on the same MuJoCo task</strong></summary>
+
+After the probe passes, set `OPENAI_API_KEY`, `BASE_URL` and `MODEL` for an OpenAI-compatible
+vision model. Run this in an isolated environment because Lean executes model-generated Python.
+
+```bash
+pyrualean play --robot uni_gripper --arm cells --tool-profile direct \
+  --robouse-task libero-style/libero-push-block-to-pad --seed 0 \
+  --runtime openai --base-url "$BASE_URL" --model "$MODEL" --out runs/first-policy
+```
+
+</details>
+
+<details>
+<summary><strong>Run a Coder episode and summarize a batch</strong></summary>
+
+Prepare [LIBERO and SAM3](install/coder/README.md) first. With the team key set and the SAM3 service running,
+use a fresh output directory for each example.
+
+```bash
+pyrualean coder play --robot libero_xpl --suite libero_goal --task 0 --seed 40 \
+  --sam3-endpoint 127.0.0.1:8455 --out runs/first-episode
+pyrualean coder eval --bench libero --limit 2 --slots 0:1 \
+  --sam3 127.0.0.1:8455 --out runs/first-batch
+pyrualean coder summarize runs/first-batch --json
+```
+
+To change providers, use the same `--base-url`, `--model` and optional `--api-key-env` flags as for `check-server`.
+Run model-generated Python in an isolated environment with only the resources the episode needs.
+
+</details>
 
 ## 🔥 News
+
+- [2026/12/22] **[PyRUA-Lean 0.1.0 is on PyPI](https://pypi.org/project/pyrualean/0.1.0/).**
+  Try the [Coder CLI](docs/robots/coder.md), run a [Uni simulation](docs/robots/uni.md),
+  or start with an [offline example](#quick-start).
+
+<details>
+<summary>Earlier releases and research updates</summary>
 
 <!-- Newest first. An entry of another PyRUA project names the project in bold and links its page and paper. -->
 
@@ -120,11 +204,39 @@
   [[Adapter]](integrations/xpolicylab)
 - [2026/10/01] 📄 **arXiv v1** is out. [[Paper]](https://arxiv.org/abs/2610.01939v1)
 
+</details>
+
+<a id="research"></a>
+
 ## 💡 Introduction
 
 **PyRUA** (*Py*thon for *R*obot-*U*se *A*gents, the robot counterpart of computer-use agents) is a series of
 projects on robot agents that act through Python code. PyRUA-Lean and PyRUA-Coder 1.0 come first; the other
 papers of the series follow.
+
+<!-- PyRUA projects: PyRUA-Lean and PyRUA-Coder stay on the first line. Every other project adds
+     ` | <a href="<its project page>"><b>🌐 PyRUA-Name</b></a>` to the second line,
+     in the order of "More PyRUA papers" in Introduction -->
+<h3 align="center">
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/docs/"><b>📚 Docs</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/"><b>🌐 PyRUA-Lean</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/coder/"><b>🌐 PyRUA-Coder</b></a>
+</h3>
+<h4 align="center">
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/"><b>🌐 PyRUA-DataFarm</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/real/"><b>🌐 PyRUA-REAL</b></a> |
+<a href="https://dagroup-pku.github.io/PyRUA-Lean/RSIJudge/"><b>🌐 PyRUA-RSIJudge</b></a> |
+<a href="https://vme0522.github.io/PyRUA-Dex/"><b>🌐 PyRUA-Dex</b></a> |
+<a href="https://dagroup-pku.github.io/pyrua-duplex/"><b>🌐 PyRUA-Duplex</b></a>
+</h4>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
+    <img src="docs/assets/overview.png" width="100%"
+         alt="PyRUA-Lean at a glance. Top: against tool calling with the same planner and primitives, success rate 63.1% to 71.7% overall, 65% fewer input tokens and 2.2x cheaper per solved episode. Bottom left: RoboDojo, 51.6% average success rate against 32.3% for the best entry of the public leaderboard. Bottom right: PyRUA-Lean Coder v0.1-4B, 18.8% to 44.1% on unseen task instances after GRPO training on 45 LIBERO-PRO instances">
+  </picture>
+</p>
 
 ### PyRUA-Lean
 
@@ -147,10 +259,10 @@ across robots and benchmarks; PyRUA-Lean Coder v0.1-4B is trained in it.
 
 ### PyRUA-Coder 1.0
 
-[[Page]](https://dagroup-pku.github.io/PyRUA-Lean/coder/) [[Paper]](https://arxiv.org/abs/2612.17172) [[API]](https://pyrua-coder-api.pku-dagroup.com/) [[Code]](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder)
+[[Page]](https://dagroup-pku.github.io/PyRUA-Lean/coder/) [[Paper]](https://arxiv.org/abs/2612.17172) [[API]](https://pyrua-coder-api.pku-dagroup.com/) [[CLI guide]](docs/robots/coder.md)
 
 A real-time open-world robot-use agent, served through the [PyRUA-Coder API](https://pyrua-coder-api.pku-dagroup.com/).
-Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder).
+Use `pyrualean coder` with the hosted model or your own multimodal endpoint. The [original Coder branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder) contains the paper release.
 
 - **Code as action.** A 27B model built on Qwen3.8-27B and trained only in simulation acts by writing Python
   against a single Robot API; Residual Contextual Reasoning (RCR), line-level annotations that carry the
@@ -227,40 +339,12 @@ Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/C
   - **RoboDojo core (Isaac Sim 5.1).** Across 10 core tasks (100 layouts, local `PyRUA-Coder-1.0`), mean policy time
     falls from 121.9 s to **83.6 s (1.46×)** with **81/100** solved in budget (vs. 79/100), improving all ten tasks.
 
-## 🚀 Quick start
-
-To explore the CLI without a simulator, install this checkout with
-`python -m pip install -e .`, then run `pyrualean doctor` and `pyrualean list robots`.
-For a model-free simulation, see the [Uni quick start](docs/robots/uni.md).
-To use PyRUA-Coder 1.0 or your own multimodal model in the same installation,
-run `python -m pip install -e '.[coder]'` and `pyrualean coder doctor`.
-The [Coder guide](docs/robots/coder.md) covers the two model formats, five
-evaluation protocols and separate simulator setup.
-
-The Uni integration adds `pyrualean probe` and `pyrualean setup robocasa`.
-
-LIBERO-PRO, RoboTwin 2.0 and RoboCasa365 run on the robot stacks of [RPent](https://github.com/RLinf/RPent): install
-RPent with the robot you want first (the [Quick Start](https://dagroup-pku.github.io/PyRUA-Lean/docs/getting-started/quickstart/) goes through it step by step).
-RoboDojo runs through XPolicyLab and needs no RPent ([RoboDojo](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/robodojo/)). Agents run through the
-[Codex CLI](https://github.com/openai/codex) 0.155.1, Claude Code, or any OpenAI-compatible endpoint.
-
-```bash
-git clone https://github.com/DAGroup-PKU/PyRUA-Lean.git && cd PyRUA-Lean
-uv pip install -e .       # into the Python environment of your RPent robot stack (or pip)
-pyrualean api             # the robot API the agent sees; no simulator needed
-npm install -g @openai/codex@0.155.1 && codex login      # the agent runtime
-
-# one LIBERO-PRO episode: GPT-6 Astra writes code against robo, at most 40 code cells
-export RPENT_ROOT=/path/to/rpent
-pyrualean play --arm cells --suite libero_spatial_swap --task 7 --seed 2 \
-    --model gpt-6-astra --max-turns 40 --budget-s 7200 --out runs/demo --cuda-device 0
-pyrualean summarize runs/demo
-```
-
-The run directory keeps the episode video, every cell the agent ran with its output, the ledger of primitive
-calls, the token usage and the benchmark's own verdict.
+<a id="robots"></a>
 
 ## 🦾 Robots
+
+Use `pyrualean list robots` for Lean adapters. The [Coder registry](docs/robots/coder.md#prepare-the-simulator)
+has its own robot names and evaluation rules. Run `pyrualean coder list robots` to inspect it.
 
 | Robot | Benchmark | Runs on | Robot and skills |
 |---|---|---|---|
@@ -269,6 +353,7 @@ calls, the token usage and the benchmark's own verdict.
 | `libero` (default) | [LIBERO-PRO](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/libero/) | RPent | Franka arm; scripted servos, Pi0.5 VLA, SAM3 perception |
 | `robotwin` | [RoboTwin 2.0](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/robotwin/) | RPent | two arms; LingBot-VLA |
 | `robocasa` | [RoboCasa365](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/robocasa/) | RPent | mobile manipulator; RLDX-1 VLA, navigation |
+| `robocoliseum` | [RoboColiseum](docs/robots/robocoliseum.md) | GenieSim | AgiBot G2 with RGB-D cameras and SAM3 |
 | *real robot* | [Demos](https://dagroup-pku.github.io/PyRUA-Lean/#real-robot) | AF8 dual-arm robot | two arms, a head camera and two RGB-D wrist cameras; motion planning, gripper and perception primitives with force and torque guards; no VLA; integration coming soon |
 
 New robots are added through XPolicyLab ([Adding a Robot](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/adding-a-robot/)).

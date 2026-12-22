@@ -1,92 +1,122 @@
 # Quick Start
 
-Install PyRUA-Lean, run one LIBERO-PRO episode and look at what the agent did. In this example GPT-6 Astra writes
-the code through the Codex CLI, Pi0.5 does the grasping and SAM3 finds the objects.
+Install [`pyrualean` from PyPI](https://pypi.org/project/pyrualean/). Version **0.1.0**
+includes Lean and PyRUA-Coder 1.0. You can inspect the robot API and preview an evaluation
+before setting up a simulator or a model account.
 
-For RoboDojo, follow [RoboDojo](../robots/robodojo.md) instead: it runs through XPolicyLab and needs none of the
-RPent steps below.
+## 1. Install Lean
 
-## Requirements
+Start in an empty directory with Python 3.10 or newer. Choose Python 3.11 if you also plan to try Uni.
+These examples use a POSIX shell. On Windows, activate the environment with `.venv\Scripts\Activate.ps1`
+in PowerShell.
 
-- Linux, an NVIDIA GPU and a CUDA 12 driver; EGL for headless rendering.
-- `uv`, `git`, and Node.js for the Codex CLI.
-- Access to the model: an account the Codex CLI can log in with, or an OpenAI Responses-compatible endpoint and its
-  key. Model calls are billed by the provider.
+=== "pip"
 
-Each RPent robot runs in its own RPent checkout and environment: their extras conflict, and RoboCasa365 needs
-Python 3.10.
+    ```bash
+    python -m venv .venv
+    source .venv/bin/activate
+    python -m pip install pyrualean
+    ```
 
-## 1. Install RPent's LIBERO-PRO stack
+=== "uv"
 
-LIBERO-PRO runs on [RPent](https://github.com/RLinf/RPent)'s stack, at the commit the paper used:
+    ```bash
+    uv venv --python 3.11
+    source .venv/bin/activate
+    uv pip install pyrualean
+    ```
 
-```bash
-git clone https://github.com/RLinf/RPent.git && cd RPent && git checkout 886b3b2
-uv venv --python 3.11 && source .venv/bin/activate
-uv pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
-uv pip install -e ".[libero-pro]"
-export RPENT_ROOT=$PWD
-cd ..
-```
-
-## 2. Install PyRUA-Lean
-
-Into the same environment:
+Run these commands in the activated environment.
 
 ```bash
-git clone https://github.com/DAGroup-PKU/PyRUA-Lean.git
-uv pip install -e ./PyRUA-Lean
-pyrualean api             # the robot API the agent will see; no simulator needed
+pyrualean --version
+pyrualean doctor
+pyrualean list robots
+pyrualean api
 ```
 
-PyRUA-Lean declares no dependencies of its own: what it imports (numpy, Pillow and, for `play`, `mcp` 1.x, uvicorn
-and httpx) comes with RPent's environment.
+The first command prints `0.1.0` for this release. The doctor reports the active interpreter
+and package versions. The robot list includes `libero` and `uni_gripper`. The API describes
+what a Lean policy can call on `robo`. To read the generation instructions, run
+`pyrualean prompt --system-only`.
 
-## 3. Download Assets and Models
+!!! tip "If the command is missing"
+    Run `python -m pyrualean doctor` in the same environment you installed into.
+    If you used the standalone Coder branch, create a fresh environment. That branch also
+    installed under the name `pyrualean`.
+
+## 2. Preview two benchmark episodes
+
+Add the Coder dependencies to the same environment. With uv, use `uv pip install` for the first line.
 
 ```bash
-liberopro-download-assets --assets-dir /path/to/liberopro-assets
-hf download RLinf/RLinf-Pi05-LIBERO-130-fullshot-SFT --exclude optimizer.pt --local-dir /path/to/pi05
-hf auth login                                                     # facebook/sam3 is gated: accept its licence first
-hf download facebook/sam3 sam3.pt --local-dir /path/to/sam3
-
-export LIBERO_PRO_ASSET_PATH=/path/to/liberopro-assets
-export PI05_CHECKPOINT_PATH=/path/to/pi05
-export SAM3_CHECKPOINT_PATH=/path/to/sam3/sam3.pt
-export LIBERO_TYPE=pro ROBOT_PLATFORM=LIBERO MUJOCO_GL=egl PYOPENGL_PLATFORM=egl XLA_PYTHON_CLIENT_PREALLOCATE=false
-export LIBERO_CONFIG_PATH=/path/to/a/writable/dir
+python -m pip install 'pyrualean[coder]'
+pyrualean coder doctor
+pyrualean coder list benchmarks
+pyrualean coder eval --bench libero --limit 2 --dry-run
 ```
 
-liberopro looks for its assets inside its own package: replace `site-packages/liberopro/liberopro/assets` by a
-symlink to the assets directory. [LIBERO-PRO](../robots/libero.md) has the details.
+The preview returns JSON with `"count": 2`. Look for `libero_spatial_t0_s40` and
+`libero_spatial_t1_s40` in the list. No simulator starts, no files are written and no API calls
+are made. The [five protocols](../robots/coder.md#prepare-the-simulator) contain 1,755 episodes.
 
-## 4. Configure the Agent
+## 3. Choose a model or simulator
 
-```bash
-npm install -g @openai/codex@0.155.1
-codex login                # or an endpoint: --base-url https://host/v1 --api-key-env MY_KEY
-```
+=== "Hosted Coder"
 
-The Codex CLI speaks the OpenAI Responses API; a server that only serves chat completions (SGLang, vLLM) is used with
-`--runtime openai` instead. [Agent Configuration](../guide/agents.md) covers the runtimes.
+    Set `PYRUA_CODER_API_KEY` in your environment using your [team service](https://pyrua-coder-api.pku-dagroup.com/) key.
 
-## 5. Run Your First Episode
+    ```bash
+    pyrualean coder check-server
+    ```
 
-Task 7 of `libero_spatial_swap` at seed 2, with at most 40 code cells and two hours:
+    The check sends a prompt, two synthetic images and tool definitions. The service should count
+    7,629 prompt tokens. It requests one output token and can consume quota.
 
-```bash
-pyrualean play --arm cells --suite libero_spatial_swap --task 7 --seed 2 \
-    --model gpt-6-astra --max-turns 40 --budget-s 7200 --out runs/demo --cuda-device 0
-```
+=== "Your own model"
 
-Each episode boots its own simulator, Pi0.5 and SAM3 servers (about 100 s and 10 GB of GPU memory) unless it is
-attached to running ones ([Running Episodes](../guide/running.md#vla-policies-guides-and-shared-servers)).
+    Start a vision model with an OpenAI-compatible Chat Completions endpoint and function calling.
+    Replace the URL and model name with those served by your endpoint.
 
-## 6. Look at the Result
+    ```bash
+    pyrualean coder check-server --base-url http://127.0.0.1:8000/v1 --model my-model
+    ```
 
-```bash
-pyrualean summarize runs/demo
-```
+    This sends a test request. For authentication, add `--api-key-env MY_MODEL_KEY` and set that
+    variable in the shell. Custom URLs receive no credentials by default. Use the same flags
+    for `coder play` and `coder eval`. When serving the Coder checkpoint yourself, add
+    `--wire-format coder` to use its training template.
 
-`runs/demo` keeps the episode video, every cell the agent ran and what it printed, the primitives it called, the
-token usage and LIBERO's verdict ([Output Files](../guide/outputs.md)).
+=== "Simulation only"
+
+    Use a fresh Python 3.11 environment with MuJoCo rendering available. On a headless Linux
+    host, configure EGL or OSMesa first. No model key is needed.
+
+    ```bash
+    python -m pip install 'pyrualean[uni,robouse]'
+    pyrualean doctor --profile robouse
+    pyrualean probe --robouse-task libero-style/libero-push-block-to-pad \
+      --seed 0 --out runs/first-probe
+    ```
+
+    Open `runs/first-probe/probe.json`. For this task, `front` and `top` should each report
+    `[320, 320, 3]` and `steps` should be `2`. The probe holds the arm still, so the block
+    stays in place and `task_success` is `false`. A zero exit code means the probe passed.
+    Choose a fresh output directory for every probe. Continue with [Uni simulations](../robots/uni.md).
+
+## 4. Run an agent
+
+Each simulator needs its own assets and environment. The wheel includes the command line,
+robot interfaces and Coder protocols. Install the simulator and perception services separately.
+Run model-written Python in an isolated environment with only the resources the task needs.
+
+| Goal | Guide | Result |
+| --- | --- | --- |
+| Run one Coder episode or a resumable batch | [Prepare LIBERO and SAM3, then run Coder](../robots/coder.md#run-an-episode-or-a-subset) | `result.json` for one run or `rows.jsonl` for a batch |
+| Run a Lean policy through Uni | [Direct and Clean](../robots/uni.md#start-with-mujoco) | RGB observations and the simulator verdict |
+| Reproduce the Lean paper example | [LIBERO-PRO with RPent](rpent.md) | A video, code cells and the success check |
+| Use the official RoboDojo evaluation client | [RoboDojo on XPolicyLab](../robots/robodojo.md) | Native RoboDojo scores and episode logs |
+
+To install Lean, Coder and the Uni simulation dependencies together, run
+`python -m pip install 'pyrualean[uni,robouse,coder]'` in a Python 3.11 environment. See the [CLI reference](../guide/cli.md) for options and the [robot catalog](../robots/index.md)
+for simulator-specific requirements.

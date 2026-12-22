@@ -1,6 +1,15 @@
 # Output Files
 
-Every episode writes one run directory (`--out`).
+## Coder batch results
+
+A `pyrualean coder eval` directory contains `run.json` for the protocol and selection,
+`rows.jsonl` for per-task results and `ep/` for individual episodes. Read it with
+`pyrualean coder summarize runs/first-batch --json`. Missing cells count as failures.
+See [resuming a batch](../robots/coder.md#run-an-episode-or-a-subset).
+
+## Lean episode results
+
+Each `pyrualean play` episode writes one run directory (`--out`).
 
 | File | What it holds |
 |---|---|

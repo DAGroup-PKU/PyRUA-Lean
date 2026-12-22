@@ -8,11 +8,11 @@ Each invocation consumes one fresh episode. Hybrid and physical hardware are out
 
 ## Start with MuJoCo
 
-Use Python 3.11 or 3.12 in a fresh virtual environment. Run from the repository root
-and choose a new output directory for each invocation.
+Use a fresh Python 3.11 or 3.12 environment with working MuJoCo rendering. On headless Linux,
+configure EGL or OSMesa first. Choose a new output directory for each invocation.
 
 ```bash
-python -m pip install -e '.[uni,robouse]'
+python -m pip install 'pyrualean[uni,robouse]'
 pyrualean doctor --profile robouse
 pyrualean list integrations
 pyrualean list tasks --json > uni-tasks.json
@@ -20,7 +20,8 @@ pyrualean probe --robouse-task libero-style/libero-push-block-to-pad \
   --seed 0 --out runs/tabletop-probe
 ```
 
-For a wheel install use `python -m pip install 'pyrualean[uni,robouse]'`.
+For source installs, run `python -m pip install -e '.[uni,robouse]'` from the repository root.
+Later examples using `requirements/` or `examples/` assume a [source checkout](https://github.com/DAGroup-PKU/PyRUA-Lean).
 The core package supports Python 3.10. Uni requires Python 3.11 or newer.
 The offline doctor reports installed package versions for the current interpreter.
 It does not boot a simulator or check graphics, game assets or other interpreters.
@@ -42,7 +43,9 @@ The probe needs no model or API key. It captures RGB, holds for two control comm
 checks step accounting and camera coverage, rejects uniform RGB frames,
 then reads the verdict. Expect
 `task_success=false` for an untouched push task. A setup or protocol error exits
-with a nonzero code. To run a planner with a configured OpenAI-compatible endpoint,
+with a nonzero code. Inspect `runs/tabletop-probe/probe.json` for camera and step checks.
+
+To run a planner with a configured OpenAI-compatible endpoint,
 set `OPENAI_API_KEY`, `BASE_URL` and `MODEL` in your shell.
 
 ```bash

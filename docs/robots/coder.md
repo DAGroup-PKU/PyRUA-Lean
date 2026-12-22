@@ -1,6 +1,6 @@
 # PyRUA-Coder
 
-One installation offers two command groups. Use `pyrualean play` for the
+Install the [`pyrualean` distribution](https://pypi.org/project/pyrualean/) with the `coder` extra. The package version is **0.1.0** and the hosted model is **PyRUA-Coder 1.0**. Use `pyrualean play` for the
 Lean harness and `pyrualean coder play` for Coder. The latter uses Coder's
 task cards, canonical frame, Python tools and evaluation rules. Its
 Python API lives under `pyrualean.coder`. Keep Lean task cards and results
@@ -17,7 +17,7 @@ also registered the distribution name `pyrualean`.
 python -m pip install 'pyrualean[coder]'
 # From the unified checkout, use python -m pip install -e '.[coder]'
 pyrualean doctor
-pyrualean doctor --profile coder
+pyrualean coder doctor
 pyrualean coder list robots
 pyrualean coder list benchmarks --json
 pyrualean coder api
@@ -40,6 +40,8 @@ acceptance but cannot measure policy quality.
 | Team API | Defaults to `https://pyrua-coder-api.pku-dagroup.com/v1` and `PyRUA-Coder-1.0` | Set `PYRUA_CODER_API_KEY` |
 | Custom model | `--base-url http://127.0.0.1:8000/v1 --model my-model` | None by default. Add `--api-key-env MY_MODEL_KEY` if required |
 | Self-hosted Coder | Add `--wire-format coder` to the custom endpoint options | Same as other custom services |
+
+Set `PYRUA_CODER_API_KEY` using your [PyRUA-Coder API](https://pyrua-coder-api.pku-dagroup.com/) account for the team service. `pyrualean coder check-server` uses that service by default.
 
 Set credentials through the environment. Pass the variable name to
 `--api-key-env`. Custom URLs never inherit either the team key or
