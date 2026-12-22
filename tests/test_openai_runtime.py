@@ -446,6 +446,38 @@ def test_provider_without_tool_call_ids_still_answers_the_right_call(robo, tmp_p
     assert assistant["tool_calls"][0]["id"] == tool["tool_call_id"]
 
 
+@pytest.mark.parametrize("arm", ["cells", "program"])
+def test_finish_rejects_later_calls_in_the_same_reply(arm, robo, backend, tmp_path):
+    toolkit = ArmToolkit(robo, arm=arm, workspace=tmp_path / "ws")
+    move = "robo.move_to([0.05, -0.10, 0.6])"
+    action = (
+        ("python", {"code": move})
+        if arm == "cells"
+        else ("run_program", {"code": f"def run(robo):\n    {move}"})
+    )
+    transport = ScriptedTransport(
+        [
+            _reply(
+                [
+                    ("c1", "finish", {"status": "stuck", "summary": "stop here"}),
+                    ("c2", *action),
+                    ("c3", "finish", {"status": "success", "summary": "too late"}),
+                ]
+            )
+        ]
+    )
+    generation = _run(toolkit, transport, tmp_path, [], arm=arm)
+    assert generation["requests"] == 1
+    assert backend.env_steps() == 0
+    assert not list(toolkit.workspace.glob("*.py"))
+    assert toolkit.finish["summary"] == "stop here"
+    assert [turn["ok"] for turn in toolkit.turns] == [True, False, False]
+    messages = json.loads((tmp_path / "out" / "messages.json").read_text(encoding="utf-8"))
+    replies = [m for m in messages if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in replies] == ["c1", "c2", "c3"]
+    assert all("error" in json.loads(m["content"]) for m in replies[1:])
+
+
 def test_finish_with_unparsable_arguments_does_not_end_the_episode(robo, tmp_path, card_images):
     toolkit = _toolkit(robo, tmp_path)
     transport = ScriptedTransport(
