@@ -3,6 +3,35 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-23",
+      "window_start": "2026-12-22T06:00:00+08:00",
+      "window_end": "2026-12-23T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 4,
+        "pyrua-community-v2": 7
+      },
+      "text_count": 2,
+      "pdf_sha256": "102a0d1edc9059f44db0332163c16249fd0b5756c11098d0aa8c0751d5e3ee91",
+      "quality_passed": true,
+      "editorial_mode": "llm",
+      "title": "PyRUA 社区日报 · 2026-12-23",
+      "tldr": "双群同步发布并置顶前一日社区日报 PDF，当日无新增技术讨论。",
+      "theme_count": 1,
+      "member_count": 5,
+      "resource_count": 0,
+      "theme_titles": [
+        "社区日报同步发布与置顶"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261223.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-23/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-23/PyRUA社区日报_20261223.pdf"
+    },
+    {
       "day": "2026-12-22",
       "window_start": "2026-12-21T06:00:00+08:00",
       "window_end": "2026-12-22T06:00:00+08:00",
