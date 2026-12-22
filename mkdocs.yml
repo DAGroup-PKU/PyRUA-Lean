@@ -95,6 +95,7 @@ nav:
   - Robots:
       - robots/index.md
       - Uni simulations: robots/uni.md
+      - PyRUA-Coder: robots/coder.md
       - XPolicyLab:
           - RoboDojo: robots/robodojo.md
       - RPent:

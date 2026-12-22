@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrualean"
-version = "0.2.0"
-description = "Python robot policies, simulation tools and evaluation for RPent and Uni"
+version = "0.1.0"
+description = "Python robot policies, simulation tools and evaluation for RPent, Uni and PyRUA-Coder"
 readme = {file = "PYPI.md", content-type = "text/markdown"}
 requires-python = ">=3.10"
 license = "Apache-2.0 AND MPL-2.0"
@@ -25,6 +25,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+coder = ["numpy", "pillow", "httpx>=0.27", "pyyaml>=6", "websockets>=13", "msgpack-numpy"]
 # Pin SDK and service protocol together. Simulator runtimes can be separate.
 uni = [
     "uni-robot-agent[benchmarks]==0.2.0",
@@ -53,7 +54,7 @@ dev = [
     # it uses the lowlevel Server API of mcp 1.x, which mcp 2 removed
     "mcp>=1.8,<2",
     "uvicorn",
-    "httpx",
+    "httpx>=0.27", "pyyaml>=6", "websockets>=13", "msgpack-numpy",
 ]
 
 [project.urls]
@@ -65,10 +66,29 @@ Issues = "https://github.com/DAGroup-PKU/PyRUA-Lean/issues"
 [project.scripts]
 pyrualean = "pyrualean.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+# Both harnesses use the policy name PyRUA_Lean. Keep the original submission
+# directory usable from source and ship it under a separate Lean package path.
+packages = [
+    "pyrualean", "pyrualean.hosts", "pyrualean.evaluation",
+    "pyrualean.integrations.xpolicylab.PyRUA_Lean",
+    "pyrualean.coder", "pyrualean.coder.hosts", "pyrualean.coder.evaluation",
+    "pyrualean.coder.integrations.xpolicylab.PyRUA_Lean",
+    "pyrualean.coder.integrations.xpolicylab.PyRUA_Lean_RoboTwin",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+"pyrualean.integrations.xpolicylab.PyRUA_Lean" = "integrations/xpolicylab/PyRUA_Lean"
 
 [tool.setuptools.package-data]
+"pyrualean.integrations.xpolicylab.PyRUA_Lean" = ["deploy.yml", "*.sh", "README.md"]
+"pyrualean.coder" = [
+    "fixtures/*/*.json", "fixtures/*/*.txt",
+    "evaluation/protocols/*.tsv", "evaluation/reference/*.jsonl",
+    "integrations/xpolicylab/*/*.yml", "integrations/xpolicylab/*/*.sh",
+    "integrations/xpolicylab/*/*.md",
+]
 pyrualean = ["knowledge/*.md", "codex-catalog-gpt-6-astra-fallback.json", "hosts/robocoliseum_ik/*"]
 
 [tool.pytest.ini_options]

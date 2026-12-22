@@ -28,3 +28,13 @@ src/pyrualean/hosts/robocoliseum_ik/ are licensed under the Mozilla Public
 License 2.0 (see the LICENSE and README.md in that directory); g2_goal.yaml is a
 modified copy of g2_solver.yaml.  GenieSim distributes the ik_solver wheel
 separately. See requirements/robocoliseum-ik.txt in the source distribution.
+
+The PyRUA-Coder harness and evaluation data are adapted from the Coder branch
+of DAGroup-PKU/PyRUA-Lean, revision fbabc0e341b0aad39cde12dd5c49e34a112846b3.
+The package layout, CLI, model transport and evaluation runner were modified.
+RPent's SAM3 service informs the in-process settings. The LIBERO host follows
+RLinf/LIBERO and RLinf/LIBERO-PRO (MIT). The RoboDojo and RoboTwin adapters
+follow XPolicyLab's Apache-2.0 policy template and the respective MIT-licensed
+benchmark clients. The model weights, SAM3, simulators and assets are external.
+The checkout's install/coder/libero-pro-fixes directory retains the LIBERO-PRO
+MIT license and copyright. These setup files are excluded from the Python packages.

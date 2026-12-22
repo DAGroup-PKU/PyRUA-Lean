@@ -35,7 +35,7 @@ from .prompt import PromptBundle, TaskCard, api_reference, knowledge_text, rende
 from .robots import ROBOTS, RobotAdapter, get_adapter
 from .runner import PolicyLoadError, PolicyOutcome, load_policy, run_policy
 
-__version__ = "0.2.0"
+__version__ = "0.1.0"
 
 __all__ = [
     "BackProjection",

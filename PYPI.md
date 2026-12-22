@@ -20,6 +20,26 @@ pyrualean api
 pyrualean prompt --system-only
 ```
 
+## PyRUA-Coder
+
+Use the same CLI for the Lean and Coder harnesses. The Coder extra adds
+the dependencies for multimodal Chat Completions, robot observations and
+XPolicyLab. Run these checks offline.
+
+```bash
+python -m pip install 'pyrualean[coder]'
+pyrualean coder doctor
+pyrualean coder list benchmarks
+pyrualean coder eval --bench libero --limit 2 --dry-run
+```
+
+With `PYRUA_CODER_API_KEY` set, `pyrualean coder check-server` sends a small
+test request to the team service. For a custom vision model with function calling,
+use `pyrualean coder check-server --base-url http://127.0.0.1:8000/v1 --model my-model`.
+Pass `--api-key-env MY_MODEL_KEY` if it requires authentication. The same options
+work for `coder play` and `coder eval`. Simulator environments, model weights
+and SAM3 require separate setup. See the [Coder guide](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/coder/).
+
 ## Run a simulation
 
 Use a fresh Python 3.11 environment and a working MuJoCo rendering backend.

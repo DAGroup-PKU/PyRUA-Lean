@@ -21,7 +21,7 @@ def register(sub):
     from . import robocasa_assets, uni_probe
 
     doctor = sub.add_parser("doctor", help="check installed packages offline")
-    doctor.add_argument("--profile", choices=("core", "uni", "robouse"), default="core")
+    doctor.add_argument("--profile", choices=("core", "uni", "robouse", "coder"), default="core")
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(handler=diagnose)
 
@@ -48,6 +48,10 @@ def register(sub):
 
 def diagnose(args):
     """Only inspect the selected interpreter. Never launch a service or contact a provider."""
+    if args.profile == "coder":
+        from .coder.cli import doctor
+
+        return doctor(args.json)
     required = {}
     errors = []
     if args.profile != "core":

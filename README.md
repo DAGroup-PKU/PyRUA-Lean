@@ -232,6 +232,11 @@ Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/C
 To explore the CLI without a simulator, install this checkout with
 `python -m pip install -e .`, then run `pyrualean doctor` and `pyrualean list robots`.
 For a model-free simulation, see the [Uni quick start](docs/robots/uni.md).
+To use PyRUA-Coder 1.0 or your own multimodal model in the same installation,
+run `python -m pip install -e '.[coder]'` and `pyrualean coder doctor`.
+The [Coder guide](docs/robots/coder.md) covers the two model formats, five
+evaluation protocols and separate simulator setup.
+
 The Uni integration adds `pyrualean probe` and `pyrualean setup robocasa`.
 
 LIBERO-PRO, RoboTwin 2.0 and RoboCasa365 run on the robot stacks of [RPent](https://github.com/RLinf/RPent): install

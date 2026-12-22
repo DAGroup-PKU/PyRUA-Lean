@@ -331,6 +331,12 @@ def cmd_summarize(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "coder":
+        from .coder.cli import main as coder_main
+
+        return coder_main(argv[1:])
+
     from . import commands
     from .hosts import uni
 
@@ -339,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     commands.register(sub)
+    sub.add_parser("coder", help="use PyRUA-Coder or your own model (coder --help)", add_help=False)
 
     api = sub.add_parser("api", help="print the generated API reference")
     api.add_argument("--primitives", choices=PRIMITIVE_SETS, default="full")
