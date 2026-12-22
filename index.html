@@ -35,52 +35,6 @@
 
   <main id="main-content">
 
-  <section id="quick-start" class="qs" aria-label="Quick start">
-    <div class="qs-intro">
-      <a class="qs-release" href="https://pypi.org/project/pyrualean/0.1.0/">v0.1.0 on PyPI <span aria-hidden="true">↗</span></a>
-      <h1><img src="static/images/logo.svg" alt="PyRUA-Lean" width="1200" height="262"></h1>
-      <p>Control robots with Python. Run a Lean policy, try PyRUA-Coder 1.0 or connect your own vision model.</p>
-      <div class="qs-links">
-        <a href="docs/getting-started/quickstart/">Quick start <span aria-hidden="true">→</span></a>
-        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean">GitHub</a>
-        <a href="docs/">Docs</a>
-        <a href="#paper">Paper</a>
-      </div>
-    </div>
-    <div class="qs-shell">
-      <div class="qs-bar" hidden>
-        <div role="group" aria-label="Choose an example">
-          <button type="button" aria-controls="qs-lean" aria-pressed="true">Lean</button>
-          <button type="button" aria-controls="qs-coder" aria-pressed="false">Coder</button>
-          <button type="button" aria-controls="qs-uni" aria-pressed="false">Uni</button>
-        </div>
-        <button type="button" class="qs-copy" aria-live="polite">Copy</button>
-      </div>
-      <div id="qs-lean" class="qs-example">
-        <pre><code>python -m pip install pyrualean
-pyrualean doctor
-pyrualean list robots
-pyrualean api</code></pre>
-        <p>Use Python 3.10+ to inspect the robot API. No GPU, simulator or API key required.</p>
-      </div>
-      <div id="qs-coder" class="qs-example">
-        <pre><code>python -m pip install 'pyrualean[coder]'
-pyrualean coder doctor
-pyrualean coder list benchmarks
-pyrualean coder eval --bench libero \
-  --limit 2 --dry-run</code></pre>
-        <p>Preview two LIBERO episodes offline. For live runs, use the team API or your own model.</p>
-      </div>
-      <div id="qs-uni" class="qs-example">
-        <pre><code>python -m pip install 'pyrualean[uni,robouse]'
-pyrualean doctor --profile robouse
-pyrualean list integrations
-pyrualean list tasks --json &gt; tasks.json</code></pre>
-        <p>Use Python 3.11 or 3.12. Check simulation dependencies and save the task catalog to tasks.json.</p>
-      </div>
-    </div>
-  </section>
-
   <div class="duplex-news">
     <a class="duplex-link" href="https://dagroup-pku.github.io/pyrua-duplex/" target="_blank" rel="noopener" aria-label="PyRUA-Duplex · Real-time voice interaction (opens in a new tab)">
       <svg class="duplex-wave" width="19" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 7v4m4-7v10m4-13v16m4-12v8m4-6v4"/></svg>
@@ -96,10 +50,10 @@ pyrualean list tasks --json &gt; tasks.json</code></pre>
       <div class="container is-max-desktop">
         <div class="columns is-centered">
           <div class="column has-text-centered">
-            <h2 class="title is-1 publication-title">
+            <h1 class="title is-1 publication-title">
               <span class="accent-text">Fewer Tokens, Better Action</span>:<br>
               GPT-6 Astra Robot Agents with 14% Higher Success Rate but 65% Fewer Tokens
-            </h2>
+            </h1>
             <!-- a name without a page of its own links to the project page for now; put the author's page in its href -->
             <div class="is-size-5 publication-authors">
               <span class="author-block"><a href="https://ruiyangsi.github.io/" target="_blank">Ruiyang Si</a><sup>1</sup>,</span>
@@ -164,6 +118,52 @@ pyrualean list tasks --json &gt; tasks.json</code></pre>
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="quick-start" class="qs" aria-label="Quick start">
+    <div class="qs-intro">
+      <a class="qs-release" href="https://pypi.org/project/pyrualean/0.1.0/">v0.1.0 on PyPI <span aria-hidden="true">↗</span></a>
+      <h2><img src="static/images/logo.svg" alt="PyRUA-Lean" width="1200" height="262"></h2>
+      <p>Control robots with Python. Run a Lean policy, try PyRUA-Coder 1.0 or connect your own vision model.</p>
+      <div class="qs-links">
+        <a href="docs/getting-started/quickstart/">Quick start <span aria-hidden="true">→</span></a>
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean">GitHub</a>
+        <a href="docs/">Docs</a>
+        <a href="#paper">Paper</a>
+      </div>
+    </div>
+    <div class="qs-shell">
+      <div class="qs-bar" hidden>
+        <div role="group" aria-label="Choose an example">
+          <button type="button" aria-controls="qs-lean" aria-pressed="true">Lean</button>
+          <button type="button" aria-controls="qs-coder" aria-pressed="false">Coder</button>
+          <button type="button" aria-controls="qs-uni" aria-pressed="false">Uni</button>
+        </div>
+        <button type="button" class="qs-copy" aria-live="polite">Copy</button>
+      </div>
+      <div id="qs-lean" class="qs-example">
+        <pre><code>python -m pip install pyrualean
+pyrualean doctor
+pyrualean list robots
+pyrualean api</code></pre>
+        <p>Use Python 3.10+ to inspect the robot API. No GPU, simulator or API key required.</p>
+      </div>
+      <div id="qs-coder" class="qs-example">
+        <pre><code>python -m pip install 'pyrualean[coder]'
+pyrualean coder doctor
+pyrualean coder list benchmarks
+pyrualean coder eval --bench libero \
+  --limit 2 --dry-run</code></pre>
+        <p>Preview two LIBERO episodes offline. For live runs, use the team API or your own model.</p>
+      </div>
+      <div id="qs-uni" class="qs-example">
+        <pre><code>python -m pip install 'pyrualean[uni,robouse]'
+pyrualean doctor --profile robouse
+pyrualean list integrations
+pyrualean list tasks --json &gt; tasks.json</code></pre>
+        <p>Use Python 3.11 or 3.12. Check simulation dependencies and save the task catalog to tasks.json.</p>
       </div>
     </div>
   </section>

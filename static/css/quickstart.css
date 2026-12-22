@@ -5,9 +5,9 @@
   align-items: center;
   width: min(1120px, 90%);
   margin: 0 auto;
-  padding: clamp(2rem, 5vw, 4.5rem) 0;
+  padding: clamp(1.5rem, 3vw, 2.5rem) 0;
 }
-.qs-intro h1 { margin: 1.15rem 0; }
+.qs-intro h2 { margin: 1.15rem 0; }
 .qs-intro img { display: block; width: 100%; height: auto; }
 .qs-intro p { color: #38465a; font-size: 1.15rem; line-height: 1.55; }
 .qs .qs-release {
@@ -82,7 +82,7 @@
 }
 @media (max-width: 520px) {
   .qs { gap: 1.4rem; padding: 1.5rem 0; }
-  .qs-intro h1 { margin: .8rem 0; }
+  .qs-intro h2 { margin: .8rem 0; }
   .qs-intro p { font-size: 1rem; }
   .qs-links { gap: 0; justify-content: space-between; font-size: .9rem; margin-top: 1rem; }
   .qs-links a:first-child { padding: .55rem .75rem; }
