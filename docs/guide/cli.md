@@ -1,6 +1,37 @@
 # Command-Line Reference
 
-## Commands
+Use `pyrualean --help` for Lean and `pyrualean coder --help` for Coder.
+All commands also work through `python -m pyrualean`. The [Quick Start](../getting-started/quickstart.md)
+covers installation from PyPI with pip or uv.
+
+## Discovery and simulator setup
+
+| Command | What it does |
+| --- | --- |
+| `pyrualean doctor` | Check the core installation offline. Use `--profile coder`, `--profile uni` or `--profile robouse` for optional dependencies. |
+| `pyrualean list robots` | List Lean adapters. |
+| `pyrualean list integrations` | List Uni integrations. |
+| `pyrualean list tasks --json` | Export bundled RoboUse tasks and external GPU task IDs. Requires `[uni,robouse]`. |
+| `pyrualean probe` | Capture frames, hold twice and read the native verdict in a fresh [Uni episode](../robots/uni.md). |
+| `pyrualean setup robocasa --help` | Inspect options for downloading and verifying [RoboCasa assets](../robots/uni.md#robocasa-when-box-is-unreachable). |
+
+## Coder commands
+
+Install `'pyrualean[coder]'`. Use [Coder model options](../robots/coder.md#select-the-model)
+for the team API, self-hosted Coder or another multimodal service.
+
+| Command | What it does |
+| --- | --- |
+| `pyrualean coder doctor` | Check dependencies, protocol files, prompt and adapters offline. |
+| `pyrualean coder list robots` / `pyrualean coder list benchmarks` | List Coder adapters or benchmark names and counts. |
+| `pyrualean coder api` / `pyrualean coder prompt CARD` | Print the robot API or reconstruct a prompt from a saved `card.json`. |
+| `pyrualean coder check-server` | Send a one-token multimodal request. May consume quota. |
+| `pyrualean coder sam3` | Start a prepared SAM3 service for perception. |
+| `pyrualean coder play` | Run one episode with a Coder robot. Use `--sam3-endpoint` for an external SAM3 service. |
+| `pyrualean coder eval --bench libero --limit 2 --dry-run` | Preview selected cells as JSON. Remove `--dry-run` and specify `--out` to evaluate. Batch mode accepts `--sam3` and `--slots`. |
+| `pyrualean coder summarize RUN --json` | Summarize a batch directory containing `run.json` and `rows.jsonl`. |
+
+## Lean commands
 
 | Command | What it does |
 |---|---|
@@ -14,7 +45,12 @@
 
 ## The task instance
 
-`play`, `card` and `run` take the same options:
+For a Uni episode, pass one of `--robouse-task`, `--env-url` or `--native-config`
+to `pyrualean play`. These select `uni_gripper` and default to `--arm cells`.
+Choose `--tool-profile direct` or `--tool-profile clean`. See the [Uni guide](../robots/uni.md).
+
+
+For an RPent task, `play`, `card` and `run` share these options.
 
 | Option | Meaning (default) |
 |---|---|
@@ -46,6 +82,11 @@
 | `--codex-home`, `--codex-bin`, `--claude-cli` | the runtimes' homes and executables |
 
 ## Environment variables
+
+Coder defaults to `PYRUA_CODER_API_KEY` for the team API only. Custom endpoints use
+the variable named by `--api-key-env`. See [model selection](../robots/coder.md#select-the-model).
+
+The remaining settings apply to Lean.
 
 | Variable | Meaning |
 |---|---|

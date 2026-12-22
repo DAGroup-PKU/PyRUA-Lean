@@ -1,0 +1,103 @@
+{
+  "suite": "libero_goal",
+  "task": 0,
+  "seed": 40,
+  "task_language": "Open the middle layer of the drawer",
+  "object_names": [],
+  "eef_pos": null,
+  "eef_quat": null,
+  "gripper_opening": null,
+  "images": {
+    "cam_head": "cam_head.png",
+    "cam_right_wrist": "cam_right_wrist.png"
+  },
+  "max_env_steps": 300,
+  "transfer": false,
+  "robot": "libero_xpl",
+  "facts": {
+    "right arm initial grasp point [x, y, z]": "[0.010, -0.002, 1.033] m",
+    "right gripper initial pitch / yaw / roll": "85 / 179 / -2 deg",
+    "right gripper opening": "1.00 (1 = open, 0 = closed)",
+    "native action budget": "300 (a motion call spends one or more)"
+  },
+  "station": {
+    "body": "LIBERO's single-arm station: one Panda arm (Franka Robotics) at a table",
+    "arms": [
+      "right"
+    ],
+    "joints": 7,
+    "action_step_rad": 0.2,
+    "bases": {
+      "right": [
+        0.0,
+        -0.45,
+        0.777
+      ]
+    },
+    "table_top_z": 0.765,
+    "gripper": {
+      "kind": "parallel two-finger",
+      "zero_m": 0.001,
+      "span_m": 0.076,
+      "max_m": 0.077
+    },
+    "cameras": [
+      {
+        "name": "cam_head",
+        "mount": "fixed",
+        "rows": 480,
+        "cols": 640,
+        "fov_deg": [
+          57.8,
+          45.0
+        ],
+        "depth": true,
+        "depth_near_m": null,
+        "left_on_left": false
+      },
+      {
+        "name": "cam_right_wrist",
+        "mount": "right wrist",
+        "rows": 480,
+        "cols": 640,
+        "fov_deg": [
+          91.3,
+          75.0
+        ],
+        "depth": true,
+        "depth_near_m": null,
+        "left_on_left": null
+      }
+    ],
+    "tip_keep_m": 0.002,
+    "joint_keep_m": 0.015,
+    "judging": "sim",
+    "tcp_offset_m": 0.097,
+    "tip_offset_m": 0.1084,
+    "control": "operational-space control of the hand's pose, not of the joints: a native action moves the grasp point by at most about 0.013 m and turns it by at most about 4 deg; the gripper opens or closes all the way in about 14 native actions",
+    "reach": {
+      "heights_m": [
+        0.8,
+        0.9,
+        1.0
+      ],
+      "y_m": {
+        "90": [
+          0.35,
+          0.36,
+          0.35
+        ],
+        "60": [
+          0.42,
+          0.44,
+          0.44
+        ],
+        "45": [
+          0.44,
+          0.46,
+          0.47
+        ]
+      }
+    }
+  }
+}

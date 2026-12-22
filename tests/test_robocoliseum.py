@@ -5,7 +5,7 @@ the arms take each ``JOINT_ABS`` target at once, a gripper moves towards its com
 stops apart where something is between its fingers, and the head camera sees a table with
 one block on it from straight above, with depth and calibration.  The end poses are the
 arm's forward kinematics on the benchmark's own solver when ``ik_solver`` is installed
-(``pip install -e ".[robocoliseum]"``); the motion tests need it and skip otherwise.
+(``pip install -r requirements/robocoliseum-ik.txt``); the motion tests need it and skip otherwise.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ from pyrualean.robocoliseum import (  # noqa: E402
 )
 
 IK = pytest.mark.skipif(
-    not reach.available(), reason='needs ik_solver: pip install -e ".[robocoliseum]"'
+    not reach.available(), reason="needs ik_solver: pip install -r requirements/robocoliseum-ik.txt"
 )
 
 #: The arms at the start of a recorded episode, and their poses in arm_base_link then.

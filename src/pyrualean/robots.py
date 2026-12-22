@@ -30,6 +30,7 @@ ROBOTS: tuple[str, ...] = (
     "robodojo_xpl",
     "robodojo_xpl_rgb",
     "robocoliseum",
+    "uni_gripper",
 )
 
 

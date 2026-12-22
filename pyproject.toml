@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrualean"
-version = "0.2.0"
-description = "A pyautogui-style robot library for code policies over RPent primitives"
-readme = {file = "README.md", content-type = "text/markdown"}
+version = "0.1.0"
+description = "Python robot policies, simulation tools and evaluation for RPent, Uni and PyRUA-Coder"
+readme = {file = "PYPI.md", content-type = "text/markdown"}
 requires-python = ">=3.10"
-license = "Apache-2.0"
+license = "Apache-2.0 AND MPL-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{name = "PyRUA-Lean Contributors"}]
 keywords = ["robotics", "code-as-policy", "libero", "agents"]
@@ -25,17 +25,24 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# The RoboColiseum robot (GenieSim's G2): its bridge, perception and the benchmark's own arm
-# IK, ik_solver, which is not on PyPI: its wheels from genie_sim's 3rdparty/, at a fixed commit
-# (Linux x86_64, Python 3.11 or 3.12).
+coder = ["numpy", "pillow", "httpx>=0.27", "pyyaml>=6", "websockets>=13", "msgpack-numpy"]
+# Pin SDK and service protocol together. Simulator runtimes can be separate.
+uni = [
+    "uni-robot-agent[benchmarks]==0.2.0",
+    "mcp>=1.8,<2",
+]
+robouse = [
+    "robouse==0.4.1", "mujoco==3.3.0", "imageio>=2.34", "imageio-ffmpeg>=0.5",
+    "metaworld==3.1.1", "gymnasium-robotics==1.4.1", "gymnasium==1.2.3",
+    "pettingzoo==1.25.0", "robosuite==1.5.2", "numpy>=1.24,<2",
+]
+# Install the external GenieSim solver separately from requirements/robocoliseum-ik.txt.
 robocoliseum = [
     "numpy",
     "pillow",
     "scipy",
     "msgpack",
     "websockets>=13",
-    "ik_solver @ https://github.com/AgibotTech/genie_sim/raw/a2bbec0c0e2d05f7cb5c13c9a75bcbc16ea229be/3rdparty/ik_solver-0.4.3-cp311-cp311-linux_x86_64.whl ; python_version == '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'",
-    "ik_solver @ https://github.com/AgibotTech/genie_sim/raw/a2bbec0c0e2d05f7cb5c13c9a75bcbc16ea229be/3rdparty/ik_solver-0.4.3-cp312-cp312-linux_x86_64.whl ; python_version == '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 dev = [
     "build>=1.2",
@@ -47,10 +54,11 @@ dev = [
     # it uses the lowlevel Server API of mcp 1.x, which mcp 2 removed
     "mcp>=1.8,<2",
     "uvicorn",
-    "httpx",
+    "httpx>=0.27", "pyyaml>=6", "websockets>=13", "msgpack-numpy",
 ]
 
 [project.urls]
+Documentation = "https://dagroup-pku.github.io/PyRUA-Lean/docs/"
 Homepage = "https://github.com/DAGroup-PKU/PyRUA-Lean"
 Repository = "https://github.com/DAGroup-PKU/PyRUA-Lean"
 Issues = "https://github.com/DAGroup-PKU/PyRUA-Lean/issues"
@@ -58,10 +66,29 @@ Issues = "https://github.com/DAGroup-PKU/PyRUA-Lean/issues"
 [project.scripts]
 pyrualean = "pyrualean.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+# Both harnesses use the policy name PyRUA_Lean. Keep the original submission
+# directory usable from source and ship it under a separate Lean package path.
+packages = [
+    "pyrualean", "pyrualean.hosts", "pyrualean.evaluation",
+    "pyrualean.integrations.xpolicylab.PyRUA_Lean",
+    "pyrualean.coder", "pyrualean.coder.hosts", "pyrualean.coder.evaluation",
+    "pyrualean.coder.integrations.xpolicylab.PyRUA_Lean",
+    "pyrualean.coder.integrations.xpolicylab.PyRUA_Lean_RoboTwin",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+"pyrualean.integrations.xpolicylab.PyRUA_Lean" = "integrations/xpolicylab/PyRUA_Lean"
 
 [tool.setuptools.package-data]
+"pyrualean.integrations.xpolicylab.PyRUA_Lean" = ["deploy.yml", "*.sh", "README.md"]
+"pyrualean.coder" = [
+    "fixtures/*/*.json", "fixtures/*/*.txt",
+    "evaluation/protocols/*.tsv", "evaluation/reference/*.jsonl",
+    "integrations/xpolicylab/*/*.yml", "integrations/xpolicylab/*/*.sh",
+    "integrations/xpolicylab/*/*.md",
+]
 pyrualean = ["knowledge/*.md", "codex-catalog-gpt-6-astra-fallback.json", "hosts/robocoliseum_ik/*"]
 
 [tool.pytest.ini_options]

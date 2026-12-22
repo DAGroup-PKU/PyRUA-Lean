@@ -214,7 +214,7 @@ def load_episode_result(path: str | Path) -> EpisodeMetrics:
         backend=str(data.get("backend", "libero")),
         task=f"{data.get('suite')}:{data.get('task')}",
         seed=_int(data.get("seed")),
-        environment_success=bool(data.get("environment_success", False)),
+        environment_success=data.get("environment_success", False),
         status=data.get("status"),
         calls=_int(data.get("calls")),
         stateful_calls=_int(data.get("stateful_calls")),

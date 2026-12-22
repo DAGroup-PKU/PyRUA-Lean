@@ -37,7 +37,7 @@ git clone https://github.com/RLinf/RPent.git && cd RPent && git checkout 886b3b2
 uv venv --python 3.11 && source .venv/bin/activate
 uv pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
 uv pip install -e ".[libero-pro]"
-uv pip install -e /path/to/PyRUA-Lean
+uv pip install pyrualean
 liberopro-download-assets --assets-dir /path/to/liberopro-assets
 ```
 

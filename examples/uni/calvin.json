@@ -1,0 +1,7 @@
+{
+    "native_root": ".venv/calvin/native",
+    "benchmark_root": ".venv/calvin/benchmark",
+    "scene": "D",
+    "scene_reset": true,
+    "no_egl": true
+}

@@ -51,12 +51,11 @@ ______________________________________________________________________
 
 ## Installation
 
-Install RPent with the robot you want first ([Quick Start](../getting-started/quickstart.md)); RoboDojo installs
+Install RPent with the robot you want first ([RPent walkthrough](../getting-started/rpent.md)); RoboDojo installs
 through XPolicyLab instead ([RoboDojo](../robots/robodojo.md#installation-and-resources)).
 
 ```bash
-git clone https://github.com/DAGroup-PKU/PyRUA-Lean.git && cd PyRUA-Lean
-uv pip install -e .       # into the Python environment of your RPent robot stack (or pip)
+uv pip install pyrualean  # in the RPent environment
 pyrualean api             # the robot API the agent sees; no simulator needed
 npm install -g @openai/codex@0.155.1 && codex login      # the agent runtime
 ```

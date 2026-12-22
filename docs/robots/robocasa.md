@@ -41,7 +41,7 @@ uv pip install -e ".[rlinf]" \
     "rlinf-rldx @ git+https://github.com/RLinf/RLDX-1.git@ebcfd13df5177e4b3e574bdf5a3b427c7c4a1e8a" \
     "robosuite @ git+https://github.com/RLinf/robosuite.git@97cfbde4b68d8ec43dad20cf4747297866a6ca2e" \
     --constraint robots/robocasa/eval/target50-constraints.txt --prerelease=if-necessary-or-explicit
-uv pip install -e /path/to/PyRUA-Lean
+uv pip install pyrualean
 robocasa-download-assets --assets-path /path/to/robocasa-assets --no-macros      # 23 GB
 ```
 

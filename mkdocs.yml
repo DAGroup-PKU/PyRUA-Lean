@@ -76,16 +76,11 @@ markdown_extensions:
       permalink: true
 nav:
   - Overview: index.md
-  - Papers:
-      # PyRUA projects: one page per paper, docs/papers/<project>.md laid out like pyrua-lean.md, in order of release
-      - PyRUA-Lean: papers/pyrua-lean.md
-      - PyRUA-DataFarm: papers/datafarm.md
-      - PyRUA-REAL: papers/real.md
-      - PyRUA-RSIJudge: papers/rsijudge.md
-      - PyRUA-Dex: papers/pyrua-dex.md
-      - PyRUA-Duplex: papers/pyrua-duplex.md
   - Get Started:
       - Quick Start: getting-started/quickstart.md
+      - PyRUA-Coder 1.0: robots/coder.md
+      - Uni Simulations: robots/uni.md
+      - LIBERO-PRO with RPent: getting-started/rpent.md
       - How It Works: getting-started/how-it-works.md
   - User Guide:
       - Agent Configuration: guide/agents.md
@@ -105,6 +100,14 @@ nav:
       - Adding a Robot: robots/adding-a-robot.md
   - Models:
       - PyRUA-Lean Coder v0.1-4B: models/coder.md
+  - Papers:
+      # PyRUA projects: one page per paper, docs/papers/<project>.md laid out like pyrua-lean.md, in order of release
+      - PyRUA-Lean: papers/pyrua-lean.md
+      - PyRUA-DataFarm: papers/datafarm.md
+      - PyRUA-REAL: papers/real.md
+      - PyRUA-RSIJudge: papers/rsijudge.md
+      - PyRUA-Dex: papers/pyrua-dex.md
+      - PyRUA-Duplex: papers/pyrua-duplex.md
 extra:
   social:
     - icon: fontawesome/brands/github

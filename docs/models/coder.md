@@ -1,5 +1,8 @@
 # PyRUA-Lean Coder v0.1-4B
 
+This guide covers the 4B planner used with `pyrualean play`. For the hosted 27B model
+and the `pyrualean coder` commands, see [PyRUA-Coder 1.0](../robots/coder.md).
+
 [:simple-huggingface: DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B](https://huggingface.co/DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B){ .md-button .md-button--primary }
 
 **PyRUA-Lean Coder v0.1-4B** is Qwen3.5-4B trained with GRPO in the PyRUA-Lean framework, on 45 LIBERO-PRO task
@@ -31,7 +34,7 @@ python -m sglang.launch_server --model-path DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B
 ```
 
 Then one LIBERO-PRO episode, on a task the model never saw in training (RPent's LIBERO-PRO stack installed as the
-[Quick Start](../getting-started/quickstart.md) describes):
+[RPent walkthrough](../getting-started/rpent.md) describes):
 
 ```bash
 export RPENT_ROOT=/path/to/rpent OPENAI_API_KEY=none

@@ -70,7 +70,7 @@ def _recordable(options: dict[str, Any]) -> dict[str, Any]:
     return kept
 
 
-def _conclude(backend: Any) -> None:
+def _conclude(backend: Any, claim: dict | None = None) -> None:
     """Tell a backend that the policy has finished, where it wants to know.
 
     RPent's toolkits can be asked for the verdict at any time.  A host that runs a benchmark's
@@ -78,6 +78,10 @@ def _conclude(backend: Any) -> None:
     policy is done: its backend has ``conclude()``.
     """
 
+    submit = getattr(backend, "conclude_with_claim", None)
+    if callable(submit):
+        submit(claim)
+        return
     conclude = getattr(backend, "conclude", None)
     if callable(conclude):
         conclude()
@@ -551,7 +555,7 @@ def play_episode(
         "guides": guide_record,
         "max_turns": max_turns,
         "budget_mode": "calls" if max_turns else "wall",
-        "environment_success": False,
+        "environment_success": None if robot == "uni_gripper" else False,
         "status": "boot_error",
         "reason": None,
         "error": None,
@@ -593,6 +597,15 @@ def play_episode(
         result["startup_s"] = time.perf_counter() - started
         backend = _make_backend(host, toolkit)
         card = host.dump_card(toolkit, cell, out_dir)
+        bind = getattr(host, "bind_adapter", None)
+        if callable(bind):
+            adapter = bind(adapter, backend)
+            result.update(
+                task=card.task,
+                suite=card.suite,
+                seed=card.seed,
+                max_episode_steps=card.max_env_steps,
+            )
         result["task_language"] = card.task_language
         robo = adapter.robot_cls(backend, ledger=ledger, primitives=primitives)
         # The contract tells the agent its working directory is the scratch
@@ -801,8 +814,8 @@ def play_episode(
                 f"{len(arm_toolkit.sandbox_flags)} cell(s) raised sandbox audit flags; "
                 "see tool_turns.json"
             )
-        _conclude(backend)
-        result["environment_success"] = bool(backend.solved())
+        _conclude(backend, arm_toolkit.finish if status == "completed" else None)
+        result["environment_success"] = backend.solved()
         if (
             status == "completed"
             and arm_toolkit.turn_budget_exhausted
@@ -898,7 +911,7 @@ def build_parser(
 
     host = get_adapter(robot).host_module()
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
-    parser.add_argument("--robot", default="libero", help="libero | robocasa | robotwin | robodojo | robocoliseum")
+    parser.add_argument("--robot", default="libero", help=" | ".join(ROBOTS))
     parser.add_argument("--arm", choices=ARMS, required=True)
     host.add_cell_args(parser)
     host.add_boot_args(parser)

@@ -3,15 +3,72 @@
 ![PyRUA-Lean: Python for Lean Robot-Use Agents](assets/logo-dark.svg#only-dark){ width="72%" }
 </div>
 
-<p align="center">
-  <a href="https://dagroup-pku.github.io/PyRUA-Lean/"><img src="https://img.shields.io/badge/Project-Page-8C0000.svg" alt="Project page"></a>
-  <a href="https://arxiv.org/abs/2610.01939"><img src="https://img.shields.io/badge/arXiv-2610.01939-b31b1b.svg" alt="arXiv"></a>
-  <a href="https://github.com/DAGroup-PKU/PyRUA-Lean"><img src="https://img.shields.io/badge/GitHub-PyRUA--Lean-101A2B.svg?logo=github" alt="GitHub"></a>
-  <a href="https://huggingface.co/DAGroup-PKU/PyRUA-Lean-Coder-v0.1-4B"><img src="https://img.shields.io/badge/🤗%20HuggingFace-Model-yellow.svg" alt="Hugging Face model"></a>
-  <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License"></a>
-</p>
+Write Python against `robo` to inspect a scene, move an arm and check the result.
+[`pyrualean` 0.1.0 is on PyPI](https://pypi.org/project/pyrualean/0.1.0/).
+Use `pyrualean play` for Lean and `pyrualean coder play` for PyRUA-Coder 1.0.
 
-______________________________________________________________________
+## Quick Start
+
+Run the first commands in a fresh Python 3.10+ environment. Python 3.11 works for all three examples.
+
+=== "Lean"
+
+    ```bash
+    python -m pip install pyrualean
+    pyrualean doctor
+    pyrualean list robots
+    pyrualean api
+    ```
+
+    Inspect the robot methods before configuring a simulator. [Run a Lean episode](getting-started/rpent.md).
+
+=== "Coder"
+
+    ```bash
+    python -m pip install 'pyrualean[coder]'
+    pyrualean coder doctor
+    pyrualean coder list benchmarks
+    pyrualean coder eval --bench libero --limit 2 --dry-run
+    ```
+
+    Preview two LIBERO episodes offline. [Connect the team API or your own model](robots/coder.md#select-the-model).
+
+=== "Uni"
+
+    ```bash
+    python -m pip install 'pyrualean[uni,robouse]'
+    pyrualean doctor --profile robouse
+    pyrualean list integrations
+    pyrualean list tasks --json > tasks.json
+    ```
+
+    Use Python 3.11 or 3.12. Inspect the task catalog, then [run a model-free probe](robots/uni.md#start-with-mujoco).
+
+[Quick Start](getting-started/quickstart.md){ .md-button .md-button--primary }
+[CLI reference](guide/cli.md){ .md-button }
+[Robot catalog](robots/index.md){ .md-button }
+
+## Where to go next
+
+<div class="grid cards" markdown>
+
+-   :material-language-python: **[How It Works](getting-started/how-it-works.md)**
+
+    Trace a Python cell from the model's request to camera feedback and the simulator's verdict.
+
+-   :material-robot-industrial: **[PyRUA-Coder 1.0](robots/coder.md)**
+
+    Run one episode or resume a batch across five protocols covering 1,755 episodes.
+
+-   :material-camera: **[Uni simulations](robots/uni.md)**
+
+    Choose Direct or Clean, inspect RGB observations and connect an external worker.
+
+-   :material-file-document-outline: **[Output files](guide/outputs.md)**
+
+    Find a run's code, tool calls, token use and benchmark results.
+
+</div>
 
 ## Introduction
 
@@ -23,7 +80,7 @@ can find an object, move above it, grasp, check the gripper and try again.
 ![PyRUA-Lean at a glance](assets/overview.png#only-light)
 ![PyRUA-Lean at a glance](assets/overview-dark.png#only-dark)
 
-PyRUA-Lean has three parts so far:
+The original Lean paper reports three results.
 
 - **The framework.** The agent composes robot primitives, VLA policies among them, into Python cells that check
   and retry locally and return only the images and state it asks for. On 700 task instances from LIBERO-PRO,
@@ -36,46 +93,6 @@ PyRUA-Lean has three parts so far:
 - **PyRUA-Lean Coder v0.1-4B.** Qwen3.5-4B trained with GRPO in the PyRUA-Lean framework, on 45 LIBERO-PRO
   instances, goes from **18.8% to 44.1%** on 655 task instances it never saw in training, above the Qwen3.5-27B base
   model (29.2%).
-
-## Quick Start
-
-```bash
-git clone https://github.com/DAGroup-PKU/PyRUA-Lean.git && cd PyRUA-Lean
-uv pip install -e .       # into the Python environment of your RPent robot stack (or pip)
-pyrualean api             # the robot API the agent sees; no simulator needed
-
-# one LIBERO-PRO episode: GPT-6 Astra writes code against robo, at most 40 code cells
-export RPENT_ROOT=/path/to/rpent
-pyrualean play --arm cells --suite libero_spatial_swap --task 7 --seed 2 \
-    --model gpt-6-astra --max-turns 40 --budget-s 7200 --out runs/demo --cuda-device 0
-pyrualean summarize runs/demo
-```
-
-LIBERO-PRO, RoboTwin 2.0 and RoboCasa365 run on [RPent](https://github.com/RLinf/RPent)'s robot stacks (the
-[Quick Start](getting-started/quickstart.md) sets one up step by step); RoboDojo runs through XPolicyLab and needs no
-RPent ([RoboDojo](robots/robodojo.md)).
-
-## Where to go next
-
-<div class="grid cards" markdown>
-
--   :material-rocket-launch: **[Quick Start](getting-started/quickstart.md)**
-
-    Install, run one LIBERO-PRO episode, and look at what the agent did.
-
--   :material-language-python: **[How It Works](getting-started/how-it-works.md)**
-
-    What the agent writes, what `robo` returns, and what the model reads.
-
--   :material-robot-industrial: **[Robots](robots/index.md)**
-
-    RoboDojo through XPolicyLab; LIBERO-PRO, RoboTwin 2.0 and RoboCasa365 on RPent. Each with the API reference its agent reads.
-
--   :material-brain: **[PyRUA-Lean Coder v0.1-4B](models/coder.md)**
-
-    An open 4B model trained to write the cells, on Hugging Face.
-
-</div>
 
 ## Citation
 

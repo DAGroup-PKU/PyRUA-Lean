@@ -1,6 +1,8 @@
 # Agent Configuration
 
-Pick who runs the agent loop with one flag:
+For **PyRUA-Coder 1.0** or a custom model using Coder task cards, see
+[Coder model selection](../robots/coder.md#select-the-model). The default team service reads
+`PYRUA_CODER_API_KEY`. For **Lean**, select the runtime with one flag.
 
 ```bash
 pyrualean play --runtime {codex,claude,openai} ...

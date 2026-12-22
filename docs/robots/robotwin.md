@@ -37,7 +37,7 @@ PyRUA-Lean in the same environment:
 uv pip install -e ".[rlinf]" rlinf-robotwin-runtime==0.1.1 rlinf-lingbotvla==0.1.1 imageio-ffmpeg
 git clone --branch v0.7.8 https://github.com/NVlabs/curobo.git
 uv pip install --no-build-isolation ./curobo         # against that torch: CUDA_HOME (12.8) and TORCH_CUDA_ARCH_LIST set
-uv pip install -e /path/to/PyRUA-Lean
+uv pip install pyrualean
 robotwin-download-assets --output /path/to/robotwin-assets      # the Hugging Face dataset TianxingChen/RoboTwin2.0, 16 GB
 export ROBOTWIN_ASSETS_PATH=/path/to/robotwin-assets
 ```

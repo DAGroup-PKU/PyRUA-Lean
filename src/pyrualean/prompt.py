@@ -239,18 +239,18 @@ def api_reference(
 
 
 def knowledge_stem(name: str, primitives: str = "full") -> str:
-    """Knowledge file stem: ``<name>`` for the full primitive set, ``<name>-novla`` otherwise."""
+    """Select the operating guide for a robot and primitive set."""
 
     if primitives not in PRIMITIVE_SETS:
         raise ValueError(f"primitives must be one of {PRIMITIVE_SETS}, got {primitives!r}")
-    return name if primitives == "full" else f"{name}-novla"
+    # Uni exposes the same gripper primitives in both sets and has no VLA guide.
+    return name if primitives == "full" or name == "uni_gripper" else f"{name}-novla"
 
 
 def knowledge_text(name: str = "libero", primitives: str = "full") -> str:
     """Return the packaged operating-knowledge markdown for a backend.
 
-    ``primitives="no-vla"`` reads ``knowledge/<name>-novla.md``: the same
-    document with the sections and sentences about the VLA removed.
+    The no-vla profile omits VLA instructions. Uni uses a shared guide.
     """
 
     stem = knowledge_stem(name, primitives)
