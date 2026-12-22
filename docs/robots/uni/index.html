@@ -1,0 +1,2385 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for PyRUA-Lean - Python for Lean Robot-Use Agents">
+      
+      
+        <meta name="author" content="PKU DAGroup">
+      
+      
+        <link rel="canonical" href="https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/uni/">
+      
+      
+        <link rel="prev" href="../coder/">
+      
+      
+        <link rel="next" href="../../getting-started/rpent/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Uni Simulations - PyRUA-Lean Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#uni-simulations" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="PyRUA-Lean Documentation" class="md-header__button md-logo" aria-label="PyRUA-Lean Documentation" data-md-component="logo">
+      
+  <img src="../../assets/logo-header.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PyRUA-Lean Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Uni Simulations
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    DAGroup-PKU/PyRUA-Lean
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="PyRUA-Lean Documentation" class="md-nav__button md-logo" aria-label="PyRUA-Lean Documentation" data-md-component="logo">
+      
+  <img src="../../assets/logo-header.svg" alt="logo">
+
+    </a>
+    PyRUA-Lean Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/DAGroup-PKU/PyRUA-Lean" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    DAGroup-PKU/PyRUA-Lean
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-Coder 1.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uni Simulations
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uni Simulations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-with-mujoco" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start with MuJoCo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-the-simulator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the simulator
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Choose the simulator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#prepared-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prepared service
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#robouse-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RoboUse backends
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#robocasa-when-box-is-unreachable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RoboCasa when Box is unreachable
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linux-gpu-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Linux GPU checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#experimental-genesis-033-worker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experimental Genesis 0.3.3 worker
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#native-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native services
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#isaac-sim-51" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Isaac Sim 5.1
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence-and-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence and tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#base-policy-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Base policy API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/rpent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LIBERO-PRO with RPent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/how-it-works/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How It Works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/running/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running Episodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command-Line Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robots
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Robots
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    XPolicyLab
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    XPolicyLab
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../robodojo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RoboDojo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RPent
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    RPent
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../libero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LIBERO-PRO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../robotwin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RoboTwin 2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../robocasa/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RoboCasa365
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GenieSim
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    GenieSim
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../robocoliseum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RoboColiseum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adding-a-robot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding a Robot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../models/coder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-Lean Coder v0.1-4B
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Papers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Papers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../papers/pyrua-lean/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-Lean
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../papers/datafarm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-DataFarm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../papers/real/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-REAL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../papers/rsijudge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-RSIJudge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../papers/pyrua-dex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-Dex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../papers/pyrua-duplex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyRUA-Duplex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-with-mujoco" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start with MuJoCo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-the-simulator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the simulator
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Choose the simulator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#prepared-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Prepared service
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#robouse-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RoboUse backends
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#robocasa-when-box-is-unreachable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RoboCasa when Box is unreachable
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linux-gpu-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Linux GPU checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#experimental-genesis-033-worker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experimental Genesis 0.3.3 worker
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#native-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native services
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#isaac-sim-51" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Isaac Sim 5.1
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence-and-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence and tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#base-policy-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Base policy API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="uni-simulations">Uni simulations<a class="headerlink" href="#uni-simulations" title="Permanent link">&para;</a></h1>
+<p>Use <code>pyrualean play --robot uni_gripper</code> to run a Lean policy in a
+<a href="https://github.com/Open-RUA/uni-robot-agent/tree/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8">Uni</a>
+gripper simulation. The native simulator owns the task, physics, step limit and
+evaluation. Lean owns the agent loop, Python execution, observations and ledger.
+Each invocation consumes one fresh episode. Hybrid and physical hardware are out of scope.</p>
+<h2 id="start-with-mujoco">Start with MuJoCo<a class="headerlink" href="#start-with-mujoco" title="Permanent link">&para;</a></h2>
+<p>Use a fresh Python 3.11 or 3.12 environment with working MuJoCo rendering. On headless Linux,
+configure EGL or OSMesa first. Choose a new output directory for each invocation.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'pyrualean[uni,robouse]'</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>pyrualean<span class="w"> </span>doctor<span class="w"> </span>--profile<span class="w"> </span>robouse
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>pyrualean<span class="w"> </span>list<span class="w"> </span>integrations
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>pyrualean<span class="w"> </span>list<span class="w"> </span>tasks<span class="w"> </span>--json<span class="w"> </span>&gt;<span class="w"> </span>uni-tasks.json
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span>libero-style/libero-push-block-to-pad<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span>--out<span class="w"> </span>runs/tabletop-probe
+</code></pre></div>
+<p>For source installs, run <code>python -m pip install -e '.[uni,robouse]'</code> from the repository root.
+Later examples using <code>requirements/</code> or <code>examples/</code> assume a <a href="https://github.com/DAGroup-PKU/PyRUA-Lean">source checkout</a>.
+The core package supports Python 3.10. Uni requires Python 3.11 or newer.
+The offline doctor reports installed package versions for the current interpreter.
+It does not boot a simulator or check graphics, game assets or other interpreters.
+Use <code>--json</code> for automation. A failed dependency check exits with code 1.</p>
+<p>The public Uni 0.2.0 wheel lacks RoboUniverse and the locked-gripper fix for
+Gymnasium Robotics Fetch Push and Reach. For those tasks install the tested
+source revision in the host and service environments. Both builds report 0.2.0.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--force-reinstall<span class="w"> </span>--no-deps<span class="w"> </span>-r<span class="w"> </span>requirements/uni-source.txt
+</code></pre></div>
+<p>For <code>play</code>, a Uni source option selects <code>--robot uni_gripper</code> and defaults to
+<code>--arm cells</code>. Supply <code>--arm program</code> to use whole programs. Explicit robot and
+arm arguments remain supported. For RPent, keep specifying <code>--arm</code>.</p>
+<p>The probe needs no model or API key. It captures RGB, holds for two control commands,
+checks step accounting and camera coverage, rejects uniform RGB frames,
+then reads the verdict. Expect
+<code>task_success=false</code> for an untouched push task. A setup or protocol error exits
+with a nonzero code. Inspect <code>runs/tabletop-probe/probe.json</code> for camera and step checks.</p>
+<p>To run a planner with a configured OpenAI-compatible endpoint,
+set <code>OPENAI_API_KEY</code>, <code>BASE_URL</code> and <code>MODEL</code> in your shell.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>pyrualean<span class="w"> </span>play<span class="w"> </span>--robot<span class="w"> </span>uni_gripper<span class="w"> </span>--arm<span class="w"> </span>cells<span class="w"> </span>--tool-profile<span class="w"> </span>direct<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--robouse-task<span class="w"> </span>libero-style/libero-push-block-to-pad<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--runtime<span class="w"> </span>openai<span class="w"> </span>--base-url<span class="w"> </span><span class="s2">"</span><span class="nv">$BASE_URL</span><span class="s2">"</span><span class="w"> </span>--model<span class="w"> </span><span class="s2">"</span><span class="nv">$MODEL</span><span class="s2">"</span><span class="w"> </span>--out<span class="w"> </span>runs/tabletop-play
+</code></pre></div>
+<p>The default profile is <code>direct</code>. Pass <code>--tool-profile clean</code> for a smaller action
+set. Both profiles supply <code>robo.state()</code>, <code>robo.image(camera)</code>, <code>robo.show(camera)</code>,
+<code>robo.capture()</code>, <code>robo.hold(steps)</code> and <code>robo.move(targets)</code>. Direct also has
+<code>robo.grasp(arms)</code>, <code>robo.release(arms)</code> and, when available, <code>robo.locate(...)</code>.
+The task card lists the actual camera names and available localization methods.
+For Direct only, use <code>--depth</code> on a local server that provides depth, or
+<code>--sam3-endpoint</code> with a prepared SAM3 HTTP URL. Use a fresh RGB server for Clean.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">scene</span> <span class="o">=</span> <span class="n">robo</span><span class="o">.</span><span class="n">capture</span><span class="p">()</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">arm</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="nb">iter</span><span class="p">(</span><span class="n">scene</span><span class="o">.</span><span class="n">arms</span><span class="p">))</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">pose</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">scene</span><span class="o">.</span><span class="n">arms</span><span class="p">[</span><span class="n">arm</span><span class="p">][</span><span class="s2">"pose"</span><span class="p">])</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">pose</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">+=</span> <span class="mf">0.02</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">motion</span> <span class="o">=</span> <span class="n">robo</span><span class="o">.</span><span class="n">move</span><span class="p">([{</span><span class="s2">"arm"</span><span class="p">:</span> <span class="n">arm</span><span class="p">,</span> <span class="s2">"pose"</span><span class="p">:</span> <span class="n">pose</span><span class="p">,</span> <span class="s2">"gripper"</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">}],</span> <span class="n">profile</span><span class="o">=</span><span class="s2">"precision"</span><span class="p">)</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="nb">print</span><span class="p">(</span><span class="n">motion</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">step</span><span class="p">,</span> <span class="n">motion</span><span class="o">.</span><span class="n">feedback</span><span class="p">)</span>
+</code></pre></div>
+<p>Targets are absolute world-frame grasp poses in metres and fixed XYZ radians.
+Gripper commands range from 0 (closed) to 1 (open). For calibrated arms, Lean
+scales this to the maximum pad gap for each arm. Supply <code>gripper_opening_m</code>
+for an explicit metric gap on those arms. Omitting the opening retains the
+command. Use one target per arm in a simultaneous move. A motion may advance
+several native steps. Historical state and images exist at recorded steps only.</p>
+<h2 id="choose-the-simulator">Choose the simulator<a class="headerlink" href="#choose-the-simulator" title="Permanent link">&para;</a></h2>
+<p>Choose exactly one of <code>--robouse-task</code>, <code>--native-config</code> or <code>--env-url</code>.
+Local launches bind a child process on loopback. Use <code>--env-python</code> for a
+separate service interpreter with the same Uni revision installed. Use
+<code>--worker-python</code> for the additional RoboUse worker. Native assets and simulator
+installations remain external.</p>
+<table>
+<thead>
+<tr>
+<th>Integration</th>
+<th>Local selection</th>
+<th>Native requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>robouse</code></td>
+<td>Bundled path or absolute task directory via <code>--robouse-task</code></td>
+<td>RoboUse 0.4.1 and the matching backend</td>
+</tr>
+<tr>
+<td><code>libero_plus</code></td>
+<td><code>--suite libero_spatial --task 0</code></td>
+<td>Pinned Plus checkout, assets, Wand and ImageMagick</td>
+</tr>
+<tr>
+<td><code>libero_pro</code></td>
+<td><code>--suite libero_spatial_swap --task 0</code></td>
+<td>Pinned PRO checkout, matching BDDL and initial states</td>
+</tr>
+<tr>
+<td><code>calvin</code></td>
+<td><code>--task open_drawer</code></td>
+<td>PyBullet and paired native and benchmark roots</td>
+</tr>
+<tr>
+<td><code>robotwin</code></td>
+<td><code>--suite demo_clean --task beat_block_hammer</code></td>
+<td>Linux, SAPIEN, motion planners and RoboTwin assets</td>
+</tr>
+<tr>
+<td><code>rmbench</code></td>
+<td><code>--suite demo_clean --task press_button</code></td>
+<td>Linux, SAPIEN, CuRobo and RMBench assets</td>
+</tr>
+<tr>
+<td><code>robodojo</code></td>
+<td>Native task ID, seed 0</td>
+<td>Isaac Sim, native root, layout and its SHA-256</td>
+</tr>
+<tr>
+<td><code>robolab</code></td>
+<td>Native task ID</td>
+<td>Headless Isaac Lab with RoboLab, RGB only</td>
+</tr>
+<tr>
+<td><code>robouniverse</code></td>
+<td>Prepared URL only, Direct</td>
+<td>Uni source revision, external Harbor episode and evaluator</td>
+</tr>
+</tbody>
+</table>
+<h3 id="prepared-service">Prepared service<a class="headerlink" href="#prepared-service" title="Permanent link">&para;</a></h3>
+<p>Install just <code>.[uni]</code> in the Lean host. Start a fresh
+<a href="https://github.com/Open-RUA/uni-robot-agent/blob/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/docs/integrations.md">Uni service</a>
+in its native runtime, then point Lean at the service URL. The service can run
+on another machine behind a tunnel. Keep credentials out of URLs. Optional
+<code>--task</code>, <code>--suite</code>, <code>--seed</code> and <code>--run-id</code> assert identity before any motion.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--integration<span class="w"> </span>robotwin<span class="w"> </span>--env-url<span class="w"> </span>http://127.0.0.1:18783<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span>--suite<span class="w"> </span>demo_clean<span class="w"> </span>--task<span class="w"> </span>beat_block_hammer<span class="w"> </span>--seed<span class="w"> </span><span class="m">1</span><span class="w"> </span>--out<span class="w"> </span>runs/twin-probe
+</code></pre></div>
+<p>For <code>play</code>, use the same source arguments in place of <code>--robouse-task</code>. Restart
+the service after the probe. Lean closes its session and leaves ownership of
+an external service with the caller.</p>
+<h3 id="robouse-backends">RoboUse backends<a class="headerlink" href="#robouse-backends" title="Permanent link">&para;</a></h3>
+<p>The pinned admission rules accept 390 bundled task directories. Of these,
+224 use the main MuJoCo runtime, 130 use stock LIBERO, 24 use RoboCasa and 12
+use ManiSkill CPU. The catalog also lists 20 external GPU IDs (12 ManiSkill,
+3 Genesis and 5 Isaac Lab Factory). These IDs need real task directories.
+Catalog admission alone gives no evidence of execution or success.</p>
+<table>
+<thead>
+<tr>
+<th>Backend</th>
+<th>Example path for <code>--robouse-task</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tabletop</td>
+<td><code>libero-style/libero-push-block-to-pad</code></td>
+</tr>
+<tr>
+<td>MetaWorld</td>
+<td><code>metaworld/metaworld-assembly</code></td>
+</tr>
+<tr>
+<td>Gymnasium Robotics Fetch</td>
+<td><code>gymrobotics/gymrobotics-fetch-push-s0</code></td>
+</tr>
+<tr>
+<td>Kitchen</td>
+<td><code>kitchen/kitchen-bottom-burner</code></td>
+</tr>
+<tr>
+<td>robosuite</td>
+<td><code>robosuite/robosuite-lift-panda</code></td>
+</tr>
+<tr>
+<td>Menagerie</td>
+<td><code>menagerie/menagerie-aloha-clutter-retrieval</code></td>
+</tr>
+<tr>
+<td>Composed</td>
+<td><code>composed/bimanual-relay--aloha-2--tabletop--s4</code></td>
+</tr>
+<tr>
+<td>Stock LIBERO</td>
+<td><code>libero/libero-spatial-0</code></td>
+</tr>
+<tr>
+<td>ManiSkill CPU</td>
+<td><code>maniskill/maniskill-pick-cube</code></td>
+</tr>
+<tr>
+<td>RoboCasa</td>
+<td><code>robocasa/robocasa-close-drawer-kitchen10</code></td>
+</tr>
+</tbody>
+</table>
+<p>For Menagerie and composed tasks run
+<code>robouse fetch-assets --robot franka_emika_panda --robot aloha</code>.
+Stock LIBERO needs a separate service with robosuite 1.4.0, hf-libero 0.1.4,
+assets and <code>LIBERO_CONFIG_PATH</code>. RoboCasa needs its own worker as described below.
+Other MuJoCo tasks use robosuite 1.5.2.
+The macOS LIBERO launcher selects offscreen CGL in the child process.
+See the <a href="https://github.com/Open-RUA/uni-robot-agent/tree/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/uni_robot_agent/integrations/robouse/recipes">pinned runtime recipes</a>
+for worker dependencies and assets. For a prepared worker on Linux, run</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span>maniskill/maniskill-pick-cube<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span>--worker-python<span class="w"> </span>/opt/maniskill/bin/python<span class="w"> </span>--out<span class="w"> </span>runs/maniskill-probe
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span>/data/tasks/factory-peg-insert<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span>--worker-python<span class="w"> </span>/opt/factory/bin/python<span class="w"> </span>--out<span class="w"> </span>runs/factory-probe
+</code></pre></div>
+<h3 id="robocasa-when-box-is-unreachable">RoboCasa when Box is unreachable<a class="headerlink" href="#robocasa-when-box-is-unreachable" title="Permanent link">&para;</a></h3>
+<p>Use a dedicated Python 3.11 worker with RoboUse 0.4.1 and Uni installed.
+The <a href="https://github.com/Open-RUA/uni-robot-agent/blob/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/uni_robot_agent/integrations/robouse/recipes/robocasa.toml">RoboCasa recipe</a>
+pins RoboCasa to <code>2ce1aecdd76e29b52d32fdb160436c5a3e230b07</code> and robosuite to
+<code>5ce6643f3092639d08f7b0f90ed1c6a84f50552c</code>. Install both checkouts in
+editable mode in that worker and use the numerical package versions in the recipe.
+Point <code>--root</code> at the RoboCasa checkout imported by the worker.</p>
+<p>Run the following commands from the Lean environment with the Uni extra.
+The installer can fetch the three ZIPs (1.86 GB total) from a
+<a href="https://huggingface.co/datasets/twilighted/Robocasa365-Assets/tree/605c647591fd95911a805ce09001fa53aacb50ed">pinned public mirror</a>.
+It checks the SHA-256 values from Uni before extraction and refuses to replace
+conflicting files. Keep the archive directory to reuse it across checkouts.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>pyrualean<span class="w"> </span>setup<span class="w"> </span>robocasa<span class="w"> </span>--root<span class="w"> </span>/opt/src/robocasa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>--archive-dir<span class="w"> </span>/data/robocasa-zips<span class="w"> </span>--endpoint<span class="w"> </span>https://huggingface.co
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span>robocasa/robocasa-close-drawer-kitchen10<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--worker-python<span class="w"> </span>/opt/casa/bin/python<span class="w"> </span>--out<span class="w"> </span>runs/casa-direct
+</code></pre></div>
+<p>For offline installation omit <code>--endpoint</code> and supply <code>textures.zip</code>,
+<code>fixtures.zip</code> and <code>lightwheel.zip</code> (also accepted as <code>objects.zip</code>) in
+<code>--archive-dir</code>. The objects archive belongs under <code>robocasa/models/assets/objects/</code>.
+An HTTPS Hugging Face mirror that supports byte ranges, such as
+<code>https://hf-mirror.com</code>, can also serve as the endpoint. Repeat the installer
+command to resume interrupted downloads. Run the probe again with
+<code>--tool-profile clean --out runs/casa-clean</code> to exercise Clean.</p>
+<p>To check native success through <code>play</code>, run the fixed kitchen 1 kettle-lid
+trajectory in both profiles. This test uses a local chat fixture and seed 0.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nv">PYRUALEAN_TEST_ROBOUSE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">PYRUALEAN_ROBOCASA_PYTHON</span><span class="o">=</span>/opt/casa/bin/python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>tests/test_uni_play.py<span class="w"> </span>-k<span class="w"> </span>robocasa_close_kettle_lid
+</code></pre></div>
+<h3 id="linux-gpu-checks">Linux GPU checks<a class="headerlink" href="#linux-gpu-checks" title="Permanent link">&para;</a></h3>
+<p>Install the pinned Uni package in the service and worker environments so that
+RoboUse can discover the worker entry point. A source tree on <code>PYTHONPATH</code>
+alone does not register it. The ManiSkill CPU profile also needs GPU rendering.
+Expose the NVIDIA graphics libraries, EGL vendor file and Vulkan ICD inside
+the container. For NVIDIA Container Toolkit, include <code>graphics</code> in
+<code>NVIDIA_DRIVER_CAPABILITIES</code> when starting the container. Verify that Vulkan
+sees the assigned GPU.</p>
+<p>The following command writes <strong>synthetic smoke inputs</strong> for the 20 registered
+GPU worker IDs into a new directory. These files only select the native scenes.
+Use the actual task directories with their original instructions for evaluation.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>python<span class="w"> </span>examples/uni_probe.py<span class="w"> </span>--write-worker-probes<span class="w"> </span>runs/worker-probes
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/runs/worker-probes/peg-insertion-side"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span>--worker-python<span class="w"> </span>/opt/maniskill/bin/python<span class="w"> </span>--out<span class="w"> </span>runs/peg-direct
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/runs/worker-probes/peg-insertion-side"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">  </span>--worker-python<span class="w"> </span>/opt/maniskill/bin/python<span class="w"> </span>--tool-profile<span class="w"> </span>clean<span class="w"> </span>--out<span class="w"> </span>runs/peg-clean
+</code></pre></div>
+<p>For an end-to-end check of <code>play</code> with the bundled CPU physics profile, use
+a ManiSkill 3.0.1 worker with the dependencies in the CPU recipe.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nv">PYRUALEAN_TEST_ROBOUSE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">PYRUALEAN_MANISKILL_PYTHON</span><span class="o">=</span>/opt/maniskill/bin/python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>tests/test_uni_play.py<span class="w"> </span>-k<span class="w"> </span>maniskill_pick
+</code></pre></div>
+<p>The scripted PickCube-v1 test uses seed 1, moves to the public visual target
+and checks the final native verdict and step count in Direct and Clean.
+Reissuing the absolute pose while the controller settles prevents upward drift
+observed with a long hold. Reaching the goal once can still produce a failed
+final verdict.</p>
+<h3 id="experimental-genesis-033-worker">Experimental Genesis 0.3.3 worker<a class="headerlink" href="#experimental-genesis-033-worker" title="Permanent link">&para;</a></h3>
+<p>The pinned RoboUse 0.4.1 water tasks require compatibility changes on Linux.
+Genesis expects a named glass joint, two DFSPH neighbor calls have missing or
+incorrect indices, and its IK interface takes a hand link pose without the
+<code>local_point</code> parameter. The optional patch names the joint, passes the particle
+and batch indices, and converts the requested TCP pose to the hand pose using
+RoboUse's own offset. The OSMesa change uses framebuffer objects for the
+requested 640 × 480 camera views. Otherwise the default 32 × 32 buffer can
+produce a solid color. This requires OSMesa with OpenGL 3.3 framebuffer support.
+The patch leaves the task thresholds and grader unchanged.
+Record this as a <strong>patched</strong> simulator in any results. Some fluid particles
+appeared outside the glass after two hold steps at seed 0. Validate fluid
+behavior against a reference run before using this setup for reported scores.</p>
+<p>Use a disposable worker virtual environment containing both pinned packages.
+The following commands modify only that worker. Lean never patches a worker
+automatically. Recreate the environment to revert.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nv">worker</span><span class="o">=</span>/opt/genesis-test/bin/python
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="nv">site</span><span class="o">=</span><span class="k">$(</span><span class="s2">"</span><span class="nv">$worker</span><span class="s2">"</span><span class="w"> </span>-c<span class="w"> </span><span class="s1">'import sysconfig; print(sysconfig.get_path("purelib"))'</span><span class="k">)</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="nv">patchfile</span><span class="o">=</span>examples/uni/genesis-033.patch
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>patch<span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$site</span><span class="s2">"</span><span class="w"> </span>-p1<span class="w"> </span>--dry-run<span class="w"> </span>--fuzz<span class="o">=</span><span class="m">0</span><span class="w"> </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$patchfile</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">  </span>patch<span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$site</span><span class="s2">"</span><span class="w"> </span>-p1<span class="w"> </span>--fuzz<span class="o">=</span><span class="m">0</span><span class="w"> </span>&lt;<span class="w"> </span><span class="s2">"</span><span class="nv">$patchfile</span><span class="s2">"</span>
+</code></pre></div>
+<p>On the tested headless container EGL crashed inside <code>glVertexAttribPointer</code>.
+Run GPU physics with OSMesa for offscreen rendering. Use PyOpenGL 3.1.10
+in the isolated worker and make <code>libOSMesa.so.8</code> available to the loader.
+Generate the smoke inputs above before running this probe.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nv">PYOPENGL_PLATFORM</span><span class="o">=</span>osmesa<span class="w"> </span><span class="nv">MUJOCO_GL</span><span class="o">=</span>osmesa<span class="w"> </span><span class="nv">LIBGL_ALWAYS_SOFTWARE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span>pyrualean<span class="w"> </span>probe<span class="w"> </span>--robouse-task<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/runs/worker-probes/pour-water"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span>--worker-python<span class="w"> </span><span class="s2">"</span><span class="nv">$worker</span><span class="s2">"</span><span class="w"> </span>--out<span class="w"> </span>runs/water-direct
+</code></pre></div>
+<h3 id="native-services">Native services<a class="headerlink" href="#native-services" title="Permanent link">&para;</a></h3>
+<p>Use an integration-specific JSON object. Paths are relative to the launch
+directory. The host controls the port, output, episode ID and server flags.
+Use unmodified native checkouts at the revisions required by Uni.
+The sample paths in <code>examples/uni/</code> are conventions for local setup.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--integration<span class="w"> </span>calvin<span class="w"> </span>--task<span class="w"> </span>open_drawer<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span>--native-config<span class="w"> </span>examples/uni/calvin.json<span class="w"> </span>--env-python<span class="w"> </span>.venv/calvin/bin/python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span>--depth<span class="w"> </span>--out<span class="w"> </span>runs/calvin-probe
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--integration<span class="w"> </span>libero_pro<span class="w"> </span>--suite<span class="w"> </span>libero_spatial_swap<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">  </span>--task<span class="w"> </span><span class="m">0</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span>--native-config<span class="w"> </span>examples/uni/libero_pro.json<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="w">  </span>--env-python<span class="w"> </span>.venv/prorun/bin/python<span class="w"> </span>--out<span class="w"> </span>runs/pro-probe
+</code></pre></div>
+<ul>
+<li><a href="https://github.com/Open-RUA/uni-robot-agent/blob/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/docs/calvin.md">CALVIN</a>
+  uses <code>native_root</code>, <code>benchmark_root</code>, <code>scene</code> and either <code>scene_reset</code> for a
+  smoke test or <code>initial_state</code> for a supplied NPZ. The example uses the CPU
+  renderer and scene D. Only single-task evaluation is supported.</li>
+<li><a href="https://github.com/Open-RUA/uni-robot-agent/blob/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/docs/libero-extensions.md">LIBERO extensions</a>
+  accept <code>native_root</code>, <code>init_state_index</code>, <code>settle_steps</code> and <code>max_steps</code>. Keep
+  the service interpreter free of other installed LIBERO packages. See the
+  upstream instructions for trusted legacy initial states on PyTorch 2.6+.
+  Lean leaves the PyTorch loading policy unchanged.</li>
+<li><a href="https://github.com/Open-RUA/uni-robot-agent/blob/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/docs/robotwin.md">RoboTwin</a>
+  and <a href="https://github.com/Open-RUA/uni-robot-agent/blob/4736d8848c5f2b6ee12eaac4bd69ffd69044ada8/docs/rmbench.md">RMBench</a>
+  use <code>native_root</code> and optional <code>instruction_type</code> and <code>max_steps</code>. The suite
+  selects the native task configuration.</li>
+<li>RoboDojo needs <code>native_root</code>, <code>layout</code> and <code>layout_sha256</code>. For RGB alone,
+  <code>no_camera_calibration</code> is optional. RoboLab accepts <code>device</code>,
+  <code>instruction_type</code>, <code>record_video</code> and <code>compact_gpu_buffers</code>.</li>
+</ul>
+<h3 id="isaac-sim-51">Isaac Sim 5.1<a class="headerlink" href="#isaac-sim-51" title="Permanent link">&para;</a></h3>
+<p>Install the pinned Uni SDK in each service environment. Select its
+<code>robodojo</code> or <code>robolab</code> extra as appropriate. RoboLab's robot model imports
+<code>python-fcl</code> and <code>trimesh</code> after scene startup. Check their availability in
+the service interpreter before allocating a GPU.</p>
+<p>Use separate environments for the following integrations. Follow the NVIDIA
+license and asset setup for your deployment. The host needs only the Uni
+dependencies for a native service. Factory also needs the RoboUse service.
+Set up Kit's extension cache in a writable location. On the cluster a
+read-only Kit installation failed to link downloaded extensions. We ran with a
+private copy of the Isaac Lab app configuration, disabled the registry and used
+the preinstalled URDF importer 2.4.30 for the Isaac Lab 2.3.2 services
+in place of the requested 2.4.31.
+No files in the shared Isaac installation were changed.</p>
+<ul>
+<li>Factory uses the pinned Isaac Lab 2.3.0 and MuJoCo 3.3.1 worker recipe.
+  Use <code>ROBOUSE_IL_RTX=0</code>. Isaac Lab simulates the parts and the upstream
+  MuJoCo proxy renders the scene and close views. Use the generated GPU smoke
+  inputs for interface checks only.</li>
+<li>RoboDojo uses the official checkout and its recursive submodules, including
+  its own Isaac Lab and CuRobo. Keep other CuRobo checkouts out of the working
+  directory and off the import path. Use the Uni asset preparation step to
+  generate the per-installation robot configurations. The example pins a
+  frozen layout by SHA-256. Early exit without a completion
+  submission can leave <code>task_success</code> null.</li>
+<li>RoboLab needs the <a href="https://github.com/NVlabs/RoboLab/tree/ad45d4f974725d020f82c2b0d77d78533aeba2b3">pinned RoboLab 0.3.1 checkout</a>
+  and materialized Git LFS assets for the robot, scene, fixtures, objects and
+  textures. Use the canonical task class name. This service is RGB only.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="nv">ROBOUSE_IL_RTX</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>pyrualean<span class="w"> </span>probe<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span>--robouse-task<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/runs/worker-probes/factory-peg-insert"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span>--worker-python<span class="w"> </span>/opt/factory/bin/python<span class="w"> </span>--out<span class="w"> </span>runs/factory-peg
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--integration<span class="w"> </span>robodojo<span class="w"> </span>--task<span class="w"> </span>align_blocks<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span>--native-config<span class="w"> </span>examples/uni/robodojo.json<span class="w"> </span>--env-python<span class="w"> </span>.venv/robodojo/bin/python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span>--out<span class="w"> </span>runs/dojo-align
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>pyrualean<span class="w"> </span>probe<span class="w"> </span>--integration<span class="w"> </span>robolab<span class="w"> </span>--task<span class="w"> </span>BananaInBowlTask<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="w">  </span>--native-config<span class="w"> </span>examples/uni/robolab.json<span class="w"> </span>--env-python<span class="w"> </span>.venv/robolab/bin/python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="w">  </span>--out<span class="w"> </span>runs/lab-banana
+</code></pre></div>
+<h2 id="evidence-and-tests">Evidence and tests<a class="headerlink" href="#evidence-and-tests" title="Permanent link">&para;</a></h2>
+<p>Check <code>card.json</code> for the task, <code>uni_episode.json</code> for identity and reset
+metadata, <code>frames/</code> for recorded images and <code>uni/</code> for SDK evidence. Local
+servers also write <code>environment.log</code> and <code>environment/</code>. In a play run, compare
+<code>result.json</code> with the native verdict. An external verdict can remain null
+and is excluded from the known-result success rate.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[dev,uni,robouse]'</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="nv">PYRUALEAN_TEST_ROBOUSE</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>tests/test_uni.py<span class="w"> </span>tests/test_uni_play.py
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="nv">PYRUALEAN_CALVIN_PYTHON</span><span class="o">=</span>.venv/calvin/bin/python<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>tests/test_uni_calvin.py
+</code></pre></div>
+<p>The HTTP fixture tests the SDK contract across the integration profiles.
+The RoboUse tests run real MuJoCo with scripted chat responses for the push
+task, a negative control and a depth/gripper check. The CALVIN regression
+uses a scripted drawer pull and the native predicate. These checks measure
+adapter behavior and cannot estimate model performance.</p>
+<h2 id="base-policy-api">Base policy API<a class="headerlink" href="#base-policy-api" title="Permanent link">&para;</a></h2>
+<p>The live prompt adds cameras and Direct methods after connecting.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>class UniGripperRobot
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>    One or more simulated grippers controlled at their world-frame grasp sites.
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>Methods and attributes of `robo`:
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>robo.task -&gt; str  (read-only attribute)
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>    The task instruction given by the benchmark (authoritative).
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>robo.state(step: int = -1) -&gt; Scene
+<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>    Read the last state or a recorded native step. Each arm has pose and gripper.
+<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>
+<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>robo.image(camera: str, *, resolution: str = 'high', step: int = -1) -&gt; Any
+<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>    Load a recorded camera image as a ``numpy`` uint8 array (H, W, 3), RGB.
+<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>
+<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>    Pixel coordinates are (row, col) with row 0 at the top and col 0 at the
+<a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>    left; pass the same ``camera`` and ``resolution`` to the back-projection
+<a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>    helpers.  ``step`` selects the recorded step (``-1`` = latest).
+<a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a>
+<a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a>robo.show(camera: str) -&gt; None
+<a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a>    Attach the current image of ``camera`` to the feedback of this turn.
+<a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a>
+<a id="__codelineno-15-22" name="__codelineno-15-22" href="#__codelineno-15-22"></a>    Images are not returned automatically: call ``show(&lt;camera&gt;)`` when
+<a id="__codelineno-15-23" name="__codelineno-15-23" href="#__codelineno-15-23"></a>    *you* (the author) need to look at the scene before writing the next
+<a id="__codelineno-15-24" name="__codelineno-15-24" href="#__codelineno-15-24"></a>    turn.  Costs tokens: look only when a decision depends on it.
+<a id="__codelineno-15-25" name="__codelineno-15-25" href="#__codelineno-15-25"></a>
+<a id="__codelineno-15-26" name="__codelineno-15-26" href="#__codelineno-15-26"></a>robo.artifact(name: str, *, step: int = -1) -&gt; bytes
+<a id="__codelineno-15-27" name="__codelineno-15-27" href="#__codelineno-15-27"></a>    Return the raw bytes of a recorded artifact by name (advanced).
+<a id="__codelineno-15-28" name="__codelineno-15-28" href="#__codelineno-15-28"></a>
+<a id="__codelineno-15-29" name="__codelineno-15-29" href="#__codelineno-15-29"></a>robo.capture() -&gt; Scene
+<a id="__codelineno-15-30" name="__codelineno-15-30" href="#__codelineno-15-30"></a>    Refresh all RGB views and available calibration without stepping physics.
+<a id="__codelineno-15-31" name="__codelineno-15-31" href="#__codelineno-15-31"></a>
+<a id="__codelineno-15-32" name="__codelineno-15-32" href="#__codelineno-15-32"></a>robo.move(
+<a id="__codelineno-15-33" name="__codelineno-15-33" href="#__codelineno-15-33"></a>    targets: list[dict],
+<a id="__codelineno-15-34" name="__codelineno-15-34" href="#__codelineno-15-34"></a>    *,
+<a id="__codelineno-15-35" name="__codelineno-15-35" href="#__codelineno-15-35"></a>    profile: str = 'standard',
+<a id="__codelineno-15-36" name="__codelineno-15-36" href="#__codelineno-15-36"></a>    max_steps: int = 24,
+<a id="__codelineno-15-37" name="__codelineno-15-37" href="#__codelineno-15-37"></a>) -&gt; Motion
+<a id="__codelineno-15-38" name="__codelineno-15-38" href="#__codelineno-15-38"></a>    Move simultaneously to absolute world grasp-site targets. Other arms hold.
+<a id="__codelineno-15-39" name="__codelineno-15-39" href="#__codelineno-15-39"></a>
+<a id="__codelineno-15-40" name="__codelineno-15-40" href="#__codelineno-15-40"></a>    Each dict needs arm (name), pose ([x,y,z,roll,pitch,yaw] in m and XYZ radians)
+<a id="__codelineno-15-41" name="__codelineno-15-41" href="#__codelineno-15-41"></a>    and optionally gripper (0 closed to 1 open). Omitting gripper preserves its command.
+<a id="__codelineno-15-42" name="__codelineno-15-42" href="#__codelineno-15-42"></a>    Arms with metric limits also accept gripper_opening_m instead of gripper.
+<a id="__codelineno-15-43" name="__codelineno-15-43" href="#__codelineno-15-43"></a>    Use standard, approach or precision for 1-24 steps. Check feedback and measured pose.
+<a id="__codelineno-15-44" name="__codelineno-15-44" href="#__codelineno-15-44"></a>
+<a id="__codelineno-15-45" name="__codelineno-15-45" href="#__codelineno-15-45"></a>robo.hold(steps: int = 1) -&gt; Motion
+<a id="__codelineno-15-46" name="__codelineno-15-46" href="#__codelineno-15-46"></a>    Hold the current targets for 1 to 40 control commands.
+<a id="__codelineno-15-47" name="__codelineno-15-47" href="#__codelineno-15-47"></a>
+<a id="__codelineno-15-48" name="__codelineno-15-48" href="#__codelineno-15-48"></a>Result types (frozen dataclasses; access fields as attributes):
+<a id="__codelineno-15-49" name="__codelineno-15-49" href="#__codelineno-15-49"></a>
+<a id="__codelineno-15-50" name="__codelineno-15-50" href="#__codelineno-15-50"></a>class Scene(
+<a id="__codelineno-15-51" name="__codelineno-15-51" href="#__codelineno-15-51"></a>    task: str,
+<a id="__codelineno-15-52" name="__codelineno-15-52" href="#__codelineno-15-52"></a>    step: int,
+<a id="__codelineno-15-53" name="__codelineno-15-53" href="#__codelineno-15-53"></a>    ended: bool,
+<a id="__codelineno-15-54" name="__codelineno-15-54" href="#__codelineno-15-54"></a>    arms: dict[str, dict[str, Any]],
+<a id="__codelineno-15-55" name="__codelineno-15-55" href="#__codelineno-15-55"></a>    snapshot_id: str,
+<a id="__codelineno-15-56" name="__codelineno-15-56" href="#__codelineno-15-56"></a>    cameras: tuple[str, ...],
+<a id="__codelineno-15-57" name="__codelineno-15-57" href="#__codelineno-15-57"></a>    calibration: dict[str, dict[str, Any]],
+<a id="__codelineno-15-58" name="__codelineno-15-58" href="#__codelineno-15-58"></a>)
+<a id="__codelineno-15-59" name="__codelineno-15-59" href="#__codelineno-15-59"></a>    A recorded observation. Angles are fixed-axis XYZ radians, lengths metres.
+<a id="__codelineno-15-60" name="__codelineno-15-60" href="#__codelineno-15-60"></a>
+<a id="__codelineno-15-61" name="__codelineno-15-61" href="#__codelineno-15-61"></a>class Motion(state: Scene, feedback: dict[str, Any], image_error: str | None)
+<a id="__codelineno-15-62" name="__codelineno-15-62" href="#__codelineno-15-62"></a>    Measured result. A missing arrival flag gives no evidence of arrival.
+<a id="__codelineno-15-63" name="__codelineno-15-63" href="#__codelineno-15-63"></a>
+<a id="__codelineno-15-64" name="__codelineno-15-64" href="#__codelineno-15-64"></a>Exceptions:
+<a id="__codelineno-15-65" name="__codelineno-15-65" href="#__codelineno-15-65"></a>    ToolError(RuntimeError): a call was rejected or a service failed; catch it if you have a fallback.
+<a id="__codelineno-15-66" name="__codelineno-15-66" href="#__codelineno-15-66"></a>    ValueError: an argument was invalid (e.g. a planar move over 0.30 m) - nothing was executed.
+<a id="__codelineno-15-67" name="__codelineno-15-67" href="#__codelineno-15-67"></a>    EpisodeFinished(BaseException): the episode is over (reason: truncated | timeout | cancelled); return.
+</code></pre></div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../coder/" class="md-footer__link md-footer__link--prev" aria-label="Previous: PyRUA-Coder 1.0">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                PyRUA-Coder 1.0
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../getting-started/rpent/" class="md-footer__link md-footer__link--next" aria-label="Next: LIBERO-PRO with RPent">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                LIBERO-PRO with RPent
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 PyRUA-Lean Contributors
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://arxiv.org/abs/2610.01939" target="_blank" rel="noopener" title="arxiv.org" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3.842 0a1 1 0 0 0-.922.608c-.153.369-.044.627.294 1.111l6.919 8.36-1.023 1.106a1.04 1.04 0 0 0 .003 1.423l1.23 1.313-5.44 6.444c-.28.3-.453.823-.297 1.199a1.025 1.025 0 0 0 .959.635.91.91 0 0 0 .689-.34l5.783-6.126 7.49 8.005a.85.85 0 0 0 .684.26.96.96 0 0 0 .877-.615c.158-.377-.017-.75-.306-1.14L13.73 13.9l1.064-1.13a.963.963 0 0 0 .009-1.316L4.633.464S4.26.01 3.867 0zm0 .272h.017c.218.005.487.272.564.364l.005.006.005.005 10.17 10.99a.69.69 0 0 1-.008.946l-1.066 1.133-1.498-1.772-8.6-10.39c-.328-.472-.352-.619-.26-.841a.73.73 0 0 1 .671-.44Zm14.341 1.57a.88.88 0 0 0-.655.242l-5.696 6.158 1.694 1.832 5.309-6.514c.325-.433.479-.66.325-1.029a1.12 1.12 0 0 0-.977-.689zm-7.655 12.282 1.318 1.414-5.786 6.13a.65.65 0 0 1-.496.26.75.75 0 0 1-.706-.467c-.112-.269.036-.687.244-.909l.005-.005.005-.006z"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.expand", "navigation.top", "navigation.indexes", "navigation.footer", "search.suggest", "search.highlight", "content.tabs.link", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
