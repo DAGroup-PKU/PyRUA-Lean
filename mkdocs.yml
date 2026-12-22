@@ -94,6 +94,7 @@ nav:
       - Command-Line Reference: guide/cli.md
   - Robots:
       - robots/index.md
+      - Uni simulations: robots/uni.md
       - XPolicyLab:
           - RoboDojo: robots/robodojo.md
       - RPent:

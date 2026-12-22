@@ -6,12 +6,8 @@
 #
 #     https://www.apache.org/licenses/LICENSE-2.0
 
-"""Command line: render the prompt, dump a task card, generate and run policies.
-
-``card`` and ``run`` start the RPent host in a separate process (one episode
-per process, hard-killed on timeout); they must be invoked with RPent's
-interpreter and environment.  ``api``, ``prompt``, ``summarize`` and
-``compare`` need only this package.
+"""Run and evaluate robot policies. Start with 'doctor' and 'list robots'.
+Use 'probe' for a model-free Uni simulation, or 'play' for one agent episode.
 """
 
 from __future__ import annotations
@@ -38,21 +34,29 @@ HOST_MODULE = "pyrualean.hosts.rpent_{robot}"
 STARTUP_ALLOWANCE_S = 900.0
 
 
-def _cell_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--robot", default="libero", help="libero | robocasa | robotwin | robodojo")
+def _cell_args(parser: argparse.ArgumentParser, *, play: bool = False) -> None:
+    parser.add_argument(
+        "--robot",
+        default=None if play else "libero",
+        help="robot adapter (Uni sources select uni_gripper)" if play else "RPent robot adapter",
+    )
     parser.add_argument(
         "--suite",
         default=None,
         help="LIBERO suite / RoboCasa split / RoboTwin task config / RoboDojo env config",
     )
-    parser.add_argument("--task", required=True, help="LIBERO task index or the robot's task name")
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--task", required=not play, help="LIBERO task index or the robot's task name"
+    )
+    parser.add_argument("--seed", type=int, default=None if play else 0)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cuda-device", type=int, default=None)
     parser.add_argument("--max-episode-steps", type=int, default=10000)
     parser.add_argument("--libero-type", default="pro")
     parser.add_argument("--rpent-root", default=None)
-    parser.add_argument("--python", default=sys.executable, help="interpreter with RPent installed")
+    parser.add_argument(
+        "--python", default=sys.executable, help="interpreter for the selected host"
+    )
 
 
 def _host_argv(args: argparse.Namespace, command: str) -> list[str]:
@@ -187,10 +191,6 @@ def cmd_play(args: argparse.Namespace) -> int:
         args.robot,
         "--arm",
         args.arm,
-        "--task",
-        str(args.task),
-        "--seed",
-        str(args.seed),
         "--out",
         str(args.out),
         "--max-episode-steps",
@@ -204,6 +204,28 @@ def cmd_play(args: argparse.Namespace) -> int:
         "--codex-bin",
         args.codex_bin,
     ]
+    if args.task is not None:
+        argv += ["--task", str(args.task)]
+    if args.robot == "uni_gripper":
+        if args.seed is not None:
+            argv += ["--seed", str(args.seed)]
+        for key in (
+            "env_url",
+            "integration",
+            "tool_profile",
+            "native_config",
+            "env_python",
+            "robouse_task",
+            "worker_python",
+            "run_id",
+        ):
+            value = getattr(args, key)
+            if value is not None:
+                argv += ["--" + key.replace("_", "-"), value]
+        if args.depth:
+            argv.append("--depth")
+    else:
+        argv += ["--seed", str(args.seed or 0)]
     if args.suite:
         argv += ["--suite", args.suite]
     if args.robot == "libero":
@@ -309,9 +331,14 @@ def cmd_summarize(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import commands
+    from .hosts import uni
+
     parser = argparse.ArgumentParser(prog="pyrualean", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    commands.register(sub)
 
     api = sub.add_parser("api", help="print the generated API reference")
     api.add_argument("--primitives", choices=PRIMITIVE_SETS, default="full")
@@ -360,8 +387,8 @@ def main(argv: list[str] | None = None) -> int:
     summ.add_argument("paths", nargs="+")
     summ.add_argument("--json", action="store_true")
 
-    play = sub.add_parser("play", help="run one code-arm episode with Codex (RPent host)")
-    play.add_argument("--arm", choices=("cells", "program"), required=True)
+    play = sub.add_parser("play", help="run one policy episode with RPent or Uni")
+    play.add_argument("--arm", choices=("cells", "program"), help="defaults to cells for Uni")
     play.add_argument("--model", default="gpt-6-astra")
     play.add_argument("--reasoning", default="xhigh")
     play.add_argument("--budget-s", type=float, default=1200.0)
@@ -412,12 +439,15 @@ def main(argv: list[str] | None = None) -> int:
         default=setting("PRIMITIVES", "full"),
         help="primitive set: full, or no-vla (the VLA primitives hidden and refused)",
     )
-    _cell_args(play)
+    uni.add_uni_args(play.add_argument_group("Uni simulation"))
+    _cell_args(play, play=True)
 
     comp = sub.add_parser("compare", help="strict paired comparison", add_help=False)
     comp.add_argument("rest", nargs=argparse.REMAINDER)
 
     args = parser.parse_args(argv)
+    if hasattr(args, "handler"):
+        return commands.dispatch(args)
     if args.command == "api":
         print(api_reference(primitives=args.primitives))
         return 0
@@ -437,6 +467,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "summarize":
         return cmd_summarize(args)
     if args.command == "play":
+        source = args.env_url or args.robouse_task or args.native_config
+        if args.robot is None:
+            args.robot = "uni_gripper" if source else "libero"
+        if args.robot == "uni_gripper":
+            args.arm = args.arm or "cells"
+            try:
+                uni.validate_options(uni.cell_from_args(args), **uni.boot_options(args))
+            except ValueError as exc:
+                parser.error(str(exc))
+            if (args.out / "result.json").exists():
+                parser.error("Choose a new --out directory for each episode")
+        elif any(
+            (
+                args.integration,
+                args.env_url,
+                args.native_config,
+                args.robouse_task,
+                args.worker_python,
+                args.env_python,
+                args.run_id,
+                args.depth,
+                args.tool_profile != "direct",
+            )
+        ):
+            parser.error("Uni options require --robot uni_gripper")
+        elif args.task is None:
+            parser.error("--task is required for this robot")
+        if not args.arm:
+            parser.error("--arm is required for this robot")
         return cmd_play(args)
     if args.command == "compare":
         return compare_main(args.rest)

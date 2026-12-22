@@ -1,0 +1,5 @@
+{
+    "native_root": ".venv/robodojo/native",
+    "layout": ".venv/robodojo/native/Assets/Eval_Layout/RoboDojo/arx_x5/2/align_blocks_0.json",
+    "layout_sha256": "12e71d6adcda571939cdcf50031b1073a651e494b1a82ba7800e7ab0def1933a"
+}

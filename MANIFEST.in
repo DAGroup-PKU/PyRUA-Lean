@@ -1,0 +1,5 @@
+include README.md PYPI.md
+recursive-include requirements *.txt
+recursive-include examples *.py *.json *.patch
+recursive-include tests *.py
+include docs/robots/uni.md docs/robots/robocoliseum.md

@@ -229,6 +229,11 @@ Harness on the [`Coder` branch](https://github.com/DAGroup-PKU/PyRUA-Lean/tree/C
 
 ## 🚀 Quick start
 
+To explore the CLI without a simulator, install this checkout with
+`python -m pip install -e .`, then run `pyrualean doctor` and `pyrualean list robots`.
+For a model-free simulation, see the [Uni quick start](docs/robots/uni.md).
+The Uni integration adds `pyrualean probe` and `pyrualean setup robocasa`.
+
 LIBERO-PRO, RoboTwin 2.0 and RoboCasa365 run on the robot stacks of [RPent](https://github.com/RLinf/RPent): install
 RPent with the robot you want first (the [Quick Start](https://dagroup-pku.github.io/PyRUA-Lean/docs/getting-started/quickstart/) goes through it step by step).
 RoboDojo runs through XPolicyLab and needs no RPent ([RoboDojo](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/robodojo/)). Agents run through the
@@ -254,6 +259,7 @@ calls, the token usage and the benchmark's own verdict.
 
 | Robot | Benchmark | Runs on | Robot and skills |
 |---|---|---|---|
+| `uni_gripper` | [Uni simulations](docs/robots/uni.md) | Local process or prepared Uni episode | Direct or Clean, dynamic cameras and one or more arms |
 | `robodojo_xpl_rgb` | [RoboDojo](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/robodojo/) | [XPolicyLab](https://github.com/XPolicyLab/XPolicyLab), under RoboDojo's own evaluation client | two ARX-X5 arms; this library's own motion, gripper and perception primitives, SAM3; the three colour images of the default observation; no VLA |
 | `libero` (default) | [LIBERO-PRO](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/libero/) | RPent | Franka arm; scripted servos, Pi0.5 VLA, SAM3 perception |
 | `robotwin` | [RoboTwin 2.0](https://dagroup-pku.github.io/PyRUA-Lean/docs/robots/robotwin/) | RPent | two arms; LingBot-VLA |

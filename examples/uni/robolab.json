@@ -1,0 +1,4 @@
+{
+    "device": "cuda:0",
+    "compact_gpu_buffers": true
+}

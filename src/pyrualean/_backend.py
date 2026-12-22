@@ -31,7 +31,7 @@ class Backend(Protocol):
     def execute_tool(self, name: str, input_dict: dict[str, Any]) -> Any:
         """Run one primitive and return its native result."""
 
-    def solved(self) -> bool:
+    def solved(self) -> bool | None:
         """Whether the environment's own success predicate has fired."""
 
     def artifact(self, name: str, step: int = -1) -> bytes:

@@ -2,6 +2,7 @@
 
 | Robot | Benchmark | Runs on | VLA policy | Cameras the agent sees |
 |---|---|---|---|---|
+| `uni_gripper` | [Uni simulations](uni.md) | Local process or prepared Uni episode | none | episode-specific RGB views |
 | `robodojo_xpl_rgb` | [RoboDojo](robodojo.md) | XPolicyLab, under RoboDojo's own evaluation client | none (SAM3 for segmentation) | three colour cameras |
 | `libero` (default) | [LIBERO-PRO](libero.md) | RPent | Pi0.5 (and SAM3) | `agentview`, `wrist` |
 | `robotwin` | [RoboTwin 2.0](robotwin.md) | RPent | LingBot-VLA | `head`, two wrists |

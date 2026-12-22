@@ -1,0 +1,33 @@
+--- a/genesis/engine/solvers/sph_solver.py
++++ b/genesis/engine/solvers/sph_solver.py
+@@ -388,3 +388,3 @@
+                 self.sh.for_all_neighbors(
+-                    i, self.particles_reordered.pos, self._support_radius, ret, self._task_compute_DFSPH_factor
++                    i_p, self.particles_reordered.pos, self._support_radius, ret, self._task_compute_DFSPH_factor, i_b
+                 )
+@@ -468,3 +468,3 @@
+                 self.sh.for_all_neighbors(
+-                    i_p, self.particles_reordered.pos, self._support_radius, ret, self._task_divergence_solver_iteration
++                    i_p, self.particles_reordered.pos, self._support_radius, ret, self._task_divergence_solver_iteration, i_b
+                 )
+--- a/robouse/backends/gpu/worker/genesis_sim.py
++++ b/robouse/backends/gpu/worker/genesis_sim.py
+@@ -53,3 +53,3 @@
+         geoms.append(f'<geom type="box" size="{sx} {sy} {h}" pos="{x} {y} {h}" rgba="{rgba}" mass="{mass / 5}"/>')
+-    joint = '<freejoint/>' if free else ''
++    joint = f'<freejoint name="{name}_free"/>' if free else ''
+     xml = f'<mujoco model="{name}"><worldbody><body name="{name}">{joint}{"".join(geoms)}</body></worldbody></mujoco>'
+@@ -169,4 +169,6 @@
+     def _ik(self, pos, quat):
++        # Genesis 0.3.3 accepts a link pose. Invert the TCP offset used by _tcp.
++        hand_pos = np.asarray(pos) - quat_to_mat(quat) @ np.array([0, 0, TCP_OFFSET])
+         q = self.robot.inverse_kinematics(
+-            link=self.hand, pos=np.asarray(pos), quat=np.asarray(quat), local_point=np.array([0, 0, TCP_OFFSET])
++            link=self.hand, pos=hand_pos, quat=np.asarray(quat)
+         )
+--- a/genesis/ext/pyrender/platforms/osmesa.py
++++ b/genesis/ext/pyrender/platforms/osmesa.py
+@@ -67,2 +67,2 @@
+     def supports_framebuffers(self):
+-        return False
++        return True

@@ -32,11 +32,12 @@ information.
 1. The policy environment, from a PyRUA-Lean checkout:
 
     ```bash
-    pip install -e ".[robocoliseum]"
+    python -m pip install -e ".[robocoliseum]" -r requirements/robocoliseum-ik.txt
     ```
 
-    The extra installs the bridge's and perception's packages and the benchmark's arm IK, `ik_solver`, which is not
-    on PyPI: its wheel comes from GenieSim's `3rdparty/` at a fixed commit. The robot's URDF and the solver's
+    The extra installs the bridge and perception packages. The requirements file adds the
+    vendor's `ik_solver` wheel from a fixed GenieSim revision for Python 3.11 or 3.12 on Linux
+    x86_64. This solver is distributed outside PyPI. The robot's URDF and the solver's
     configuration are GenieSim's own, shipped in `pyrualean/hosts/robocoliseum_ik/`; `GENIESIM_IK_SDK` names another
     directory holding them (`G2_NO_GRIPPER.urdf`, `g2_solver.yaml`) when GenieSim's robot description changes.
 
