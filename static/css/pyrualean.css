@@ -473,7 +473,7 @@ pre#bibtex-code {
 
 .panel-views {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 0.4rem;
 }
 
@@ -751,7 +751,7 @@ section[id] { scroll-margin-top: 3.2rem; }
 .legend-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .legend-swatch.is-line { height: 3px; width: 14px; border-radius: 2px; }
 .chart-body { width: 100%; }
-.chart-body svg { display: block; overflow: visible; font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+.chart-body svg { display: block; max-width: 100%; overflow: visible; font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
 .chart-body text { font-variant-numeric: tabular-nums; }
 .chart-note { font-size: 0.8rem; color: #64748b; margin: 0.5rem 0 0; }
 .chart-hit { cursor: default; outline: none; }
