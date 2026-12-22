@@ -14,7 +14,8 @@
 <p>
   <a href="docs/skydive/RECIPE.md"><b>Docs / Recipe</b></a> &middot;
   <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder"><b>PyRUA-Coder</b></a> &middot;
-  <a href="https://github.com/DAGroup-PKU/PyRUA-Lean"><b>PyRUA-Lean</b></a>
+  <a href="https://github.com/DAGroup-PKU/PyRUA-Lean"><b>PyRUA-Lean</b></a> &middot;
+  <a href="#citation"><b>Citation</b></a>
 </p>
 <p><b>English</b> | <a href="README_zh.md">简体中文</a></p>
 
@@ -126,6 +127,23 @@ Any `RobotBase` implementation — simulated or physical — plugs directly into
 
 - **[Freefall](https://github.com/colonelpanic8/freefall/tree/ddb6e899aea7ecb4f1964348f37c77e47e961743)** by Ivan Malison ([MIT License](third_party/skydive-freefall/LICENSE)) — Rust WebRTC client architecture and Skydive protocol foundation.
 - **[WebRTC.rs](https://github.com/webrtc-rs/webrtc) (`webrtc-sctp`)** ([MIT License](third_party/skydive-freefall/LICENSE-webrtc-sctp)) — SCTP transport layer.
+
+## Citation
+
+If you use PyRUA-Skydive in your research, please cite [PyRUA-Coder 1.0](https://arxiv.org/abs/2612.17172) for now:
+
+```bibtex
+@article{pyruacoder2026,
+  title   = {{PyRUA-Coder} 1.0: Towards a Real-Time Open-World Robot-Use Agent},
+  author  = {Si, Ruiyang and Lv, Guodong and Huang, Jiayu and Wang, Haoqing and
+             Zhang, Xiaoyi and Zhang, Kewei and Ruan, Feixiang and Zhang, Yintianrun and
+             Deng, Yufan and Liu, Yichen and Huang, Xu and Huang, Ye and Zhang, Yihao and
+             Chen, Hao and Gong, Shukai and Wang, Duomin and Feng, Haiwen and
+             Li, Xiuyu and Dong, Zhen and Zhou, Daquan},
+  journal = {arXiv preprint arXiv:2612.17172},
+  year    = {2026}
+}
+```
 
 ## License
 
