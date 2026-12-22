@@ -26,10 +26,11 @@ the episode's budget; a tool stops at the step limit.
 
 from __future__ import annotations
 
+import inspect
 import math
 import zlib
 from collections.abc import Sequence
-from functools import partial
+from functools import partial, wraps
 from typing import Any
 
 import numpy as np
@@ -178,6 +179,69 @@ def _command(gripper: Any) -> float | None:
     return None
 
 
+def _joint_hold(primitives: Any, state: dict[str, Any]) -> dict[str, Any]:
+    """Episode-local references; feedback must not move an inactive arm's target."""
+    hold = getattr(primitives, "_joint_hold", None)
+    if hold is None:
+        hold = {"targets": {a: _joints(state, a) for a in ARMS}, "steps": 0}
+        primitives._joint_hold = hold
+    return hold
+
+
+def _joint_motion(function):
+    """Latch achieved joints after explicit motion, including blocked/cancelled moves.
+
+    The other arm retains its reference across tools. A blocked arm must not keep
+    pushing toward its unreachable target while a subsequent tool moves the other.
+    """
+    signature = inspect.signature(function)
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        primitives, arm = bound.arguments["primitives"], bound.arguments["arm"]
+        if arm not in (*ARMS, "both"):
+            return function(*args, **kwargs)
+        hold = _joint_hold(primitives, _obs(primitives)["state"])
+        steps = hold["steps"]
+        scene_guard = bound.arguments.get("scene_guard")
+        if scene_guard is not None:
+            primitives._hang_mugs_scene = scene_guard
+        try:
+            return function(*args, **kwargs)
+        except Exception as exc:
+            if scene_guard is not None and type(exc).__name__ == "SceneCollision":
+                state = _obs(primitives)["state"]
+                for name in ARMS:
+                    hold["targets"][name] = _joints(state, name)
+                current = _pose_summary(arm, _joints(state, arm)) if arm in ARMS else None
+                return dict(
+                    arm=arm,
+                    reached=False,
+                    ik_error=str(exc),
+                    blocked=False,
+                    failure_reason="estimated_scene_collision",
+                    steps_used=hold["steps"] - steps,
+                    final_xyz=current["xyz"] if current else None,
+                    dist_to_target_m=9.0,
+                    orientation_error_deg=180.0,
+                    holding=False,
+                    opening=_opening(state, arm) if arm in ARMS else 0.0,
+                    note=str(exc),
+                )
+            raise
+        finally:
+            if scene_guard is not None:
+                primitives._hang_mugs_scene = None
+            if hold["steps"] != steps:
+                state = _obs(primitives)["state"]
+                for name in ARMS if arm == "both" else (arm,):
+                    hold["targets"][name] = _joints(state, name)
+
+    return wrapped
+
+
 def _act(
     primitives: Any,
     state: dict[str, Any],
@@ -186,17 +250,30 @@ def _act(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """One native action: the arms named in ``joints`` to those angles, the others held."""
 
+    hold = _joint_hold(primitives, state)
     action: dict[str, list[float]] = {}
     for arm in ARMS:
-        q = joints.get(arm)
-        action[f"{arm}_arm_joint_state"] = [
-            float(v) for v in (q if q is not None else _joints(state, arm))
-        ]
+        if arm in joints:
+            hold["targets"][arm] = [float(v) for v in joints[arm]]
+        action[f"{arm}_arm_joint_state"] = list(hold["targets"][arm])
         g = grips.get(arm)
         if g is None:
             g = _keep(primitives, state, arm)
         _remember(primitives, arm, g)
         action[f"{arm}_ee_joint_state"] = [float(g)]
+    scene = getattr(primitives, "_hang_mugs_scene", None)
+    if scene is not None:
+        from .hang_mugs_collision import SceneCollision, validate_motion
+
+        why = validate_motion(
+            state,
+            {a: action[a + "_arm_joint_state"] for a in ARMS},
+            scene,
+            {a: action[a + "_ee_joint_state"][0] for a in ARMS},
+        )
+        if why:
+            raise SceneCollision(why)
+    hold["steps"] += 1
     _obs_step, _reward, _done, info = primitives.env.step(action)
     obs = _obs(primitives)
     return obs["state"], (info.get("status") or {}) if isinstance(info, dict) else {}
@@ -272,10 +349,20 @@ def _target(arm: str, q: Sequence[float], xyz, pitch, yaw, roll) -> tuple[np.nda
     return t, want
 
 
-def _joint_path_clear(arm: str, q0: Sequence[float], q1: Sequence[float]) -> bool:
+def _joint_path_clear(
+    arm: str,
+    q0: Sequence[float],
+    q1: Sequence[float],
+    *,
+    tip_offset: float = kin.TIP_OFFSET,
+    table_clearance: float = 0.002,
+) -> bool:
     a, b = np.asarray(q0, float), np.asarray(q1, float)
     return all(
-        not kin.clearance_violations(arm, a + (b - a) * t) for t in np.linspace(0, 1, 11)[1:]
+        not kin.clearance_violations(
+            arm, a + (b - a) * t, tip_offset=tip_offset, table_clearance=table_clearance
+        )
+        for t in np.linspace(0, 1, 11)[1:]
     )
 
 
@@ -290,7 +377,13 @@ def _pose_of(arm: str, q: Sequence[float]) -> np.ndarray:
 
 
 def _plan(
-    arm: str, q: Sequence[float], target: np.ndarray, path: str, start_joints
+    arm: str,
+    q: Sequence[float],
+    target: np.ndarray,
+    path: str,
+    start_joints,
+    step_rad: float = JOINT_STEP_RAD,
+    collision_guard: bool = False,
 ) -> tuple[list, str | None, str | None, str | None]:
     """(joint waypoints, the path taken, why nothing can be done, a note) for one target pose.
 
@@ -298,8 +391,14 @@ def _plan(
     only the straight line to it.  A target missed by at most NEAR_M / NEAR_DEG is replaced by
     the closest reachable pose, and the note says so.
     """
+    kin_kw = (
+        dict(tip_offset=0.15757, table_clearance=0.0002, pos_tol=0.0005, rot_tol_deg=0.5)
+        if collision_guard
+        else {}
+    )
+    clr_kw = dict(tip_offset=0.15757, table_clearance=0.0002) if collision_guard else {}
 
-    res = kin.best_solution(arm, target, q, extra_seeds=[start_joints[arm]])
+    res = kin.best_solution(arm, target, q, extra_seeds=[start_joints[arm]], **kin_kw)
     near = res.pos_err_m <= NEAR_M and res.rot_err_deg <= NEAR_DEG
     if not res.ok and not near:
         return [], None, _unreachable(res), None
@@ -314,14 +413,14 @@ def _plan(
             f"and {res.rot_err_deg:.0f} deg from it"
         )
     if path in ("line", "auto"):
-        ways, why = kin.line_path(arm, q, goal)
+        ways, why = kin.line_path(arm, q, goal, **kin_kw)
         if why is None:
-            return _followable(q, ways), "line", None, note
+            return _followable(q, ways, step_rad), "line", None, note
         if path == "line":
             return [], "line", why + " (the target itself is reachable: path='auto' swings)", None
-    if not _joint_path_clear(arm, q, res.q):
+    if not _joint_path_clear(arm, q, res.q, **clr_kw):
         return [], "joint", "the joint-space swing to this pose passes through the table", None
-    return _followable(q, [res.q]), "joint", None, note
+    return _followable(q, [res.q], step_rad), "joint", None, note
 
 
 def _unreachable(res: kin.IKResult) -> str:
@@ -357,7 +456,9 @@ def _alternatives(
     return out
 
 
-def _followable(q: Sequence[float], ways: Sequence[Sequence[float]]) -> list[list[float]]:
+def _followable(
+    q: Sequence[float], ways: Sequence[Sequence[float]], step_rad: float = JOINT_STEP_RAD
+) -> list[list[float]]:
     """Waypoints split into steps the simulator can follow in one action each.
 
     It turns a joint about 0.2 rad per action; an arm that then falls behind its waypoints is
@@ -368,12 +469,96 @@ def _followable(q: Sequence[float], ways: Sequence[Sequence[float]]) -> list[lis
     a = np.asarray(q, float)
     for way in ways:
         b = np.asarray(way, float)
-        n = max(1, math.ceil(float(np.max(np.abs(b - a))) / JOINT_STEP_RAD))
+        n = max(1, math.ceil(float(np.max(np.abs(b - a))) / step_rad))
         out.extend(list(a + (b - a) * (i / n)) for i in range(1, n + 1))
         a = b
     return out
 
 
+def _precision_plan(
+    arm, q, target, path, start_joints, pos_tol, rot_tol, step_rad: float = JOINT_STEP_RAD
+):
+    """Plan against the requested pose; never substitute a nearby pose.
+
+    Aim inside the requested tolerance to leave tracking margin. Failure to
+    find an IK solution is reported as a solver failure, not proof of physical
+    unreachability. Clearance checks here cover the modeled robot/table only.
+    """
+    res = kin.best_solution(arm, target, q, extra_seeds=[start_joints[arm]],
+                            pos_tol=min(.002, pos_tol / 2),
+                            rot_tol_deg=min(1., rot_tol / 2))
+    if res.collides or res.pos_err_m > pos_tol or res.rot_err_deg > rot_tol:
+        # The tighter solve is a preference for tracking margin, not the
+        # acceptance contract. solve() preserves legacy approximate solutions
+        # unless its bounded refinement meets the supplied tolerances. Retry
+        # with the caller's tolerances so a valid bounded candidate is retained.
+        # Target, joint limits, clearance, path and measured arrival checks stay
+        # unchanged; no fallback is used by legacy non-precision calls.
+        res = kin.best_solution(arm, target, q, extra_seeds=[start_joints[arm]],
+                                pos_tol=pos_tol, rot_tol_deg=rot_tol)
+    info = dict(ik_position_error_m=res.pos_err_m, ik_orientation_error_deg=res.rot_err_deg)
+    if res.collides:
+        info["failure_reason"] = "planned_collision"
+        return [], None, "no collision-free IK solution found (robot/table clearance)", None, info
+    if res.pos_err_m > pos_tol or res.rot_err_deg > rot_tol:
+        info["failure_reason"] = "ik_tolerance_unmet"
+        return [], None, ("no IK solution within requested precision; best residual "
+                         f"{res.pos_err_m:.6f} m / {res.rot_err_deg:.4f} deg"), None, info
+    if path in ("line", "auto"):
+        ways, why = kin.line_path(arm, q, target, pos_tol=pos_tol, rot_tol_deg=rot_tol)
+        if why is None:
+            return _followable(q, ways, step_rad), "line", None, None, info
+        if path == "line":
+            info["failure_reason"] = "path_unavailable"
+            return [], None, why, None, info
+    if not _joint_path_clear(arm, q, res.q):
+        info["failure_reason"] = "planned_collision"
+        return [], None, "the joint-space swing passes through the table", None, info
+    return _followable(q, [res.q], step_rad), "joint", None, None, info
+
+
+def _precision_settle(
+    primitives,
+    state,
+    status,
+    arm,
+    final_q,
+    grip,
+    target,
+    pos_tol,
+    rot_tol,
+    min_improve: float = 0.0001,
+    stall_limit: int = 12,
+):
+    """Keep the joint target until observed TCP meets the requested precision.
+
+    A full window without measurable improvement returns an explicit tracking
+    failure. This is not a collision sensor and must not be labeled confirmed
+    contact. Cancellation and the native episode budget always take precedence.
+    """
+    steps, stalled = 0, 0
+    best = math.inf
+    while True:
+        primitives._check_cancelled()
+        now = kin.fk(arm, _joints(state, arm))
+        dist = float(np.linalg.norm(kin.tcp(now) - target[:3, 3]))
+        turn = kin.rotation_error(now[:3, :3], target[:3, :3])
+        if dist <= pos_tol and turn <= rot_tol:
+            return state, status, steps, None
+        if _spent(status):
+            return state, status, steps, "budget_exhausted"
+        score = max(dist / pos_tol, turn / rot_tol)
+        if score < best - min_improve:
+            best, stalled = score, 0
+        else:
+            stalled += 1
+        if stalled >= stall_limit:
+            return state, status, steps, "tracking_stalled"
+        state, status = _act(primitives, state, {arm: final_q}, {arm: grip})
+        steps += 1
+
+
+@_joint_motion
 def move_pose(
     primitives: Any,
     start_joints: dict[str, list[float]],
@@ -384,6 +569,10 @@ def move_pose(
     yaw: float | None = None,
     roll: float | None = None,
     path: str = "auto",
+    position_tolerance_m: float | None = None,
+    orientation_tolerance_deg: float | None = None,
+    scene_guard: dict | None = None,
+    collision_guard: bool = False,
 ) -> dict[str, Any]:
     """Move one arm's grasp point to ``xyz`` and an orientation: the tool behind ``move_to``.
 
@@ -395,8 +584,21 @@ def move_pose(
     last), ``"joint"`` swings the joints straight to the solution, ``"auto"`` takes the line and
     falls back to the swing when the line cannot be followed.  Nothing moves when the target is
     out of reach or the motion would take the arm into the table: the result says why.
+    Explicit pose tolerances enable precise planning and TCP settling against the original
+    requested pose, without near-pose or empty-gripper half-turn substitutions. An omitted
+    tolerance uses the legacy arrival threshold for that component. Tracking stalls, budget
+    exhaustion and planning failures return reached=False with failure_reason.
     """
 
+    precision = position_tolerance_m is not None or orientation_tolerance_deg is not None
+    pos_tol = ARRIVE_M if position_tolerance_m is None else position_tolerance_m
+    rot_tol = ARRIVE_DEG if orientation_tolerance_deg is None else orientation_tolerance_deg
+    try:
+        pos_tol, rot_tol = float(pos_tol), float(rot_tol)
+    except (TypeError, ValueError):
+        return {"error": "pose tolerances must be finite positive numbers"}
+    if not (math.isfinite(pos_tol) and pos_tol > 0 and math.isfinite(rot_tol) and rot_tol > 0):
+        return {"error": "pose tolerances must be finite positive numbers"}
     if arm not in ARMS:
         return {"error": "arm must be 'left' or 'right'"}
     if path not in ("auto", "line", "joint"):
@@ -419,14 +621,59 @@ def move_pose(
     empty = _opening(state, arm) >= OPEN_FOR_HALF_TURN and grip != 0.0
     options = []
     first_why: str | None = None
-    for t in (target, flipped) if empty else (target,):
-        ways, taken, why, note = _plan(arm, q, t, path, start_joints)
+    first_info = {}
+    arm_holding = bool(scene_guard is not None and arm in (scene_guard.get("held") or {}))
+    travel_step = (
+        0.18
+        if (
+            scene_guard is not None
+            and not arm_holding
+            and scene_guard.get("phase") not in ("insert", "seat")
+        )
+        else JOINT_STEP_RAD
+    )
+    for t in (target, flipped) if empty and not precision else (target,):
+        if precision:
+            ways, taken, why, note, info = _precision_plan(
+                arm, q, t, path, start_joints, pos_tol, rot_tol, step_rad=travel_step
+            )
+        else:
+            ways, taken, why, note = _plan(
+                arm, q, t, path, start_joints, step_rad=travel_step, collision_guard=collision_guard
+            )
+            info = {}
+        if why is None and collision_guard:
+            from .robodojo_collision import validate_motion as validate_static_motion
+
+            guarded = validate_static_motion(
+                state, arm, ways, getattr(primitives, "_grip_commands", {}) or {}, grip
+            )
+            if guarded:
+                first_why = guarded
+                continue
+        if why is None and scene_guard is not None:
+            from .hang_mugs_collision import validate_motion as validate_scene_motion
+
+            predicted = dict(state)
+            for way in ways:
+                why = validate_scene_motion(
+                    predicted,
+                    {arm: way},
+                    scene_guard,
+                    {**(getattr(primitives, "_grip_commands", {}) or {}), arm: grip},
+                )
+                if why:
+                    break
+                predicted[arm + "_arm_joint_state"] = list(way)
+            if why:
+                info["failure_reason"] = "estimated_scene_collision"
         if why is None:
             travel = float(np.sum(np.abs(np.asarray(ways[-1]) - np.asarray(q))))
             # an exact solution beats a near miss
-            options.append((note is not None, travel, ways, taken, t, note))
+            options.append((note is not None, travel, ways, taken, t, note, info))
         elif first_why is None or first_why.startswith("out of reach"):
             first_why = why
+            first_info = info
     result: dict[str, Any] = {
         "arm": arm,
         "target_xyz": [round(v, 4) for v in xyz],
@@ -439,7 +686,10 @@ def move_pose(
         "steps_used": 0,
         "path": None,
     }
+    if precision:
+        result.update(position_tolerance_m=pos_tol, orientation_tolerance_deg=rot_tol, target_xyz=list(xyz))
     if not options:
+        result.update(first_info)
         if first_why and first_why.startswith("out of reach"):
             alts = _alternatives(arm, q, xyz, want, start_joints)
             first_why += (
@@ -459,7 +709,8 @@ def move_pose(
             ik_error=first_why,
         )
         return result
-    _near, _travel, ways, taken, goal, note = min(options, key=lambda o: (o[0], o[1]))
+    _near, _travel, ways, taken, goal, note, info = min(options, key=lambda o: (o[0], o[1]))
+    result.update(info)
     result["path"] = taken
     if goal is flipped:
         half = (
@@ -478,15 +729,29 @@ def move_pose(
         if _spent(status):
             break
     final_q = ways[-1]
-    for _ in range(SETTLE_ACTIONS):
-        if _spent(status):
-            break
-        err = max(abs(a - b) for a, b in zip(_joints(state, arm), final_q, strict=True))
-        if err < 0.01:
-            break
-        primitives._check_cancelled()
-        state, status = _act(primitives, state, {arm: final_q}, {arm: grip})
-        steps += 1
+    failure_reason = None
+    if precision:
+        planned_pose = kin.fk(arm, final_q)
+        result.update(ik_position_error_m=float(np.linalg.norm(kin.tcp(planned_pose) - target[:3, 3])),
+                      ik_orientation_error_deg=kin.rotation_error(planned_pose[:3, :3], target[:3, :3]))
+        settle_kw = (
+            dict(min_improve=0.0005, stall_limit=6) if scene_guard is not None else {}
+        )
+        state, status, extra_steps, failure_reason = _precision_settle(
+            primitives, state, status, arm, final_q, grip, target, pos_tol, rot_tol, **settle_kw
+        )
+        steps += extra_steps
+    else:
+        settle_tol = 0.002 if collision_guard else 0.01
+        for _ in range(SETTLE_ACTIONS):
+            if _spent(status):
+                break
+            err = max(abs(a - b) for a, b in zip(_joints(state, arm), final_q, strict=True))
+            if err < settle_tol:
+                break
+            primitives._check_cancelled()
+            state, status = _act(primitives, state, {arm: final_q}, {arm: grip})
+            steps += 1
     q_now = _joints(state, arm)
     now = _pose_summary(arm, q_now)
     dist = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(arm, q_now))) - np.asarray(xyz)))
@@ -496,7 +761,7 @@ def move_pose(
         final_angles={k: now[k] for k in ("pitch", "yaw", "roll")},
         dist_to_target_m=round(dist, 4),
         orientation_error_deg=round(turn, 1),
-        reached=bool(dist <= ARRIVE_M and turn <= ARRIVE_DEG),
+        reached=bool(dist <= pos_tol and turn <= rot_tol),
         steps_used=steps,
         ik_error=None,
     )
@@ -504,13 +769,26 @@ def move_pose(
     # at the grasp point (a press stalled 1.5 cm short read as no lag at all)
     planned = kin.tcp(kin.fk(arm, final_q))
     lag_m = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(arm, q_now))) - planned))
-    if lag_m > 0.005 and not _spent(status):
+    if precision:
+        result.update(failure_reason=failure_reason, tracking_position_error_m=lag_m,
+                      tracking_orientation_error_deg=kin.rotation_error(
+                          kin.fk(arm, q_now)[:3, :3], kin.fk(arm, final_q)[:3, :3]),
+                      dist_to_target_m=dist, orientation_error_deg=turn,
+                      final_xyz=[float(v) for v in kin.tcp(kin.fk(arm, q_now))])
+        # Do not equate a servo plateau with a proven physical collision.
+        if failure_reason == "tracking_stalled":
+            result["note"] = "joint tracking stalled; contact or actuator limits are possible, not confirmed"
+    elif lag_m > 0.005 and not _spent(status):
         result["blocked"] = "the arm stopped short of the planned pose: something is in the way"
     return result
 
 
 def grip(
-    primitives: Any, arm: str = "right", gripper: float = 1, opening: float | None = None
+    primitives: Any,
+    arm: str = "right",
+    gripper: float = 1,
+    opening: float | None = None,
+    scene_guard: dict | None = None,
 ) -> dict[str, Any]:
     """Close (1) or open (-1) one gripper: repeat the command until the fingers stop.
 
@@ -532,21 +810,45 @@ def grip(
             return {"error": "opening is for an open command, between 0 (excluded) and 1"}
         command = opening
     state = _obs(primitives)["state"]
-    hold = {a: _joints(state, a) for a in ARMS}  # both arms keep the joints they had
     before = _opening(state, arm)
     steps = 0
     status: dict[str, Any] = {}
     last = before
-    for _ in range(GRIP_MAX_ACTIONS):
-        primitives._check_cancelled()
-        state, status = _act(primitives, state, hold, {arm: command})
-        steps += 1
-        now = _opening(state, arm)
-        if steps >= 2 and abs(now - last) < GRIP_STILL:
-            break
-        last = now
-        if _spent(status):
-            break
+    if scene_guard is not None:
+        primitives._hang_mugs_scene = scene_guard
+    try:
+        for _ in range(GRIP_MAX_ACTIONS):
+            primitives._check_cancelled()
+            state, status = _act(primitives, state, {}, {arm: command})
+            steps += 1
+            now = _opening(state, arm)
+            if steps >= 2 and abs(now - last) < GRIP_STILL:
+                break
+            last = now
+            if _spent(status):
+                break
+    except Exception as exc:
+        if scene_guard is not None and type(exc).__name__ == "SceneCollision":
+            state = _obs(primitives)["state"]
+            current = _pose_summary(arm, _joints(state, arm))
+            return dict(
+                arm=arm,
+                reached=False,
+                ik_error=str(exc),
+                blocked=False,
+                failure_reason="estimated_scene_collision",
+                steps_used=steps,
+                final_xyz=current["xyz"],
+                dist_to_target_m=9.0,
+                orientation_error_deg=180.0,
+                holding=False,
+                opening=_opening(state, arm),
+                note=str(exc),
+            )
+        raise
+    finally:
+        if scene_guard is not None:
+            primitives._hang_mugs_scene = None
     measured = _opening(state, arm)
     closing = command == 0.0
     holding = bool(closing and measured > HOLD_MIN_OPENING)
@@ -563,6 +865,7 @@ def grip(
     }
 
 
+@_joint_motion
 def home(
     primitives: Any,
     start_joints: dict[str, list[float]],
@@ -570,6 +873,7 @@ def home(
     tol: float = HOME_TOL_RAD,
     max_steps: int = HOME_MAX_ACTIONS,
     lift: bool = True,
+    scene_guard: dict | None = None,
 ) -> dict[str, Any]:
     """Drive one arm or both back to ``start_joints``: the tool behind ``robo.home``.
 
@@ -623,9 +927,40 @@ def home(
             break
     error = error_of(state)
     swing = 0
+    if scene_guard is not None:
+        max_steps = max(max_steps, 45)
+        from .hang_mugs_collision import SceneCollision, bases_from_joints, check_pose
     while error > tol and swing < max_steps and not _spent(status):
         primitives._check_cancelled()
-        state, status = _act(primitives, state, {name: start_joints[name] for name in arms}, {})
+        goals = {name: start_joints[name] for name in arms}
+        if scene_guard is not None:
+            cur_joints = {a: _joints(state, a) for a in ARMS}
+            cur_gap, _ = check_pose(
+                state,
+                cur_joints,
+                scene_guard,
+                bases_from_joints(state),
+                getattr(primitives, "_grip_commands", {}) or {},
+            )
+            held_map = scene_guard.get("held") or {}
+            any_held = any(name in held_map for name in arms)
+            max_inc = 0.10 if any_held else (0.20 if cur_gap >= 0.05 else (0.14 if cur_gap >= 0.025 else 0.10))
+            for name in arms:
+                current = np.asarray(cur_joints[name])
+                delta = np.asarray(start_joints[name]) - current
+                goals[name] = (current + delta / max(1.0, float(np.max(np.abs(delta))) / max_inc)).tolist()
+            try:
+                state, status = _act(primitives, state, goals, {})
+            except SceneCollision:
+                if max_inc <= 0.10:
+                    raise
+                for name in arms:
+                    current = np.asarray(cur_joints[name])
+                    delta = np.asarray(start_joints[name]) - current
+                    goals[name] = (current + delta / max(1.0, float(np.max(np.abs(delta))) / 0.10)).tolist()
+                state, status = _act(primitives, state, goals, {})
+        else:
+            state, status = _act(primitives, state, goals, {})
         steps_used += 1
         swing += 1
         error = error_of(state)
@@ -1275,6 +1610,77 @@ locate._readonly = True  # type: ignore[attr-defined]
 # registration
 # ---------------------------------------------------------------------------
 
+def mug_release_plan(primitives, arm, scene_guard):
+    from .hang_mugs_collision.release_planner import plan_release
+    state=_obs(primitives)['state']
+    return plan_release(state,arm,scene_guard,commands=getattr(primitives,'_grip_commands',{}))
+mug_release_plan._readonly=True
+
+
+def mug_hang_plan(primitives, arm, scene_guard, candidate_pegs=None):
+    from .hang_mugs_collision.hang_planner import plan_hang
+    state=_obs(primitives)['state']
+    return plan_hang(state,arm,scene_guard,candidate_pegs=candidate_pegs,commands=getattr(primitives,'_grip_commands',{}))
+mug_hang_plan._readonly=True
+
+
+def held_mug_pose(primitives, model, arm, relative_R, relative_t, allow_single=False, single_min_iou=0.78, single_min_vis=0.48):
+    from ..hang_mugs_held_pose import fit_held, project
+    from ..hang_mugs_geometry import model as mug_model
+    obs=_obs(primitives);state=obs["state"];viewstate=_shown(obs)
+    name="cam_"+("right" if arm=="left" else "left")+"_wrist"
+    view=_view(name,viewstate);color=(obs.get("vision",{}).get(name) or {}).get("color")
+    if view is None or color is None:return dict(accepted=False,reason="current opposing wrist RGB unavailable",views=0)
+    q=_joints(state,arm);T=kin.fk(arm,q);tcp=kin.tcp(T)
+    # Store only public images/calibration/robot state. A moving holder or changed
+    # prior starts a fresh observation sequence; the model never reads object truth.
+    key=(int(model),arm,tuple(np.asarray(relative_R).ravel()),tuple(relative_t))
+    cache=getattr(primitives,"_mug_wrist_views",None)
+    if cache is None or cache['key']!=key or np.linalg.norm(cache['tcp']-tcp)>.002 or kin.rotation_error(cache['R'],T[:3,:3])>2.:
+        cache=dict(key=key,tcp=tcp.copy(),R=T[:3,:3].copy(),views=[]);primitives._mug_wrist_views=cache
+    cad=mug_model(int(model));Rw=T[:3,:3]@np.asarray(relative_R);tw=tcp+T[:3,:3]@np.asarray(relative_t)
+    sam=getattr(primitives,'sam3_client',None)
+    raw_snap=dict({k:np.array(v).copy() for k,v in viewstate.items() if k.endswith(('joint_state','ee_pose'))},_held_arm=arm)
+    step=int(primitives.env.get_status().get('step',-1))
+
+    def seg_crop(img, cam):
+        if sam is None:return None
+        uv,depth=project(cad['outline']@Rw.T+tw,cam[0],cam[1])
+        lo=np.maximum(np.floor(uv.min(0)-60),[0,0]).astype(int);hi=np.minimum(np.ceil(uv.max(0)+60),[img.shape[1],img.shape[0]]).astype(int)
+        if min(hi-lo)<=24 or depth.min()<=.02:return None
+        x0,y0=lo;x1,y1=hi
+        prompts=('black mug','mug','cup') if int(model)==12 else ('mug','cup','coffee mug')
+        for prompt in prompts:
+            seg=sam.segment(np.ascontiguousarray(img[y0:y1,x0:x1]),text_prompt=prompt,min_score=.18)
+            if seg.found:
+                mask=np.asarray(seg.mask,bool)
+                if mask.shape==(y1-y0,x1-x0) and mask.sum()>50:
+                    fg=np.zeros(img.shape[:2],np.uint8);fg[y0:y1,x0:x1]=mask;return fg
+        return None
+
+    camera=(np.array([[view.fx,0,view.cx],[0,view.fy,view.cy],[0,0,1.]]),view.pose.copy())
+    image=np.asarray(color)[:,:,:3].copy()
+    foreground=seg_crop(image,camera)
+    fresh=(image,camera,raw_snap,step,foreground,False)
+    # Do not count repeated fits on an identical camera pose as a second view.
+    if not cache['views'] or all(np.linalg.norm(v[1][1][:3,3]-view.pos)>.025 for v in cache['views']):cache['views'].append(fresh)
+    else:cache['views'][-1]=fresh
+    cache['views']=cache['views'][-4:];views=list(cache['views'])
+
+    # Include head camera as an auxiliary wide-baseline view when available.
+    hview=_view("cam_head",viewstate);hcolor=(obs.get("vision",{}).get("cam_head") or {}).get("color")
+    if hview is not None and hcolor is not None:
+        hcam=(np.array([[hview.fx,0,hview.cx],[0,hview.fy,hview.cy],[0,0,1.]]),hview.pose.copy())
+        himg=np.asarray(hcolor)[:,:,:3].copy()
+        hfg=seg_crop(himg,hcam)
+        views.append((himg,hcam,raw_snap,step,hfg,True))
+
+    result=fit_held(int(model),[v[0] for v in views],[v[1] for v in views],[v[2] for v in views],tcp,T[:3,:3],relative_R,relative_t,foregrounds=[v[4] for v in views],is_heads=[v[5] for v in views],allow_single=bool(allow_single),single_min_iou=float(single_min_iou),single_min_vis=float(single_min_vis))
+    result['source']='opposing_wrist_and_head_multiview';result['view_steps']=[v[3] for v in cache['views']]
+    return result
+held_mug_pose._readonly=True
+
+
 _ARM = {"type": "string", "enum": list(ARMS)}
 SPECS: dict[str, dict[str, Any]] = {
     "move_pose": {
@@ -1291,6 +1697,10 @@ SPECS: dict[str, dict[str, Any]] = {
                 "yaw": {"type": "number"},
                 "roll": {"type": "number"},
                 "path": {"type": "string", "enum": ["auto", "line", "joint"]},
+                "position_tolerance_m": {"type": "number", "exclusiveMinimum": 0},
+                "orientation_tolerance_deg": {"type": "number", "exclusiveMinimum": 0},
+                "scene_guard": {"type": ["object", "null"]},
+                "collision_guard": {"type": "boolean"},
             },
             "required": ["xyz"],
         },
@@ -1304,6 +1714,7 @@ SPECS: dict[str, dict[str, Any]] = {
                 "arm": _ARM,
                 "gripper": {"type": "number"},
                 "opening": {"type": "number"},
+                "scene_guard": {"type": ["object", "null"]},
             },
             "required": ["gripper"],
         },
@@ -1340,7 +1751,7 @@ SPECS: dict[str, dict[str, Any]] = {
         "gripper openings are kept.",
         "input_schema": {
             "type": "object",
-            "properties": {"arm": {"type": "string", "enum": [*ARMS, "both"]}},
+            "properties": {"arm": {"type": "string", "enum": [*ARMS, "both"]}, "scene_guard": {"type": ["object", "null"]}},
             "required": [],
         },
     },
@@ -1388,3 +1799,222 @@ __all__ = [
     "register",
     "world_points",
 ]
+
+
+# ---------------------------------------------------------------------------
+# synchronized dual-arm motion (fold_dual_arm_v1)
+# ---------------------------------------------------------------------------
+
+
+def _resample_joint_path(q0: Sequence[float], ways: Sequence[Sequence[float]], n_steps: int) -> list[list[float]]:
+    """Resample a joint-space polyline [q0, *ways] to exactly ``n_steps`` synchronized samples."""
+    pts = [np.asarray(q0, dtype=float)] + [np.asarray(w, dtype=float) for w in ways]
+    if n_steps <= 1 or len(pts) <= 1:
+        return [pts[-1].tolist()] * max(1, n_steps)
+    seg_lens = [float(np.max(np.abs(pts[i + 1] - pts[i]))) for i in range(len(pts) - 1)]
+    total = sum(seg_lens)
+    if total <= 1e-9:
+        return [pts[-1].tolist()] * n_steps
+    cum = [0.0]
+    for s in seg_lens:
+        cum.append(cum[-1] + s)
+    out: list[list[float]] = []
+    for k in range(1, n_steps + 1):
+        d = total * (k / float(n_steps))
+        # locate segment
+        idx = len(seg_lens) - 1
+        for i in range(len(seg_lens)):
+            if d <= cum[i + 1] + 1e-12:
+                idx = i
+                break
+        seg = seg_lens[idx]
+        t = 1.0 if seg <= 1e-12 else max(0.0, min(1.0, (d - cum[idx]) / seg))
+        out.append((pts[idx] + t * (pts[idx + 1] - pts[idx])).tolist())
+    return out
+
+
+@_joint_motion
+def move_both(
+    primitives: Any,
+    start_joints: dict[str, list[float]],
+    left: dict[str, Any],
+    right: dict[str, Any],
+    gripper: float = 0,
+    path: str = "auto",
+    arm: str = "both",
+) -> dict[str, Any]:
+    """Move both arms simultaneously along synchronized time-parameterized joint paths."""
+    if path not in ("auto", "line", "joint"):
+        return {"error": "path must be 'auto', 'line' or 'joint'"}
+    specs = {"left": dict(left or {}), "right": dict(right or {})}
+    state = _obs(primitives)["state"]
+    plans: dict[str, dict[str, Any]] = {}
+    errors: dict[str, str] = {}
+
+    for side in ARMS:
+        sp = specs[side]
+        try:
+            xyz = [float(v) for v in sp["xyz"]]
+        except (KeyError, TypeError, ValueError):
+            return {"error": f"{side}.xyz must be three finite numbers"}
+        if len(xyz) != 3 or not all(math.isfinite(v) for v in xyz):
+            return {"error": f"{side}.xyz must be three finite numbers"}
+        g_cmd = _command(sp.get("gripper", gripper))
+        p_mode = str(sp.get("path", path))
+        if p_mode not in ("auto", "line", "joint"):
+            return {"error": f"{side}.path must be 'auto', 'line' or 'joint'"}
+        q = _joints(state, side)
+        target, want = _target(side, q, xyz, sp.get("pitch"), sp.get("yaw"), sp.get("roll"))
+        flipped, _ = _target(side, q, xyz, want[0], want[1], want[2] + 180.0)
+        empty = _opening(state, side) >= OPEN_FOR_HALF_TURN and g_cmd != 0.0
+        options = []
+        first_why: str | None = None
+        for t_mat in (target, flipped) if empty else (target,):
+            ways, taken, why, note = _plan(side, q, t_mat, p_mode, start_joints)
+            if why is None:
+                travel = float(np.sum(np.abs(np.asarray(ways[-1]) - np.asarray(q))))
+                options.append((note is not None, travel, ways, taken, t_mat, note))
+            elif first_why is None or first_why.startswith("out of reach"):
+                first_why = why
+        if not options:
+            errors[side] = first_why or "ik failed"
+        else:
+            _near, _travel, ways, taken, goal, note = min(options, key=lambda o: (o[0], o[1]))
+            plans[side] = {
+                "q0": q,
+                "xyz": xyz,
+                "want": want,
+                "ways": ways,
+                "taken": taken,
+                "goal": goal,
+                "note": note,
+                "grip": g_cmd,
+            }
+
+    if errors:
+        ik_msg = "; ".join(f"{k}: {v}" for k, v in errors.items())
+        out: dict[str, Any] = {"reached": False, "steps_used": 0, "ik_error": ik_msg}
+        for side in ARMS:
+            q = _joints(state, side)
+            now = _pose_summary(side, q)
+            xyz = [float(v) for v in specs[side]["xyz"]]
+            out[side] = {
+                "arm": side,
+                "final_xyz": now["xyz"],
+                "final_angles": {k: now[k] for k in ("pitch", "yaw", "roll")},
+                "dist_to_target_m": round(float(np.linalg.norm(np.asarray(now["xyz"]) - xyz)), 4),
+                "reached": False,
+                "ik_error": errors.get(side),
+            }
+        return out
+
+    n_steps = max(len(plans["left"]["ways"]), len(plans["right"]["ways"]), 1)
+    sync_q = {
+        side: _resample_joint_path(plans[side]["q0"], plans[side]["ways"], n_steps)
+        for side in ARMS
+    }
+    grips = {side: plans[side]["grip"] for side in ARMS}
+    steps = 0
+    status: dict[str, Any] = {}
+    for i in range(n_steps):
+        primitives._check_cancelled()
+        state, status = _act(
+            primitives,
+            state,
+            {"left": sync_q["left"][i], "right": sync_q["right"][i]},
+            grips,
+        )
+        steps += 1
+        if _spent(status):
+            break
+
+    final_q = {side: plans[side]["ways"][-1] for side in ARMS}
+    for _ in range(SETTLE_ACTIONS):
+        if _spent(status):
+            break
+        err = max(
+            max(abs(a - b) for a, b in zip(_joints(state, side), final_q[side], strict=True))
+            for side in ARMS
+        )
+        if err < 0.01:
+            break
+        primitives._check_cancelled()
+        state, status = _act(primitives, state, final_q, grips)
+        steps += 1
+
+    out = {"steps_used": steps, "ik_error": None}
+    all_reached = True
+    any_blocked = False
+    for side in ARMS:
+        q_now = _joints(state, side)
+        now = _pose_summary(side, q_now)
+        xyz = plans[side]["xyz"]
+        dist = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(side, q_now))) - np.asarray(xyz)))
+        turn = kin.rotation_error(kin.fk(side, q_now)[:3, :3], plans[side]["goal"][:3, :3])
+        reached = bool(dist <= ARRIVE_M and turn <= ARRIVE_DEG)
+        planned = kin.tcp(kin.fk(side, final_q[side]))
+        lag_m = float(np.linalg.norm(np.asarray(kin.tcp(kin.fk(side, q_now))) - planned))
+        blocked = bool(lag_m > 0.005 and not _spent(status))
+        all_reached = all_reached and reached
+        any_blocked = any_blocked or blocked
+        out[side] = {
+            "arm": side,
+            "final_xyz": now["xyz"],
+            "final_angles": {k: now[k] for k in ("pitch", "yaw", "roll")},
+            "dist_to_target_m": round(dist, 4),
+            "orientation_error_deg": round(turn, 1),
+            "reached": reached,
+            "blocked": blocked,
+            "path": plans[side]["taken"],
+        }
+    out["reached"] = all_reached
+    out["blocked"] = any_blocked
+    return out
+
+
+def grip_both(
+    primitives: Any,
+    left_gripper: float = 1,
+    right_gripper: float = 1,
+    opening: float | None = None,
+) -> dict[str, Any]:
+    """Open or close both grippers simultaneously."""
+    cmds = {}
+    for side, val in (("left", left_gripper), ("right", right_gripper)):
+        c = _command(val)
+        if c is None:
+            return {"error": f"{side}_gripper must be 1 (close) or -1 (open)"}
+        if opening is not None:
+            op = float(opening)
+            if c < 0.5 or not 0.0 < op <= 1.0:
+                return {"error": "opening is for an open command, between 0 (excluded) and 1"}
+            c = op
+        cmds[side] = c
+    state = _obs(primitives)["state"]
+    last = {side: _opening(state, side) for side in ARMS}
+    steps = 0
+    status: dict[str, Any] = {}
+    for _ in range(GRIP_MAX_ACTIONS):
+        primitives._check_cancelled()
+        state, status = _act(primitives, state, {}, cmds)
+        steps += 1
+        now = {side: _opening(state, side) for side in ARMS}
+        if steps >= 2 and all(abs(now[s] - last[s]) < GRIP_STILL for s in ARMS):
+            break
+        last = now
+        if _spent(status):
+            break
+    out: dict[str, Any] = {
+        "steps_used": steps,
+        "status": {k: status[k] for k in ("step", "step_limit") if k in status},
+    }
+    for side in ARMS:
+        measured = _opening(state, side)
+        closing = cmds[side] == 0.0
+        holding = bool(closing and measured > HOLD_MIN_OPENING)
+        out[side] = {
+            "opening": round(measured, 3),
+            "holding": holding,
+            "gripper": "closed" if closing else "open",
+        }
+    return out

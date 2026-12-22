@@ -187,6 +187,73 @@ class LocalSam3:
                 )
             return select_top(masks, scores, None, min_score)
 
+    def segment_masks(
+        self,
+        image: Any,
+        *,
+        text_prompt: str | None = None,
+        points: list[list[float]] | None = None,
+        point_labels: list[int] | None = None,
+        box: list[float] | None = None,
+        min_score: float = 0.1,
+        multimask: bool = True,
+    ) -> list[tuple[float, np.ndarray]]:
+        """Return all SAM3 binary masks >= ``min_score`` sorted by descending score.
+
+        Accepts either ``text_prompt`` or interactive geometry (``points`` with
+        ``[col, row]`` x/y coordinates and/or ``box`` ``[x0, y0, x1, y1]``).
+        """
+        has_text = isinstance(text_prompt, str) and bool(text_prompt.strip())
+        has_geom = (points is not None) or (box is not None)
+        if has_text == has_geom:
+            raise ValueError("provide either text_prompt or points/box")
+        min_score = float(min_score)
+        pixels = np.ascontiguousarray(np.asarray(image)[..., :3].astype(np.uint8))
+        with self._lock, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            state = self._state_for(pixels)
+            if has_text:
+                assert text_prompt is not None
+                with self._autocast():
+                    out = self._processor.set_text_prompt(prompt=text_prompt.strip(), state=state)
+                masks_raw, scores_raw = out.get("masks"), out.get("scores")
+            else:
+                if getattr(self._model, "inst_interactive_predictor", None) is None:
+                    raise RuntimeError("SAM3 instance interactivity is not enabled")
+                kw: dict[str, Any] = {"multimask_output": bool(multimask)}
+                if points is not None:
+                    pts = np.asarray(points, dtype=np.float32).reshape(-1, 2)
+                    lbls = (
+                        np.asarray(point_labels, dtype=np.int64).reshape(-1)
+                        if point_labels is not None
+                        else np.ones(len(pts), dtype=np.int64)
+                    )
+                    kw["point_coords"] = pts
+                    kw["point_labels"] = lbls
+                if box is not None:
+                    kw["box"] = np.asarray(box, dtype=np.float32).reshape(1, 4)
+                with self._autocast():
+                    masks_raw, scores_raw, _ = self._model.predict_inst(state, **kw)
+        if masks_raw is None or scores_raw is None:
+            return []
+        masks_arr = _array(masks_raw)
+        scores_arr = _array(scores_raw).reshape(-1)
+        if masks_arr.size == 0 or scores_arr.size == 0:
+            return []
+        if masks_arr.ndim == 4 and masks_arr.shape[1] == 1:
+            masks_arr = masks_arr[:, 0]
+        if masks_arr.ndim == 2:
+            masks_arr = masks_arr[None]
+        out_list: list[tuple[float, np.ndarray]] = []
+        for idx in np.argsort(-scores_arr):
+            sc = float(scores_arr[int(idx)])
+            if sc < min_score:
+                continue
+            m = np.asarray(masks_arr[int(idx)]) > 0
+            if m.ndim == 2 and m.any():
+                out_list.append((sc, m))
+        return out_list
+
 
 _SHARED: dict[tuple[str, str], LocalSam3] = {}
 _SHARED_LOCK = threading.Lock()

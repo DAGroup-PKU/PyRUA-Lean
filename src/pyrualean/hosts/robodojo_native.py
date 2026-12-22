@@ -26,6 +26,7 @@ state-changing tool's result in, which :func:`pyrualean._backend.unwrap` reads.
 
 from __future__ import annotations
 
+import base64
 import io
 import threading
 from collections.abc import Callable
@@ -38,7 +39,7 @@ import numpy as np
 from . import robodojo_tools as tools
 
 CAMERAS = ("cam_head", "cam_left_wrist", "cam_right_wrist")
-STATEFUL = frozenset({"move_pose", "grip", "home"})
+STATEFUL = frozenset({"move_pose", "move_both", "grip", "grip_both", "home"})
 
 
 class Cancelled(Exception):
@@ -167,9 +168,314 @@ def segment(
         "score": float(res.score) if res.score is not None else None,
         "box_px": [float(v) for v in res.box] if res.box is not None else None,
         "mask_shape": list(mask.shape),
+        "mask_bits_b64": base64.b64encode(np.packbits(mask).tobytes()).decode("ascii"),
         "mask_moments": [count, int(rows.sum()), int(cols.sum())],
         "centroid_rc": [int(rows.sum()) // count, int(cols.sum()) // count] if count else None,
     }
+
+
+
+def _shared_perception_host(primitives: Any) -> Any:
+    """Lazily bind ``perception.bridge_spec.SharedPerceptionHost`` to ``primitives``."""
+    host = getattr(primitives, "_shared_perception_host", None)
+    if host is not None:
+        return host
+    from ..perception.bridge_spec import SharedPerceptionHost
+
+    sam3 = getattr(primitives, "sam3_client", None)
+    if sam3 is None:
+        raise RuntimeError("sam3_client not configured")
+    host = SharedPerceptionHost(sam3)
+    primitives._shared_perception_host = host
+    return host
+
+
+def _camera_rgb_ke(primitives: Any, camera: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+    """Return ``(rgb_u8, K_3x3, E_4x4, state_dict)`` for ``camera`` using only observation RGB + robot state."""
+    from . import robodojo_sight as sight
+
+    obs = tools._obs(primitives)
+    cam = (obs.get("vision") or {}).get(camera)
+    if cam is None:
+        raise KeyError(f"camera {camera!r} not in observation")
+    color = cam.get("color")
+    if color is None:
+        raise RuntimeError("camera color image missing")
+    rgb = np.ascontiguousarray(np.asarray(color)[..., :3].astype(np.uint8))
+    st = obs.get("state") or {}
+
+    K_raw = cam.get("intrinsic_matrix")
+    E_raw = tools.extrinsic_of(cam)
+    if K_raw is not None and E_raw is not None:
+        return rgb, np.asarray(K_raw, dtype=np.float64), np.asarray(E_raw, dtype=np.float64), st
+
+    if camera == "cam_head":
+        v = sight.head_view()
+    elif camera in ("cam_left_wrist", "cam_right_wrist"):
+        arm = "left" if camera == "cam_left_wrist" else "right"
+        ee_pose = st.get(f"{arm}_ee_pose")
+        if ee_pose is None:
+            from . import robodojo_kinematics as kin
+
+            joints = tools._joints(st, arm)
+            ee_pose = kin.ee_pose_of(arm, joints)
+        v = sight.wrist_view(ee_pose)
+    else:
+        raise ValueError(f"unsupported camera {camera!r}")
+
+    K = np.array([[v.fx, 0.0, v.cx], [0.0, v.fy, v.cy], [0.0, 0.0, 1.0]], dtype=np.float64)
+    E = np.asarray(v.pose, dtype=np.float64)
+    return rgb, K, E, st
+
+
+def _robot_mask_for(
+    camera: str,
+    state: dict[str, Any],
+    K: np.ndarray,
+    E: np.ndarray,
+    shape: tuple[int, int],
+    *,
+    pad_px: float = 4.0,
+    scale: float = 0.85,
+    between: bool = True,
+) -> np.ndarray:
+    from ..perception.robot_mask import compute_robot_mask
+
+    return compute_robot_mask(
+        camera,
+        state,
+        K=K,
+        E=E,
+        image_shape=shape,
+        pad_px=pad_px,
+        scale=scale,
+        between=between,
+    )
+
+
+def segment_mask(
+    primitives: Any,
+    camera: str = "cam_head",
+    text_prompt: str | None = None,
+    points: list[list[float]] | None = None,
+    point_labels: list[int] | None = None,
+    box: list[float] | None = None,
+    min_score: float = 0.1,
+    multimask: bool = True,
+) -> dict[str, Any]:
+    """Return SAM3 binary masks as lossless PNG-base64 strings for current camera RGB."""
+    import base64
+    from PIL import Image
+
+    obs = tools._obs(primitives)
+    cam = (obs.get("vision") or {}).get(camera)
+    if cam is None:
+        return {"error": f"camera {camera!r} not in observation"}
+    color = cam.get("color")
+    if color is None:
+        return {"error": "camera color image missing"}
+    sam3 = getattr(primitives, "sam3_client", None)
+    if sam3 is None:
+        return {"error": "sam3_client not configured"}
+    results = sam3.segment_masks(
+        color,
+        text_prompt=text_prompt,
+        points=points,
+        point_labels=point_labels,
+        box=box,
+        min_score=float(min_score),
+        multimask=bool(multimask),
+    )
+    if not results:
+        return {"camera": camera, "found": False, "scores": [], "masks_png_b64": []}
+    scores: list[float] = []
+    encoded: list[str] = []
+    for sc, mask in results:
+        buf = io.BytesIO()
+        Image.fromarray((np.asarray(mask, dtype=np.uint8) * 255), mode="L").save(buf, format="PNG")
+        scores.append(float(sc))
+        encoded.append(base64.b64encode(buf.getvalue()).decode("ascii"))
+    return {
+        "camera": camera,
+        "found": True,
+        "score": scores[0],
+        "scores": scores,
+        "masks_png_b64": encoded,
+    }
+
+
+def robot_mask_tool(
+    primitives: Any,
+    camera: str = "cam_head",
+    pad_px: float = 4.0,
+    scale: float = 0.85,
+    between: bool = True,
+) -> dict[str, Any]:
+    """Return exact capsule-projected robot self-occlusion mask as PNG-b64."""
+    try:
+        from ..perception.bridge_spec import encode_mask_b64
+
+        rgb, K, E, st = _camera_rgb_ke(primitives, camera)
+        m = _robot_mask_for(camera, st, K, E, rgb.shape[:2], pad_px=float(pad_px), scale=float(scale), between=bool(between))
+        return {"camera": camera, "mask_png_b64": encode_mask_b64(m), "area_px": int(np.count_nonzero(m))}
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"robot_mask failed: {exc}"}
+
+
+def detect_candidates(
+    primitives: Any,
+    camera: str = "cam_head",
+    exclude_robot: bool = False,
+    robot_pad_px: float = 4.0,
+    **params: Any,
+) -> dict[str, Any]:
+    """Run multi-candidate SAM3 + 3D spatial/geometric filtering via SharedPerceptionHost."""
+    try:
+        rgb, K, E, st = _camera_rgb_ke(primitives, camera)
+        ign = (
+            _robot_mask_for(camera, st, K, E, rgb.shape[:2], pad_px=float(robot_pad_px), between=True)
+            if exclude_robot
+            else None
+        )
+        host = _shared_perception_host(primitives)
+        res = host.detect_candidates_rpc(rgb, K, E, params, ignore_mask=ign)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"detect_candidates failed: {exc}"}
+
+
+def detect_changes(
+    primitives: Any,
+    camera: str = "cam_head",
+    ref_step: int = 0,
+    exclude_robot: bool = True,
+    robot_pad_px: float = 6.0,
+    **params: Any,
+) -> dict[str, Any]:
+    """DINOv2 dense patch change detection comparing current frame against recorded ``ref_step``."""
+    try:
+        from PIL import Image
+
+        rgb_now, K, E, st_now = _camera_rgb_ke(primitives, camera)
+        steps_obj = getattr(primitives, "_steps", None)
+        if steps_obj is None:
+            return {"error": "steps history not bound to primitives"}
+        ref_idx = steps_obj.index(int(ref_step))
+        ref_path = steps_obj.artifact_path(f"{camera}.png", step=ref_idx)
+        rgb_ref = np.ascontiguousarray(np.asarray(Image.open(ref_path))[..., :3].astype(np.uint8))
+        ign = None
+        if exclude_robot:
+            m_now = _robot_mask_for(camera, st_now, K, E, rgb_now.shape[:2], pad_px=float(robot_pad_px), between=True)
+            st_ref = steps_obj.records[ref_idx].get("state") or {}
+            m_ref = _robot_mask_for(camera, st_ref, K, E, rgb_ref.shape[:2], pad_px=float(robot_pad_px), between=True)
+            ign = m_now | m_ref
+        host = _shared_perception_host(primitives)
+        res = host.detect_changes_rpc(rgb_now, rgb_ref, K, E, params, ignore_mask=ign)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"detect_changes failed: {exc}"}
+
+
+def servo_align(
+    primitives: Any,
+    camera: str = "cam_left_wrist",
+    exclude_robot: bool = True,
+    robot_pad_px: float = 4.0,
+    **params: Any,
+) -> dict[str, Any]:
+    """Discrete planar visual servoing error computation via SharedPerceptionHost."""
+    try:
+        rgb, K, E, st = _camera_rgb_ke(primitives, camera)
+        ign = (
+            _robot_mask_for(camera, st, K, E, rgb.shape[:2], pad_px=float(robot_pad_px), between=False)
+            if exclude_robot
+            else None
+        )
+        host = _shared_perception_host(primitives)
+        res = host.servo_align_rpc(rgb, K, E, params, ignore_mask=ign)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"servo_align failed: {exc}"}
+
+
+def verify_in_hand(
+    primitives: Any,
+    camera: str = "cam_left_wrist",
+    arm: str | None = None,
+    tcp_xyz: list[float] | None = None,
+    exclude_robot: bool = True,
+    robot_pad_px: float = 2.0,
+    **params: Any,
+) -> dict[str, Any]:
+    """In-hand visual grasp verification via SharedPerceptionHost."""
+    try:
+        rgb, K, E, st = _camera_rgb_ke(primitives, camera)
+        if tcp_xyz is None:
+            use_arm = arm or ("left" if camera == "cam_left_wrist" else ("right" if camera == "cam_right_wrist" else "left"))
+            tcp_pos = tools._tcp(use_arm, tools._joints(st, use_arm))
+            tcp_xyz = [float(v) for v in tcp_pos[:3]]
+        ign = (
+            _robot_mask_for(camera, st, K, E, rgb.shape[:2], pad_px=float(robot_pad_px), between=False)
+            if exclude_robot
+            else None
+        )
+        host = _shared_perception_host(primitives)
+        res = host.verify_in_hand_rpc(rgb, K, E, [float(v) for v in tcp_xyz[:3]], params, ignore_mask=ign)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"verify_in_hand failed: {exc}"}
+
+
+def verify_slot_occupancy(
+    primitives: Any,
+    camera: str = "cam_head",
+    **params: Any,
+) -> dict[str, Any]:
+    """Batch DINOv2 slot occupancy verification via SharedPerceptionHost."""
+    try:
+        rgb, K, E, _ = _camera_rgb_ke(primitives, camera)
+        host = _shared_perception_host(primitives)
+        res = host.verify_slot_occupancy_rpc(rgb, K, E, params)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"verify_slot_occupancy failed: {exc}"}
+
+
+def embed_regions(
+    primitives: Any,
+    camera: str = "cam_head",
+    **params: Any,
+) -> dict[str, Any]:
+    """Batch DINOv2 region embedding via SharedPerceptionHost."""
+    try:
+        rgb, _, _, _ = _camera_rgb_ke(primitives, camera)
+        host = _shared_perception_host(primitives)
+        res = host.embed_regions_rpc(rgb, params)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"embed_regions failed: {exc}"}
+
+
+def match_photo_gallery(
+    primitives: Any,
+    camera: str = "cam_head",
+    **params: Any,
+) -> dict[str, Any]:
+    """Match an image bbox against a cached static photo gallery using DINOv2."""
+    try:
+        rgb, _, _, _ = _camera_rgb_ke(primitives, camera)
+        host = _shared_perception_host(primitives)
+        res = host.match_photo_gallery_rpc(rgb, params)
+        res["camera"] = camera
+        return res
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"match_photo_gallery failed: {exc}"}
 
 
 class NativeToolkit:
@@ -190,17 +496,32 @@ class NativeToolkit:
             colour_only = tools.depth_image(head) is None
         self._primitives = _Primitives(env, sam3_client, colour_only)
         self.state = Steps(out_dir)
+        self._primitives._steps = self.state
         self._verdict = verdict
         self._lock = threading.Lock()
         self._primitives._last_obs = obs
         start = {arm: tools._joints(obs.get("state") or {}, arm) for arm in tools.ARMS}
         self._tools: dict[str, Callable[..., dict[str, Any]]] = {
+            "held_mug_pose": partial(tools.held_mug_pose, self._primitives),
+            "mug_release_plan": partial(tools.mug_release_plan, self._primitives),
+            "mug_hang_plan": partial(tools.mug_hang_plan, self._primitives),
             "move_pose": partial(tools.move_pose, self._primitives, start),
+            "move_both": partial(tools.move_both, self._primitives, start),
             "grip": partial(tools.grip, self._primitives),
+            "grip_both": partial(tools.grip_both, self._primitives),
             "home": partial(tools.home, self._primitives, start),
             "locate": partial(tools.locate, self._primitives),
             "back_project": partial(tools.back_project, self._primitives),
             "segment": partial(segment, self._primitives),
+            "segment_mask": partial(segment_mask, self._primitives),
+            "robot_mask": partial(robot_mask_tool, self._primitives),
+            "detect_candidates": partial(detect_candidates, self._primitives),
+            "detect_changes": partial(detect_changes, self._primitives),
+            "servo_align": partial(servo_align, self._primitives),
+            "verify_in_hand": partial(verify_in_hand, self._primitives),
+            "verify_slot_occupancy": partial(verify_slot_occupancy, self._primitives),
+            "embed_regions": partial(embed_regions, self._primitives),
+            "match_photo_gallery": partial(match_photo_gallery, self._primitives),
         }
         self.state.record(obs, self._status())
 

@@ -81,4 +81,22 @@ Environment variables: `SAM3_CHECKPOINT_PATH` (default `./checkpoints/sam3.pt`);
 
 ## Results
 
-RoboDojo's own summary (`bash scripts/robodojo.sh summarize`) of our run on eval seed 0, all 54 task configurations at their native episode counts (2,100 episodes), one `robodojo.sh eval` per task name: [`eval/robodojo_summary.md`](eval/robodojo_summary.md) (Avg SR 82.82 / Avg Score 87.16; the same programs on the held-out eval seed 2: 80.73 / 85.36).
+RoboDojo's own summary (`bash scripts/robodojo.sh summarize`) of the original baseline on eval seed 0, all 54 task configurations at their native episode counts (2,100 episodes), one `robodojo.sh eval` per task name: [`eval/robodojo_summary.md`](eval/robodojo_summary.md) (Avg SR 82.82 / Avg Score 87.16; the same programs on the held-out eval seed 2: 80.73 / 85.36).
+
+### PyRUA-RSI ver GX Updates (Unified Runtime)
+
+This branch upgrades 23 RoboDojo task configurations (`arrange_largest_number*`, `fold_clothes*`, `hang_mugs*`, `make_toast*`, `pack_objects_into_box*`, `pour_liquid_into_cup*`, `sort_nesting_dolls_by_size*`, `stack_bowls*`, `store_laptop_and_headphones*`, `sweep_blocks*`, `fill_egg_holder`, `insert_key`, `store_tools_in_toolbox`) on top of a single backward-compatible `pyrualean` runtime:
+
+- **Core runtime fixes**: inactive-arm joint hold (`joint_hold`), bounded joint-limit IK refinement, explicit pose tolerances (`position_tolerance_m` / `orientation_tolerance_deg`), and shared helper utilities (`pyrualean.robodojo_utils`).
+- **Optional shared pure-RGB perception (`pyrualean.perception`)**: multi-candidate SAM3 + 3D filtering, DINOv2 (`vit_small_patch14_reg4_dinov2.lvd142m`) visual matching and dense patch change detection, capsule-projected robot self-occlusion masks, visual servoing, and synchronized dual-arm motion (`move_both` / `set_grippers`).
+- **Opt-in collision/scene guards**: `collision_guard=True` (used by `insert_key` and `pour_liquid_into_cup*`) and `scene_guard` (used by `hang_mugs*`) are strictly opt-in and preserve upstream defaults for all other tasks and online `PyRUA-Lean` agents.
+- **3-Seed RoboDojo Evaluation (6,300 episodes across all 54 configs)**: five-dimension macro average **87.60% SR (Score 90.94)**; four-dimension (`w/o Open`) average **88.56% SR (Score 91.96)** (up from 80.51% / 80.55% baseline).
+
+To reproduce:
+
+```bash
+cd XPolicyLab/policy/PyRUA_RSI
+bash install.sh              # installs XPolicyLab, this PyRUA-Lean checkout, SAM3, and timm/safetensors
+bash download_assets.sh      # downloads SAM3 checkpoint and caches DINOv2 ViT-S/14 weights
+bash eval.sh RoboDojo make_toast offline arx_x5 joint 0 0 0 <policy_env> <eval_env>
+```

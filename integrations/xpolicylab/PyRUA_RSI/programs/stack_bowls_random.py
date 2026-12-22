@@ -1,3 +1,30 @@
+# stack_bowls, offline program v29b (round 3: shared_perception_v2 multi-candidate SAM3 + DINOv2, hardened):
+# - v29b guards on v29 (which recovered 10/21 v26 failures incl. 5/9 random): skip low-score refine mc for ghost*
+#   checks (min_score>=0.32, fixes std s0L5 ghost2 sc=0.10 stack-smash), drop low-score (<0.32) split-mask mc hits
+#   within 0.095m of a higher-score bowl during check, and never overwrite EST['boxD'] from PCA refine mc
+# stack_bowls, offline program v29 (round 3: shared_perception_v2 multi-candidate SAM3 + DINOv2):
+# - Head perception: robo.detect_candidates (multi-mask SAM3 + exclude_robot + plane_z projection) paired with
+#   DINOv2 appearance prototype (robo.embed_regions) built from the 3 identical bowls at start to reject clutter
+#   and recover low-contrast/occluded bowls (e.g. rnd s2L1, s0L23, s1L8) without 1-view depth pull
+# - Recovery search(): skip 50-step arms_aside() when >=1 real loose bowl is already visible at home
+# - Wrist refine() & wrist_sweep(): add multi-candidate detect_candidates fallback (min_score=0.08, exclude_robot)
+#   when top-1 locate() misses (fixes rnd s2L1 replace_top & cluttered wrist views), plus D>=0.055 for model 1
+# - Kept ONLY zero-regression round-2 control cleanups: Model 9 gentle carry (seg=0.08), post-slip refine maxd=0.14
+#   + stale abort, 1-try side fallback after 4 zero-open misses, replace_top after wrist_sweep, inline ghost pop,
+#   ON_STACK guard, ray_plane y>-0.38 (kept exact v26 spot_free, measure_stack, DEEP_MIN_W=0.024, no seat())
+# stack_bowls, offline program v26 (round 1 ablation-cleaned):
+# - Removed noisy head-camera STK['P'] overwrites & re-anchoring in final_passes() (caused 17/19 regressions in v25c)
+# - Raised spot-move gate viol > 0 -> viol >= 2.2 so spot_free() fix doesn't add risky 3rd carries on mild violations
+# - Kept Model 9 original thick-rim threshold (0.0125) + Model 8 heavy 16cm threshold (0.0095 for D >= 0.148), DEEP_MAX_W=0.051
+# - Kept all proven v25c wins: spot_free table_z_ref/flat-plank, STK['top'] ceiling clamp, locked EST['boxD'], strict ray_plane (>TZ+0.080), final_passes no-early-exit, raised-bowl guard, post-slip EXTRA_DEP
+# stack_bowls, offline program v25 (round 1 local optimization):
+# - Fix spot_free() bare-table false positives (92.3% in baseline) via dynamic table_z_ref baseline + flat-plane check
+# - Fix Model 7 deep-side false abort (raise upright width guard 0.045 -> 0.056) & enable Model 8 deep-side switch (THICK_W 0.0125 -> 0.0095 for 0.148 <= D < BIG_D)
+# - Add contact-sensing ease-down in place_side() with model-aware release clearance
+# - Unclamp measure_stack() real stack shifts (0.012 -> 0.055), cap STK['top'] by remaining loose count, and update STK['P'] in final_passes()
+# - Guard against bogus 1-view depth pulls via ray_plane projection, lock clean EST['boxD'], trust unclipped circular wrist_box in refine()
+# - Fix final_passes() early exit when all 3 bowls are at stack (top tilted) so replace_top() actually runs
+# - Remember adaptive +4 mm pinch depth after a thin-rim lift slip & avoid 10x blind air-miss loops
 # stack_bowls, offline program v24 (round 10): v19 + the stack-top estimate never drops below one nest rise
 # (a 'roughly' wrist reading put it at the single rim and the third bowl was lowered into the stack), no steep side
 # release (its tilt estimate was bogus: 90 deg at pixel error 215-271), the seat press replaced by re-placing the top
@@ -83,10 +110,14 @@ S_REL_ABOVE = 0.063                    # carried rim top (if level) above the st
 DEEP_DEPTH = 0.024                     # deep side grasp (thick heavy rims)
 DEEP_WALL_IN = 0.011
 DEEP_MIN_W = 0.024                     # a deep side hold narrower than this is retried deeper
-THICK_W = 0.0125                       # near-pinch width that marks a thick heavy rim
+DEEP_MAX_W = 0.051                     # upright thick-wall deep hold reaches ~0.050 m; >0.051 = tipped/sideways
+THICK_W_ORIG = 0.0125                  # original thick-rim threshold for all D < BIG_D (incl. model 9)
+THICK_W = 0.0095                       # heavy 16 cm thick-rim threshold (models 7 & 8)
+THICK_MIN_D = 0.148                    # lower diameter bound for the 0.0095 heavy-16cm switch
 BIG_D = 0.170                          # box diameter that marks the big bowl model
 BIG_H = 0.069                          # rim height above the table that marks the big bowl model
 MODE = {'side': False, 'deep': False}
+EXTRA_DEP = {'dz': 0.0}                # adaptive pinch depth boost after a thin-rim lift/carry slip
 
 
 def f3(v):
@@ -217,13 +248,215 @@ def ray_plane(K, T, r, c, z0):
 PROMPTS = ['bowl', 'the bowl on the left', 'the bowl on the right', 'the bowl in the middle',
            'the leftmost bowl', 'the rightmost bowl', 'the bowl nearest to the robot',
            'the bowl farthest from the robot', 'a round bowl', 'the bowl closest to the camera', 'an empty bowl']
+MC_PROMPTS_HEAD = ['bowl', 'a round bowl', 'empty bowl']
+MC_PROMPTS_WRIST = ['bowl', 'a round bowl', 'empty bowl', 'round dish']
 EST = {'top': None, 'D': None}   # rim height and rim diameter of this layout's bowl model (all three alike)
+BOWL_PROTO = {'vec': None}       # L2-normalized DINOv2 prototype of this layout's bowl appearance on cam_head
 BUDGET = {'step': 0, 'limit': 795}
+
+
+def dino_embed(cam, bboxes):
+    if not bboxes or not hasattr(robo, 'embed_regions'):
+        return None
+    try:
+        embs = robo.embed_regions(cam, bboxes, pad_ratio=0.10, mode='bbox_cls')
+        embs = np.asarray(embs, dtype=np.float32)
+        if embs.ndim != 2 or embs.shape[0] != len(bboxes) or embs.shape[1] == 0:
+            return None
+        nrm = np.linalg.norm(embs, axis=1, keepdims=True)
+        nrm = np.where(nrm > 1e-6, nrm, 1.0)
+        return embs / nrm
+    except Exception as e:
+        say('embed exc', str(e)[:80])
+        return None
+
+
+def mc_detect_head(exp_mid_z, min_score=0.14):
+    if not hasattr(robo, 'detect_candidates'):
+        return []
+    try:
+        cands = robo.detect_candidates(
+            'cam_head',
+            prompts=MC_PROMPTS_HEAD,
+            plane_z=float(exp_mid_z),
+            min_score=float(min_score),
+            workspace_xy=[-0.54, 0.54, -0.38, 0.20],
+            geom_bounds={
+                'min_area_px': 220,
+                'max_area_px': 32000,
+                'min_length_m': 0.070,
+                'max_length_m': 0.25,
+                'min_width_m': 0.055,
+                'max_width_m': 0.24,
+                'max_aspect': 2.2,
+            },
+            exclude_robot=True,
+            robot_pad_px=4.0,
+            dedup_radius_m=0.060,
+            early_stop_on_hit=False,
+            max_candidates=10,
+            return_masks=False,
+        )
+    except Exception as e:
+        say('mc_head exc', str(e)[:80])
+        return []
+    exp_D = EST.get('boxD') or EST.get('D')
+    out = []
+    for c in cands:
+        xy = c.get('xy')
+        bb = c.get('bbox_xyxy')
+        if not xy or len(xy) < 2 or not bb or len(bb) < 4:
+            continue
+        D = max(float(c.get('length_m') or 0.0), float(c.get('width_m') or 0.0))
+        if exp_D is not None and not (exp_D * 0.52 <= D <= exp_D * 1.55):
+            continue
+        out.append(c)
+    return out
+
+
+def update_bowl_proto(bowls):
+    if BOWL_PROTO['vec'] is not None or not hasattr(robo, 'embed_regions'):
+        return
+    boxes = [b['head_bbox'] for b in bowls if b.get('head_bbox') is not None]
+    if not boxes:
+        return
+    embs = dino_embed('cam_head', boxes)
+    if embs is None or len(embs) == 0:
+        return
+    if len(embs) >= 3:
+        # Pick the tightest appearance cluster if >3 boxes somehow exist
+        vec = embs.mean(axis=0)
+    else:
+        vec = embs.mean(axis=0)
+    nrm = float(np.linalg.norm(vec))
+    if nrm > 1e-6:
+        BOWL_PROTO['vec'] = (vec / nrm).astype(np.float32)
+        sims = [round(float(e @ BOWL_PROTO['vec']), 3) for e in embs]
+        say('bowl proto built from', len(embs), 'boxes, sims=', sims)
+
+
+def _merge_mc_candidates(found, cands, exp_mid_z, tag, is_check=False):
+    if not cands:
+        return found
+    proto = BOWL_PROTO['vec']
+    embs = dino_embed('cam_head', [c['bbox_xyxy'] for c in cands])
+    sims = [float(embs[i] @ proto) if (embs is not None and proto is not None) else None for i in range(len(cands))]
+
+    # Match existing locate() detections to mc bboxes first (for clean DINOv2 prototype anchors)
+    anchor_idxs = []
+    unmatched = []
+    for i, c in enumerate(cands):
+        xy = np.array([float(c['xy'][0]), float(c['xy'][1]), float(exp_mid_z)], dtype=float)
+        rc = (int(round(float(c['rc'][0]))), int(round(float(c['rc'][1]))))
+        dup = None
+        for f in found:
+            xy_d = float(np.linalg.norm(f['xyz'][:2] - xy[:2]))
+            px_d = math.hypot(f['rc'][0] - rc[0], f['rc'][1] - rc[1])
+            if xy_d < 0.068 or (px_d < 20 and xy_d < 0.095):
+                dup = f
+                break
+        if dup is not None:
+            if dup.get('head_bbox') is None:
+                dup['head_bbox'] = [float(v) for v in c['bbox_xyxy'][:4]]
+            anchor_idxs.append(i)
+        else:
+            unmatched.append(i)
+
+    # At start, if we have anchors and embeddings, score unmatched candidates by appearance similarity to anchors
+    anchor_vec = None
+    if not is_check and proto is None and embs is not None and anchor_idxs:
+        av = embs[anchor_idxs].mean(axis=0)
+        an = float(np.linalg.norm(av))
+        if an > 1e-6:
+            anchor_vec = av / an
+    # If 0 anchors at start and >=3 mc candidates, pick best 3-clique by pairwise DINOv2 similarity
+    clique_keep = None
+    if not is_check and proto is None and not anchor_idxs and embs is not None and len(cands) > 3:
+        best_clq = None
+        nc = len(cands)
+        for i in range(nc):
+            for j in range(i + 1, nc):
+                for k in range(j + 1, nc):
+                    psim = float(embs[i] @ embs[j] + embs[i] @ embs[k] + embs[j] @ embs[k]) / 3.0
+                    sc3 = (float(cands[i]['score']) + float(cands[j]['score']) + float(cands[k]['score'])) / 3.0
+                    key = psim + 0.25 * sc3
+                    if best_clq is None or key > best_clq[0]:
+                        best_clq = (key, {i, j, k})
+        if best_clq is not None:
+            clique_keep = best_clq[1]
+
+    # Rank unmatched candidates
+    scored = []
+    for i in unmatched:
+        if clique_keep is not None and i not in clique_keep:
+            continue
+        c = cands[i]
+        sc = float(c.get('score') or 0.0)
+        sim = sims[i]
+        if sim is None and anchor_vec is not None and embs is not None:
+            sim = float(embs[i] @ anchor_vec)
+        if is_check:
+            if sim is not None:
+                if not ((sc >= 0.40 and sim >= 0.42) or (sc >= 0.14 and sim >= 0.56)):
+                    say('head mc skip clutter', tag, f3(c['xy']), 'sc=%.2f sim=%.2f' % (sc, sim))
+                    continue
+            elif sc < 0.25:
+                continue
+        else:
+            if sim is not None and sim < 0.44 and sc < 0.65:
+                say('head mc skip start', tag, f3(c['xy']), 'sc=%.2f sim=%.2f' % (sc, sim))
+                continue
+            if sim is None and sc < 0.22:
+                continue
+        rank_val = (sim if sim is not None else 0.5) + 0.5 * sc
+        scored.append((rank_val, i, sim))
+    scored.sort(reverse=True)
+
+    for _, i, sim in scored:
+        if len(found) >= 3:
+            break
+        c = cands[i]
+        xy = np.array([float(c['xy'][0]), float(c['xy'][1]), float(exp_mid_z)], dtype=float)
+        rc = (int(round(float(c['rc'][0]))), int(round(float(c['rc'][1]))))
+        D = max(float(c.get('length_m') or 0.0), float(c.get('width_m') or 0.0))
+        if any(float(np.linalg.norm(f['xyz'][:2] - xy[:2])) < 0.065 for f in found):
+            continue
+        # Drop low-score split-mask artifacts adjacent to a strong already-found bowl during recovery
+        if is_check and float(c.get('score') or 0.0) < 0.32 and any(
+            float(np.linalg.norm(f['xyz'][:2] - xy[:2])) < 0.095 and (f.get('score') or 0.0) >= 0.55 for f in found
+        ):
+            say('head mc skip split', tag, f3(xy), 'sc=%.2f' % float(c.get('score') or 0.0))
+            continue
+        b = dict(
+            xyz=xy, rc=rc, score=float(c.get('score') or 0.0),
+            head_top=None, head_D=D, head_views=1, head_note='mc',
+            prompt=c.get('prompt') or 'bowl', bad_z=False,
+            head_bbox=[float(v) for v in c['bbox_xyxy'][:4]], mc=True,
+        )
+        found.append(b)
+        say('head mc', len(found), tag, b['prompt'], f3(b['xyz']),
+            'D=%.3f sc=%.2f sim=%s rc=%s' % (D, b['score'], ('%.2f' % sim) if sim is not None else '-', b['rc']))
+    return found
 
 
 def find_bowls_head(found=None, tag='home'):
     found = [] if found is None else found
-    for p in PROMPTS:
+    K_head, T_head = None, None
+    exp_top = EST['top'] if EST['top'] is not None else (TZ + 0.06)
+    exp_mid_z = TZ + 0.5 * (exp_top - TZ)
+    is_check = tag.startswith('check')
+    has_mc = hasattr(robo, 'detect_candidates')
+
+    # During recovery checks with shared_perception_v2, run multi-candidate SAM3 + DINOv2 first (fast & high recall)
+    if is_check and has_mc:
+        cands = mc_detect_head(exp_mid_z, min_score=0.14)
+        found = _merge_mc_candidates(found, cands, exp_mid_z, tag, is_check=True)
+        if len(found) >= 1:
+            return found
+
+    # Standard locate() pass (at start: gives clean 2-view EST['top'] & EST['D'] for classify(); at check: fallback if mc=0)
+    plist = PROMPTS[:6] if has_mc else PROMPTS
+    for p in plist:
         if len(found) >= 3:
             break
         try:
@@ -236,21 +469,43 @@ def find_bowls_head(found=None, tag='home'):
         D = max(s.length_m or 0.0, s.width_m or 0.0)
         if not (0.07 <= D <= 0.26):
             continue
-        b = dict(xyz=np.array(s.center_xyz, dtype=float), rc=s.centroid, score=s.score or 0.0,
-                 head_top=s.top_z, head_D=D, head_views=s.views, head_note=s.note, prompt=p)
+        xyz = np.array(s.center_xyz, dtype=float)
+        bad_z = (xyz[2] > TZ + 0.080 or xyz[2] < TZ + 0.005)
+        if bad_z:
+            # Guard against 1-view/bogus depth pulling xy 10-15 cm toward the head camera along the ray
+            try:
+                if K_head is None:
+                    K_head, T_head = cam_meta('cam_head')
+                proj = ray_plane(K_head, T_head, s.centroid[0], s.centroid[1], exp_mid_z)
+                if abs(proj[0]) < 0.58 and -0.38 < proj[1] < 0.22:
+                    say('head ray_plane fix', tag, p, f3(xyz), '->', f3(proj), 'v=%d top=%.3f' % (s.views or 0, s.top_z or 0))
+                    xyz = np.array([proj[0], proj[1], exp_mid_z], dtype=float)
+            except Exception:
+                pass
+        b = dict(xyz=xyz, rc=s.centroid, score=s.score or 0.0,
+                 head_top=s.top_z, head_D=D, head_views=s.views, head_note=s.note, prompt=p, bad_z=bad_z)
         dup = None
         for f in found:
-            if (math.hypot(f['rc'][0] - b['rc'][0], f['rc'][1] - b['rc'][1]) < 22
-                    or np.linalg.norm(f['xyz'][:2] - b['xyz'][:2]) < 0.07):
+            xy_d = float(np.linalg.norm(f['xyz'][:2] - b['xyz'][:2]))
+            px_d = math.hypot(f['rc'][0] - b['rc'][0], f['rc'][1] - b['rc'][1])
+            if xy_d < 0.068 or (px_d < 18 and xy_d < 0.095):
                 dup = f
                 break
         if dup is not None:
-            if (b['head_views'], b['score']) > (dup['head_views'], dup['score']) and not dup.get('refined'):
+            # Never let a rough/bogus-z reading overwrite a clean reading
+            b_clean = (not b['bad_z']) and (b.get('head_views', 1) >= 2) and not (b.get('head_note') or '')
+            d_clean = (not dup.get('bad_z')) and (dup.get('head_views', 1) >= 2) and not (dup.get('head_note') or '')
+            if (b_clean, b['head_views'], b['score']) > (d_clean, dup['head_views'], dup['score']) and not dup.get('refined'):
                 dup.update(b)
             continue
         found.append(b)
         say('head bowl', len(found), tag, p, f3(b['xyz']), 'D=%.3f top=%.3f v=%d sc=%.2f rc=%s note=%s' %
             (D, s.top_z or 0, s.views, b['score'], b['rc'], (s.note or '')[:30]))
+
+    # At start, fuse multi-candidate SAM3 + DINOv2 to fill any missed bowls and capture tight head bboxes for BOWL_PROTO
+    if not is_check and has_mc:
+        cands = mc_detect_head(exp_mid_z, min_score=0.14)
+        found = _merge_mc_candidates(found, cands, exp_mid_z, tag, is_check=False)
     return found
 
 
@@ -286,10 +541,13 @@ def eff_top(b):
 
 
 def eff_D(b):
+    if EST.get('boxD') is not None:
+        # All 3 bowls share the same model; ignore inflated recovery box_D from touching/tilted bowls
+        if b.get('box_D') is not None and abs(b['box_D'] - EST['boxD']) <= 0.008:
+            return b['box_D']
+        return EST['boxD']
     if b.get('box_D') is not None:
         return b['box_D']
-    if EST.get('boxD') is not None:
-        return EST['boxD']
     if EST['D'] is not None:
         return EST['D']
     if b.get('wrist_D') is not None:
@@ -340,14 +598,17 @@ def wrist_box(arm, prompt, z_rim, ref_xy):
     cut_b = row0 < 3 or row1 > 476
     ctr = 0.25 * (pl + pr + pt + pb)
     D = None
-    if not cut_a and 0.09 <= Da <= 0.21:
+    clean_circle = (not cut_a) and (not cut_b) and (0.09 <= Da <= 0.21) and (0.09 <= Db <= 0.21) and (abs(Da - Db) < 0.014)
+    if clean_circle:
+        D = 0.5 * (Da + Db)
+    elif not cut_a and 0.09 <= Da <= 0.21:
         D = Da
     elif not cut_b and 0.09 <= Db <= 0.21:
         D = Db
     say('wrist box', arm, 'Da=%.3f Db=%.3f cut %s %s ctr %s ref %s' % (Da, Db, cut_a, cut_b, f3(ctr[:2]), f3(ref_xy)))
     if D is None:
         return None
-    return D, ctr
+    return D, ctr, clean_circle
 
 
 def refine(b, arm, tag, maxd=0.07, z_rim=None):
@@ -372,7 +633,7 @@ def refine(b, arm, tag, maxd=0.07, z_rim=None):
         D = max(s.length_m or 0, s.width_m or 0)
         say('refine', tag, pr, f3(s.center_xyz), 'd=%.3f D=%.3f top=%.3f v=%d sc=%.2f note=%s' %
             (d, D, s.top_z or 0, s.views, s.score or 0, (s.note or '')[:40]))
-        if d < maxd and 0.07 <= D <= 0.26:
+        if d < maxd and 0.055 <= D <= 0.26:
             b['xyz'] = np.array(s.center_xyz, dtype=float)
             if s.top_z is not None:
                 b['wrist_top'] = s.top_z
@@ -382,10 +643,76 @@ def refine(b, arm, tag, maxd=0.07, z_rim=None):
             zr = z_rim if z_rim is not None else eff_top(b)
             wb = wrist_box(arm, pr, zr, b['xyz'][:2])
             if wb is not None:
-                Dbx, ctr = wb
-                if float(np.linalg.norm(ctr[:2] - b['xyz'][:2])) < 0.015:
+                Dbx, ctr, clean_circle = wb
+                b['box_clean'] = clean_circle
+                cd = float(np.linalg.norm(ctr[:2] - b['xyz'][:2]))
+                exp_D = EST.get('boxD') or EST.get('D')
+                d_ok = (exp_D is None) or (abs(Dbx - exp_D) < 0.015)
+                if cd < 0.015:
                     b['box_D'] = Dbx
                     b['xyz'][:2] = 0.5 * (b['xyz'][:2] + ctr[:2])
+                    if clean_circle and EST.get('boxD') is None and not tag.startswith('fix'):
+                        EST['boxD'] = Dbx
+                elif clean_circle and d_ok and cd < 0.045:
+                    # Trust unclipped circular wrist box over a biased multi-view/rough locate reading
+                    b['box_D'] = Dbx
+                    b['xyz'][:2] = ctr[:2]
+                    say('refine', tag, 'using clean wrist_box ctr', f3(ctr[:2]), 'over locate (diff=%.3f)' % cd)
+                    if EST.get('boxD') is None and not tag.startswith('fix'):
+                        EST['boxD'] = Dbx
+            return True
+    # Multi-candidate wrist fallback when top-1 locate() misses (require >=0.32 for ghost checks so bogus masks don't confirm ghosts)
+    if hasattr(robo, 'detect_candidates'):
+        zr = z_rim if z_rim is not None else eff_top(b)
+        mc_min_sc = 0.32 if tag.startswith('ghost') else 0.08
+        try:
+            cands = robo.detect_candidates(
+                WRIST[arm],
+                prompts=MC_PROMPTS_WRIST,
+                plane_z=float(zr),
+                min_score=mc_min_sc,
+                geom_bounds={
+                    'min_area_px': 500, 'max_area_px': 220000,
+                    'min_length_m': 0.055, 'max_length_m': 0.25,
+                    'min_width_m': 0.045, 'max_width_m': 0.24,
+                    'max_aspect': 2.1,
+                },
+                exclude_robot=True,
+                robot_pad_px=4.0,
+                dedup_radius_m=0.04,
+                early_stop_on_hit=False,
+                max_candidates=6,
+                return_masks=False,
+            )
+        except Exception as e:
+            say('refine mc exc', str(e)[:80])
+            cands = []
+        exp_D = EST.get('boxD') or EST.get('D')
+        best_c = None
+        for c in cands:
+            xy = c.get('xy')
+            if not xy or len(xy) < 2:
+                continue
+            d = float(np.linalg.norm(np.array(xy[:2], dtype=float) - b['xyz'][:2]))
+            if d >= maxd:
+                continue
+            L, W = float(c.get('length_m') or 0.0), float(c.get('width_m') or 0.0)
+            Dm = max(L, W)
+            d_pen = abs(Dm - exp_D) if exp_D is not None else 0.0
+            key = (d + 0.5 * d_pen - 0.03 * float(c.get('score') or 0.0), d)
+            if best_c is None or key < best_c[0]:
+                best_c = (key, c, d, L, W)
+        if best_c is not None:
+            _, c, d, L, W = best_c
+            b['xyz'] = np.array([float(c['xy'][0]), float(c['xy'][1]), float(b['xyz'][2])], dtype=float)
+            b['wrist_clean'] = False
+            b['wrist_D'] = max(L, W)
+            b['refined'] = True
+            clean_c = (0.09 <= L <= 0.21) and (0.09 <= W <= 0.21) and (abs(L - W) < 0.018)
+            b['box_clean'] = clean_c
+            if clean_c and EST.get('boxD') is None and not tag.startswith('fix'):
+                b['box_D'] = 0.5 * (L + W)
+            say('refine mc', tag, c.get('prompt'), f3(b['xyz']), 'd=%.3f L=%.3f W=%.3f sc=%.2f' % (d, L, W, float(c.get('score') or 0.0)))
             return True
     return False
 
@@ -476,13 +803,43 @@ def head_project(K, T, p):
 
 
 SPOT_OK = {}
+TABLE_Z_REF = {'z': None}
 
 
-def spot_free(S, D):
+def get_table_z_ref(bowls=()):
+    """Calibrate bare-table z returned by head back_project (on wooden tables SAM3 segments the table as a flat
+    region at z~0.783-0.803, causing 92% false-occupied rejections against fixed TZ+0.017)."""
+    if TABLE_Z_REF['z'] is not None:
+        return TABLE_Z_REF['z']
+    K, T = cam_meta('cam_head')
+    probes = [(0.0, -0.05), (0.0, -0.10), (-0.04, -0.07), (0.04, -0.07), (0.0, -0.28), (-0.06, -0.28), (0.06, -0.28)]
+    zs = []
+    for (x, y) in probes:
+        if any(math.hypot(b['xyz'][0] - x, b['xyz'][1] - y) < 0.11 for b in bowls):
+            continue
+        rc = head_project(K, T, [x, y, TZ])
+        if not (0 <= rc[0] < 480 and 0 <= rc[1] < 640):
+            continue
+        try:
+            sp = robo.back_project(rc[0], rc[1], 'cam_head')
+        except Exception:
+            continue
+        if sp.surface == 'table':
+            zs.append(TZ)
+        elif sp.surface == 'object' and TZ - 0.005 <= sp.xyz[2] <= TZ + 0.045:
+            zs.append(float(sp.xyz[2]))
+    z_ref = float(min(zs)) if zs else TZ
+    TABLE_Z_REF['z'] = z_ref
+    say('table_z_ref:', '%.4f' % z_ref, 'from', len(zs), 'probes')
+    return z_ref
+
+
+def spot_free(S, D, bowls=()):
     """No clutter where a bowl would stand at spot S: the head camera's back_project around it shows the table."""
     key = (round(S[0], 3), round(S[1], 3))
     if key in SPOT_OK:
         return SPOT_OK[key]
+    z_ref = get_table_z_ref(bowls)
     K, T = cam_meta('cam_head')
     pts = [(S[0], S[1])]
     for r, n in ((0.035, 6), (0.065, 8)):
@@ -490,19 +847,24 @@ def spot_free(S, D):
             a = 2 * math.pi * i / n
             pts.append((S[0] + r * math.cos(a), S[1] + r * math.sin(a)))
     bad = []
+    obj_zs = []
     for (x, y) in pts:
         rc = head_project(K, T, [x, y, TZ])
         if not (0 <= rc[0] < 480 and 0 <= rc[1] < 640):
             continue
         try:
             sp = robo.back_project(rc[0], rc[1], 'cam_head')
-        except Exception as e:
+        except Exception:
             continue
-        if sp.surface == 'object' and sp.xyz[2] > TZ + 0.017:
-            bad.append(f3(sp.xyz))
-    ok = len(bad) < 2
+        if sp.surface == 'object':
+            obj_zs.append(float(sp.xyz[2]))
+            if sp.xyz[2] > z_ref + 0.017:
+                bad.append(f3(sp.xyz))
+    # Uniform constant-z plane across the sampled disc (e.g. a bare wooden plank segmented by SAM3) is flat table
+    flat_table = (len(obj_zs) >= 4 and (max(obj_zs) - min(obj_zs)) < 0.002 and max(obj_zs) <= TZ + 0.042)
+    ok = flat_table or (len(bad) < 2)
     SPOT_OK[key] = ok
-    say('spot', key, 'free' if ok else 'occupied: %s' % ' '.join(bad[:4]))
+    say('spot', key, ('free (flat)' if flat_table and len(bad) >= 2 else 'free') if ok else 'occupied: %s' % ' '.join(bad[:4]))
     return ok
 
 
@@ -558,7 +920,7 @@ def left_budget():
     return BUDGET['limit'] - BUDGET['step']
 
 
-def pick_side(b, arm, tag, deep=False):
+def pick_side(b, arm, tag, deep=False, max_tries=None):
     """v4's side-rim grasp: pitch 60 heading +y, roll 0, fingers close along x across the +-x side wall.
     deep: 2.4 cm below the rim, 1.1 cm inside the edge, retried deeper while the hold is narrower than 2.4 cm."""
     s = SIDE[arm]
@@ -568,6 +930,8 @@ def pick_side(b, arm, tag, deep=False):
     else:
         tries = [(0.0, 0.0), (-0.012, 0.0), (0.012, 0.0), (0.0, 0.006)]
         depth0, wall_in = S_DEPTH, S_WALL_IN
+    if max_tries is not None:
+        tries = tries[:max_tries]
     k = 0
     while k < len(tries):
         dr, dz = tries[k]
@@ -589,12 +953,12 @@ def pick_side(b, arm, tag, deep=False):
         note_budget(g)
         say('pick', tag, 'side%s try' % ('-deep' if deep else ''), k, 'G', f3(G), 'holding', g.holding,
             'width', g.width_m, 'open %.3f' % g.opening, 'D %.3f' % D)
-        if deep and g.holding and g.width_m is not None and g.width_m > 0.045:
+        if deep and g.holding and g.width_m is not None and g.width_m > DEEP_MAX_W:
             say('pick', tag, 'deep hold %.3f wide: the bowl is not upright, giving up the deep grasp' % g.width_m)
             grip(arm, OPEN)
             mv(arm, G + [0, 0, 0.05], OPEN, 'line', tag + ':s-retreat', roll=0.0)
             return None
-        ok_w = g.holding and g.width_m is not None and 0.004 <= g.width_m <= 0.050
+        ok_w = g.holding and g.width_m is not None and 0.004 <= g.width_m <= (DEEP_MAX_W + 0.002)
         if ok_w and deep and g.width_m < DEEP_MIN_W and k < 2:
             say('pick', tag, 'deep hold too narrow: deeper')
             grip(arm, OPEN)
@@ -614,7 +978,11 @@ def pick_side(b, arm, tag, deep=False):
             say('pick', tag, 'side lost after lift1')
             grip(arm, OPEN)
             mv(arm, np.array(arm_st(arm).tcp_pos) + [0, 0, 0.04], OPEN, 'line', tag + ':s-retreat', roll=0.0)
-            refine(b, arm, tag + ':re')
+            ok_re = refine(b, arm, tag + ':re', maxd=0.14)
+            if not ok_re:
+                b['lost_xy'] = True
+                say('pick', tag, 'post-slip refine missed: aborting stale retries')
+                return None
             k = 3 if k < 3 else k + 1
             continue
         grip(arm, OPEN)
@@ -644,12 +1012,15 @@ def pick(b, arm, tag, switch=False):
     ai = 0
     if any(math.hypot(b['xyz'][0] - q[0], b['xyz'][1] - q[1]) < 0.04 for q in NEAR_FAIL):
         ai = 1
-    k, total, misses, deeper_done = 0, 0, 0, False
+    k, total, misses, zero_misses, deeper_done = 0, 0, 0, 0, False
+    b['zero_air_miss'] = False
     while total < 6 and ai < len(azs) and k < len(tries):
         total += 1
         u = azs[ai]
         yaw = yaw_of(-u)
         dr, dz = tries[k]
+        if EXTRA_DEP['dz'] > 0 and dz < EXTRA_DEP['dz']:
+            dz = EXTRA_DEP['dz']
         if deeper_done and dz < 0.004:
             dz = 0.005
         top, D = eff_top(b), eff_D(b)
@@ -683,7 +1054,9 @@ def pick(b, arm, tag, switch=False):
         st = arm_st(arm)
         say('pick', tag, 'try', total, 'az', ai, 'G', f3(G), 'holding', g.holding, 'width', g.width_m,
             'open %.3f' % g.opening, 'pyr %.0f %.0f %.0f' % (st.pitch, st.yaw, st.roll), 'D %.3f' % D)
-        if (switch and g.holding and g.width_m is not None and g.width_m >= THICK_W and D < BIG_D):
+        is_thick = (g.holding and g.width_m is not None and D < BIG_D
+                    and (g.width_m >= THICK_W_ORIG or (D >= THICK_MIN_D and g.width_m >= THICK_W)))
+        if switch and is_thick:
             say('pick', tag, 'thick rim (%.4f): switching to the deep side grasp' % g.width_m)
             grip(arm, OPEN, PRE_OPEN)
             mv(arm, G + [u[0] * APPROACH_OUT, u[1] * APPROACH_OUT, 0.003], KEEP, 'line', tag + ':out', keep=True)
@@ -703,8 +1076,10 @@ def pick(b, arm, tag, switch=False):
             say('pick', tag, 'after lift1 opening %.3f' % op)
             if op > HOLD_MIN:
                 off = np.array([u[0], u[1], 0.0]) * (D / 2 - 0.0055)
-                return dict(mode='near', G=G, off=off, u=u, top=top, H=H, dep=dep, D=D)
+                return dict(mode='near', G=G, off=off, u=u, top=top, H=H, dep=dep, D=D, w=g.width_m)
             say('pick', tag, 'lost after lift1')
+            if g.width_m < 0.006:
+                EXTRA_DEP['dz'] = max(EXTRA_DEP['dz'], 0.004)
             mv(arm, np.array(arm_st(arm).tcp_pos) + [0, 0, 0.04], CLOSE, 'line', tag + ':retreat', keep=True)
             grip(arm, OPEN, PRE_OPEN)
             refine(b, arm, tag + ':re')
@@ -714,14 +1089,24 @@ def pick(b, arm, tag, switch=False):
         mv(arm, G + [u[0] * APPROACH_OUT, u[1] * APPROACH_OUT, 0.005], CLOSE, 'line', tag + ':out', keep=True)
         mv(arm, G + [u[0] * APPROACH_OUT, u[1] * APPROACH_OUT, 0.05], CLOSE, 'line', tag + ':retreat', keep=True)
         misses += 1
+        if (g.opening or 0.0) <= 0.002:
+            zero_misses += 1
         k += 1
         if misses == 2:
-            # the bowl may have been pushed: measure it again, then try the other azimuth
+            # the bowl may have been pushed (or had a noisy raised-bowl top_override): re-measure, then try other azimuth
+            if not tag.startswith('fixtop') and b.get('top_override') is not None:
+                b['top_override'] = None
+                say('pick', tag, 'cleared raised top_override after 2 misses')
             grip(arm, OPEN)
             refine(b, arm, tag + ':rm')
             if ai == 0:
                 NEAR_FAIL.append(b['xyz'][:2].copy())
             ai, k = ai + 1, 0
+        elif misses >= 4:
+            if zero_misses >= 4:
+                b['zero_air_miss'] = True
+            say('pick', tag, '4 consecutive air misses: aborting blind retries')
+            break
     return None
 
 
@@ -912,9 +1297,10 @@ def place(arm, held, P, stack_top, zc, tag, on_table=False):
     gx = P[0] + off[0]
     gy = P[1] + off[1]
     Gp = np.array([gx, gy, zc])
-    m = mv_seg(arm, Gp, CLOSE, 'line', tag + ':carry', keep=True)
+    c_seg = 0.08 if (held.get('w') or 0.0) >= 0.0095 else 0.24
+    m = mv_seg(arm, Gp, CLOSE, 'line', tag + ':carry', seg=c_seg, keep=True)
     if m is None or m.ik_error:
-        m = mv_seg(arm, Gp, CLOSE, 'auto', tag + ':carry-auto', keep=True)
+        m = mv_seg(arm, Gp, CLOSE, 'auto', tag + ':carry-auto', seg=c_seg, keep=True)
     op = arm_st(arm).gripper
     if op < HOLD_MIN:
         say('place', tag, 'bowl lost during the carry (opening %.3f)' % op)
@@ -956,20 +1342,29 @@ def place(arm, held, P, stack_top, zc, tag, on_table=False):
 def transfer(b, arm, P, stack_top, others_tops, tag, on_table=False):
     if not b.get('refined'):
         refine(b, arm, tag)
-    if (tag.startswith('fix') and b.get('top_override') is None and b.get('wrist_top') is not None
-            and b.get('wrist_clean') and not on_table):
-        # round 10: a loose bowl found in a final pass may rest raised on the stack or on another bowl: grasp at its rim
+    if tag.startswith('fix') and not tag.startswith('fixtop') and not on_table and P is not None:
+        dp = float(np.linalg.norm(b['xyz'][:2] - np.array(P[:2])))
+        if dp < 0.055:
+            say('transfer', tag, 'refined onto stack P (d=%.3f): skipping' % dp)
+            go_home(arm)
+            return 'ON_STACK'
+    if (tag.startswith('fix') and not tag.startswith('fixtop') and b.get('top_override') is None
+            and b.get('wrist_top') is not None and b.get('wrist_clean') and not on_table):
+        # Only allow raised-bowl override when the bowl is actually adjacent to the stack (never on a distant table bowl)
+        near_stk = (P is not None and float(np.linalg.norm(b['xyz'][:2] - np.array(P[:2]))) < eff_D(b) + 0.04)
         tw = b['wrist_top'] - WRIST_TOP_BIAS
-        if tw > eff_top(b) + 0.012:
-            b['top_override'] = min(tw, eff_top(b) + 0.06)
+        if near_stk and tw > eff_top(b) + 0.012:
+            b['top_override'] = min(tw, eff_top(b) + 0.035)
             say('raised bowl', tag, 'rim %.3f (single %.3f)' % (b['top_override'], EST['top'] or 0))
     H = eff_top(b) - TZ
     tops = ([stack_top] if stack_top is not None else []) + others_tops + [TZ + H]
     held = None
     PICK['contact'] = False
+    b['lost_xy'] = False
+    b['zero_air_miss'] = False
     if MODE['side'] or MODE['deep']:
         held = pick_side(b, arm, tag, deep=not MODE['side'])
-        if held is None and not MODE['side']:
+        if held is None and not MODE['side'] and not b.get('lost_xy'):
             held = pick(b, arm, tag + 'n', switch=False)
     elif eff_D(b) >= VT_D:
         held = pick_vtilt(b, arm, tag + 'v')
@@ -977,17 +1372,17 @@ def transfer(b, arm, P, stack_top, others_tops, tag, on_table=False):
             held = pick(b, arm, tag, switch=False)
             if held is None:
                 say('near pinch failed: trying the side-rim grasp')
-                held = pick_side(b, arm, tag + 's', deep=False)
+                held = pick_side(b, arm, tag + 's', deep=False, max_tries=(1 if b.get('zero_air_miss') else None))
     else:
         held = pick(b, arm, tag, switch=not tag.startswith('fix'))
         if held == 'THICK':
             MODE['deep'] = True
             held = pick_side(b, arm, tag + 'd', deep=True)
-            if held is None:
+            if held is None and not b.get('lost_xy'):
                 held = pick(b, arm, tag + 'n', switch=False)
         elif held is None:
             say('near pinch failed: trying the side-rim grasp')
-            held = pick_side(b, arm, tag + 's', deep=False)
+            held = pick_side(b, arm, tag + 's', deep=False, max_tries=(1 if b.get('zero_air_miss') else None))
     if held is not None:
         if held['mode'] == 'side':
             zc = carry_z(tops, held['H'], held['dep'], held['D'], True)
@@ -1002,6 +1397,8 @@ def transfer(b, arm, P, stack_top, others_tops, tag, on_table=False):
     # round 10: no tilt estimate / steep release (the estimate was bogus and let bowls go 11-14 cm high)
     if arm_st(arm).gripper < HOLD_MIN:
         say('dropped during lift', tag)
+        if held.get('mode') == 'near' and (held.get('w') or 1.0) < 0.006:
+            EXTRA_DEP['dz'] = max(EXTRA_DEP['dz'], 0.004)
         grip(arm, OPEN)
         go_home(arm)
         return False
@@ -1050,20 +1447,23 @@ def relay(b, P, stack_top, others, tag, v_direct, avoid=()):
     return None
 
 
-def measure_stack(P, arm, stack_top, tag):
+def measure_stack(P, arm, stack_top, tag, max_shift=0.022):
     sb = dict(xyz=np.array(P, dtype=float), top_override=stack_top + NEST)
     ok = refine(sb, arm, tag, maxd=0.06, z_rim=stack_top + NEST)
     newP, newtop = np.array(P, dtype=float), stack_top + NEST
+    single_top = EST['top'] if EST['top'] is not None else (TZ + 0.06)
     if ok:
         newP = sb['xyz'].copy()
         sh = newP[:2] - np.array(P, dtype=float)[:2]
         n = float(np.linalg.norm(sh))
-        if n > 0.012:
-            newP[:2] = np.array(P, dtype=float)[:2] + sh * (0.012 / n)
-            say('stack', tag, 'shift %.3f bounded to 0.012' % n)
+        lim = max_shift if sb.get('box_clean') else 0.015
+        if n > lim:
+            newP[:2] = np.array(P, dtype=float)[:2] + sh * (lim / n)
+            say('stack', tag, 'shift %.3f bounded to %.3f' % (n, lim))
         wt = sb.get('wrist_top')
         if wt is not None and stack_top - 0.004 < wt - WRIST_TOP_BIAS < stack_top + 0.04:
             newtop = max(stack_top + NEST, wt - WRIST_TOP_BIAS)     # round 10: never below one nest rise
+    newtop = min(newtop, single_top + 0.036)
     say('stack', tag, f3(newP), 'top %.3f' % newtop)
     return newP, newtop
 
@@ -1071,12 +1471,21 @@ def measure_stack(P, arm, stack_top, tag):
 # ------------------------------------------------------------------ main
 def search(known, tag):
     bowls = find_bowls_head([dict(b) for b in known], tag + '-home')
-    if len(bowls) < 3:
+    is_check = tag.startswith('check')
+    need_aside = len(bowls) < 3
+    if is_check and STK['P'] is not None:
+        # During recovery checks, skip 50-step arms_aside() whenever a real loose bowl is already visible
+        has_loose = any(np.linalg.norm(b['xyz'][:2] - STK['P'][:2]) > 0.07 for b in bowls)
+        if has_loose:
+            need_aside = False
+    if need_aside:
         say('only', len(bowls), 'bowls with the arms home: raising both arms out of view')
         arms_aside()
         bowls = find_bowls_head(bowls, tag + '-aside')
         go_home(L)
         go_home(R)
+    if tag == 'start':
+        update_bowl_proto(bowls)
     return bowls
 
 
@@ -1093,11 +1502,11 @@ def run():
     say('plan: base', ib, f3(bowls[ib]['xyz']), 'viol %.2f cost %.2f' % (viol, cost), 'jobs', jobs,
         'top %.3f D %.3f' % (eff_top(bowls[ib]), eff_D(bowls[ib])))
     q = None
-    if viol > 0 and len(bowls) >= 2:
+    if viol >= 2.2 and len(bowls) >= 2:
         banned = []
         for _ in range(len(SPOTS)):
             q = plan_spot(bowls, banned)
-            if q is None or q[0][0] >= viol or spot_free(q[1], eff_D(bowls[0])):
+            if q is None or q[0][0] >= viol or spot_free(q[1], eff_D(bowls[0]), bowls):
                 break
             banned.append(q[1])
             q = None
@@ -1190,6 +1599,8 @@ SWEEP = {L: [(-0.22, -0.20), (-0.22, -0.02), (-0.40, -0.10), (-0.06, -0.04)],
 def wrist_sweep(P):
     """The stack holds fewer than three bowls and the head camera finds no other: look down on the table with the
     wrist cameras (clutter and textured tables hide a bowl from the head prompts)."""
+    exp_top = EST['top'] if EST['top'] is not None else (TZ + 0.06)
+    exp_mid_z = TZ + 0.5 * (exp_top - TZ)
     for arm in (L, R):
         for (x, y) in SWEEP[arm]:
             if math.hypot(x - P[0], y - P[1]) < 0.10:
@@ -1198,6 +1609,36 @@ def wrist_sweep(P):
             m = mv_seg(arm, p, OPEN, 'auto', 'sweep', roll=0.0)
             if m is None or m.ik_error or m.dist_to_target_m > 0.05:
                 continue
+            if hasattr(robo, 'detect_candidates'):
+                try:
+                    cands = robo.detect_candidates(
+                        WRIST[arm],
+                        prompts=['bowl', 'a round bowl'],
+                        plane_z=float(exp_mid_z),
+                        min_score=0.14,
+                        workspace_xy=[-0.55, 0.55, -0.35, 0.16],
+                        geom_bounds={
+                            'min_area_px': 500, 'max_area_px': 220000,
+                            'min_length_m': 0.075, 'max_length_m': 0.26,
+                            'min_width_m': 0.060, 'max_width_m': 0.25,
+                            'max_aspect': 2.1,
+                        },
+                        exclude_robot=True, robot_pad_px=4.0,
+                        dedup_radius_m=0.05, early_stop_on_hit=False,
+                        max_candidates=6, return_masks=False,
+                    )
+                except Exception:
+                    cands = []
+                for c in cands:
+                    xy = c.get('xy')
+                    if not xy or len(xy) < 2:
+                        continue
+                    cx, cy = float(xy[0]), float(xy[1])
+                    D = max(float(c.get('length_m') or 0.0), float(c.get('width_m') or 0.0))
+                    say('sweep mc', arm, (x, y), c.get('prompt'), f3([cx, cy, exp_mid_z]), 'D=%.3f sc=%.2f' % (D, float(c.get('score') or 0.0)))
+                    if np.linalg.norm(np.array([cx, cy]) - np.array(P[:2])) > 0.085:
+                        go_home(arm)
+                        return dict(xyz=np.array([cx, cy, exp_mid_z], dtype=float))
             for pr in ('bowl', 'a round bowl'):
                 try:
                     s = robo.locate(pr, WRIST[arm])
@@ -1250,7 +1691,7 @@ def replace_top(P, rnd):
     lower_top = STK['top'] - NEST
     b = dict(xyz=np.array(P, dtype=float), fix=True)
     arm, v = choose_arm(b, P, lower_top)
-    ok = refine(b, arm, 'top%d' % rnd, maxd=0.06, z_rim=STK['top'])
+    ok = refine(b, arm, 'top%d' % rnd, maxd=0.08, z_rim=STK['top'])
     if not ok:
         say('replace top', rnd, 'no top bowl seen at the stack')
         go_home(arm)
@@ -1266,6 +1707,7 @@ def replace_top(P, rnd):
 
 def final_passes():
     """Home both; if the episode is still running, look for bowls away from the stack and stack them."""
+    single_top = EST['top'] if EST['top'] is not None else (TZ + 0.06)
     for rnd in range(6):
         grip(L, OPEN)
         g = grip(R, OPEN)
@@ -1275,28 +1717,42 @@ def final_passes():
         if h.truncated or left_budget() < 130:
             return
         found = search([], 'check%d' % rnd)
-        if not found:
-            return
         P = STK['P']
-        if P is None:
+        if not found:
+            if P is None:
+                return
+            loose = []
+        elif P is None:
             # no stack yet: plan afresh on what is seen
             if len(found) < 2:
                 return
             (viol, cost), ib, jobs = plan(found)
             P = found[ib]['xyz'].copy()
-            STK['P'], STK['top'] = P, eff_top(found[ib])
+            STK['P'], STK['top'], STK['n'] = P, eff_top(found[ib]), 1
             loose = [found[j] for j, _ in jobs]
         else:
             loose = [b for b in found if np.linalg.norm(b['xyz'][:2] - P[:2]) > 0.07]
+        # Reconcile stack height/count against observed real (non-ghost) loose bowls so STK['top'] never drifts sky-high
+        real_loose_n = len(loose)
+        if P is not None:
+            if real_loose_n >= 2:
+                STK['n'] = 1
+                STK['top'] = single_top
+            elif real_loose_n == 1:
+                STK['n'] = min(max(STK.get('n', 1), 1), 2)
+                STK['top'] = min(STK['top'], single_top + NEST + 0.012)
+            else:
+                STK['top'] = min(STK['top'], single_top + 2 * NEST + 0.012)
         # loose bowls seen in an earlier check but not now (clutter and textured tables hide them from SAM3)
         for q in list(SEEN):
             if (np.linalg.norm(q[:2] - P[:2]) > 0.09
                     and all(np.linalg.norm(q[:2] - f['xyz'][:2]) > 0.07 for f in found)):
                 loose.append(dict(xyz=q.copy(), ghost=True))
         SEEN[:] = [o['xyz'].copy() for o in loose]
-        say('check', rnd, 'found', len(found), 'loose', [f3(b['xyz']) + ('?' if b.get('ghost') else '') for b in loose])
-        if not loose and STK.get('n', 0) >= 3 and REPL['n'] < 2 and left_budget() > 170:
-            # round 10: every bowl was stacked and the episode goes on: re-place the top bowl (the seat press never helped)
+        say('check', rnd, 'found', len(found), 'stk_top=%.3f' % (STK['top'] or 0),
+            'loose', [f3(b['xyz']) + ('?' if b.get('ghost') else '') for b in loose])
+        if not loose and STK.get('n', 0) >= 3 and REPL['n'] < 2 and left_budget() > 150:
+            # round 10: every bowl was stacked and the episode goes on: re-place the top bowl
             try:
                 replace_top(P, rnd)
             except Exception as e:
@@ -1308,41 +1764,73 @@ def final_passes():
             wb = wrist_sweep(P)
             if wb is not None:
                 loose = [wb]
-        if not loose:
-            return
         if len(loose) > 1:
-            # round 10: take the loose bowl the arms reach best first (an unreachable one wasted the rest of a budget)
+            # Prefer real (non-ghost) bowls first unless unreachable, then easiest reach violation
             rk = []
             for o in loose:
                 try:
-                    rk.append((choose_arm(o, P, STK['top'])[1] + (0.5 if o.get('ghost') else 0.0), len(rk)))
+                    vo = choose_arm(o, P, STK['top'])[1]
+                    rk.append((1 if (o.get('ghost') or vo > 5.0) else 0, vo + (0.5 if o.get('ghost') else 0.0), len(rk)))
                 except Exception:
-                    rk.append((99.0, len(rk)))
+                    rk.append((2, 99.0, len(rk)))
             rk.sort()
-            loose = [loose[i] for _, i in rk]
-        b = loose[0]
-        if b.get('ghost'):
-            ga = best_view_arm(b, R if b['xyz'][0] > 0 else L)
-            if not refine(b, ga, 'ghost%d' % rnd, maxd=0.05):
-                say('check', rnd, 'no bowl at', f3(b['xyz']))
-                SEEN[:] = [q for q in SEEN if np.linalg.norm(q[:2] - b['xyz'][:2]) > 0.01]
-                go_home(ga)
+            loose = [loose[i] for _, _, i in rk]
+        # Resolve missing ghosts inline without wasting an entire check round
+        chosen = None
+        while loose:
+            cand = loose.pop(0)
+            if cand.get('ghost'):
+                ga = best_view_arm(cand, R if cand['xyz'][0] > 0 else L)
+                if not refine(cand, ga, 'ghost%d' % rnd, maxd=0.05):
+                    say('check', rnd, 'no bowl at', f3(cand['xyz']))
+                    SEEN[:] = [q for q in SEEN if np.linalg.norm(q[:2] - cand['xyz'][:2]) > 0.01]
+                    go_home(ga)
+                    continue
+            chosen = cand
+            break
+        if chosen is None:
+            if (not found or STK.get('n', 0) >= 3 or STK.get('swept')) and REPL['n'] < 2 and left_budget() > 150:
+                if STK['top'] < single_top + NEST:
+                    STK['top'] = single_top + NEST
+                try:
+                    replace_top(P, rnd)
+                except Exception as e:
+                    say('replace top exc', repr(e)[:120])
                 continue
-        arm, v = choose_arm(b, P, STK['top'])
-        say('check', rnd, 'arm', arm, 'viol %.2f' % v)
-        others = [eff_top(o) for o in loose[1:]]
-        ok = None
-        avoid = [o['xyz'][:2] for o in loose[1:]]
-        if v > 5.0:
-            ok = relay(b, P, STK['top'], others, 'fix%d' % rnd, v, avoid)
-        if ok is None:
-            ok = transfer(b, arm, P, STK['top'], others, 'fix%d' % rnd)
-            if ok == 'UNREACH':
-                ok = relay(b, P, STK['top'], others, 'fix%d' % rnd, 99.0, avoid)
-        ok = ok is True
+            return
+        ok = False
+        while chosen is not None:
+            b = chosen
+            chosen = None
+            arm, v = choose_arm(b, P, STK['top'])
+            say('check', rnd, 'arm', arm, 'viol %.2f' % v)
+            others = [eff_top(o) for o in loose]
+            ok = None
+            avoid = [o['xyz'][:2] for o in loose]
+            if v > 5.0:
+                ok = relay(b, P, STK['top'], others, 'fix%d' % rnd, v, avoid)
+            if ok is None:
+                ok = transfer(b, arm, P, STK['top'], others, 'fix%d' % rnd)
+                if ok == 'UNREACH':
+                    ok = relay(b, P, STK['top'], others, 'fix%d' % rnd, 99.0, avoid)
+                elif ok == 'ON_STACK':
+                    while loose:
+                        nxt = loose.pop(0)
+                        if nxt.get('ghost'):
+                            ga = best_view_arm(nxt, R if nxt['xyz'][0] > 0 else L)
+                            if not refine(nxt, ga, 'ghost%d' % rnd, maxd=0.05):
+                                say('check', rnd, 'no bowl at', f3(nxt['xyz']))
+                                SEEN[:] = [q for q in SEEN if np.linalg.norm(q[:2] - nxt['xyz'][:2]) > 0.01]
+                                go_home(ga)
+                                continue
+                        chosen = nxt
+                        break
+                    ok = False
+                    continue
+            ok = ok is True
         if ok:
-            STK['top'] += NEST
-            STK['n'] = STK.get('n', 1) + 1
+            STK['top'] = min(STK['top'] + NEST, single_top + 2 * NEST + 0.012)
+            STK['n'] = min(STK.get('n', 1) + 1, 3)
 
 
 try:

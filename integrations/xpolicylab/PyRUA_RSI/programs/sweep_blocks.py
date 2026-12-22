@@ -1,3 +1,13 @@
+# v41 (shared_perception_v2): v40 + fix two 6-object / dual-arm regressions caught in full eval: restore patterned-table gate to col_cnt>=8 or len(blobs)>7 (so clean 6-object scenes never drop their 6th object) and restrict proactive prefer_left to x<0.02 (relying on automatic right->left 'unreachable' handoff for x<0.16 so left-unreachable (0.02..0.115, >0.01) objects are picked by right arm)
+# v40 (shared_perception_v2): v39 + dustpan-rim safety: exclude in_pan_fp(q, 0.015) in survey.ok_q(), skip raw wrist 'blob' additions on standard sweep_blocks (SAM3 cubes only, prevents grabbing dustpan lip), and disable top_grasp(sym=True) ±90 deg rotation when within 6.5cm of dustpan so pan_safe_yaw is never overridden
+# v39 (shared_perception_v2): v38 + restore arm_mask & exclude_robot=True in detect()/leftovers()/sam_add()/arrivals() (eliminates all parked-arm FPs across 150 eps), enable overhead right-wrist survey() for standard sweep_blocks too (unoccluded view of cubes beside parked right gripper & dustpan rim, with guaranteed go_home('right') when 0 leftovers), and lower generic 'small_hi' retry salience from 62 to 40 so real objects are always picked before generic SAM hits
+# v38 (shared_perception_v2): v37 + restore pick() retry z floor to TABLE+0.015 (fixes 0.779 IK table-collision bug), keep k=1,2 along-axis retries when initial wrist_refine confirmed a real object (s_init is not None), row-diversify left_move_brush lay-down candidates + pitch=65 fallback, preserve large head+wrist-blob dual-confirmed objects on patterned tables (area>=220, diff>=36), and exempt large high-contrast objects (area>=200, diff>=48) from inner GBLOBS filter
+# v37 (shared_perception_v2): v36 + home-pose gripper filtering (no arm_mask/exclude_robot over-masking when both arms home, exposing cubes/earbuds beside parked right gripper), cap left_move_brush IK search (xg<=0.08, 3 cands, 2 yaws -> <=18 queries), preserve high-contrast col objects (diff>=55, area>=80) & eliminate duplicate brick-seam neighbors on patterned tables, reject L>0.11m in wrist_refine, tighten retry 'small object' min_score=0.72 + salience-first retry ordering + phantom-spot suppression, and bud_point thr<=28 + along-axis earbud retry offsets
+# v36 (shared_perception_v2): v35 + tight robot_mask(pad_px=1.5, scale=0.72, between=False) so cubes/earbuds beside parked right gripper stay visible, remove noisy 'small white object' from SAMP, trigger patterned-table gating on col_cnt>=6 or survey pattern (len(blobs)>5) + x_lo=0.02 in start survey, robust left_move_brush (enforce xc>=max(pc[0]+0.06,0.02), add rear-table yg, flexible carry yaws, near-robot grip order & re-locate on far-forward brush), and prefer_left expanded to (x<0.115, y>0.01)
+# v35 (shared_perception_v2): v34 + SAM3-mask-driven fit_dustpan() & fresh_pan() (immune to same-color/white/patterned tables), 3D dilated silhouette() pan_excl (prevents grabbing elevated handle and stops hiding lip-adjacent objects), DROP_SLOTS retracted into walled rear basin (y in [-0.046,-0.018]), tighter initial spawn ROI (x<0.38 cuts table-edge FPs), stricter patterned-table gating + 'earbuds' in SAMP, brush lift-check & left-arm retry/handoff, and unified std+rnd under shared_perception_v2 (enabling robot_mask, pan_safe_yaw, and empty-grasp early-exit for standard sweep_blocks too)
+# v34 (shared_perception_v2): v33 + dual-arm selection & left-arm IK fallback in round_() (proactive left arm for x<0.02 or (x<0.095,y>0.02) + right-arm 'unreachable' handoff to left arm + pitch=90 yaw+180/±90 IK fallback), low-drop transfer preference (right arm prefers transfer-to-left over pitch<75 tilted high drop, and pitch>=75 lowers into pan), and 6-slot drop dispersion around SUP_C=(0,-0.053)
+# v33 (shared_perception_v2): v32 tuned — remove low-threshold generic 'small object' from sam_add()/survey() (which caused tile FPs & step-budget exhaustion on patterned tables), tighten specific-prompt min_score to 0.36 (and high-confidence 'small object' >= 0.55 fallback only when < 2 specific hits), and tighten wrist servo fallback min_score to 0.40; keeps exact capsule robot_mask, 2D dustpan fallback, and DINOv2 dense change detection
+# v32 (shared_perception_v2): v31 + shared perception Track 2: exact capsule robot_mask (eliminates parked-gripper false positives), DINOv2 dense patch change detection + SAM3 point confirmation in arrivals() (patterned-table invariant), multi-candidate SAM3 detect_candidates(..., exclude_robot=True) in sam_add()/survey()/dustpan-2D fallback, and discrete servo_align wrist fallback
 # v31 (round 11, PREPARED, NOT EVALUATED): v30 + the per-repair dustpan re-measure kept only when the new pose's outline IoU in the current head image beats the old pose's by 0.08 (v29's unguarded local re-fit walked rnd l23's dustpan 12 cm away in two repairs); random half: in a repair round with > 7 head-camera leftovers (patterned table) only those the survey confirms are kept
 # v30 (round 11): v29 + a brush measured under the parked left gripper (centre > 3.5 cm high or within 8 cm of the gripper's home: rnd l8 read z 0.877, 13 cm off) is measured again with the left arm raised out of the head camera's view; random half: the parked right gripper's outer finger (x > 0.40, y < -0.17) also dropped from the leftovers
 # v29 (round 11): v28 + random half: a survey with the right wrist camera straight down from 0.36 m over the objects' area (SAM3 prompts + clear colour blobs, outside the dustpan's support circle, off the brush) adds objects before the picks and before every repair round; on a patterned table (> 7 head-camera objects) only head objects the survey confirms are kept; a grasp yaw whose open fingers would come down on the dustpan is turned parallel to the dustpan's edge; the dustpan is re-measured before each repair round; the parked arms' fixed blobs are dropped from the leftovers
@@ -186,7 +196,7 @@ def bud_point(arm, s, tag):
         if s is None or s.center_xyz is None or not s.length_m or not s.width_m or s.long_axis_deg is None:
             return None
         L, W = float(s.length_m), float(s.width_m)
-        if not (0.025 < L < 0.065) or W > 0.028 or L < 1.45 * W:
+        if not (0.025 < L < 0.065) or W > 0.045 or L < 1.25 * W:
             return None
         camn = 'cam_%s_wrist' % arm
         K, E = cam(camn)
@@ -222,7 +232,7 @@ def bud_point(arm, s, tag):
         ref = np.median(col[ring], 0)
         d = col - ref
         dist = np.sqrt((0.5 * d[:, 0]) ** 2 + d[:, 1] ** 2 + d[:, 2] ** 2)
-        thr = max(9.0, float(np.percentile(dist[ring], 90)) + 3.0)
+        thr = min(28.0, max(9.0, float(np.percentile(dist[ring], 90)) + 3.0))
         obj = (inner & (dist > thr)).reshape(len(ts), len(ss))
         width = obj.sum(1) * st
         w3 = np.convolve(width, np.ones(3) / 3.0, 'same')
@@ -318,7 +328,7 @@ def detect_objects(img, XY, excl, extra_mask=None, tag='', box=(-0.02, 0.44, -0.
             r, c = float(rr_.mean()), float(cc_.mean())
             p = pix2plane(KH, EH, r, c, TABLE + 0.012)
             objs.append({'xy': np.array([p[0], p[1]]), 'area': pa, 'ext': ext2, 'px': (int(r), int(c)),
-                         'diff': float(np.median(diff[sp]))})
+                         'diff': float(np.median(diff[sp])), 'col': 1})
     # merge fragments closer than 2.5 cm
     merged = []
     for o in sorted(objs, key=lambda o: -o['area']):
@@ -333,7 +343,14 @@ def detect_objects(img, XY, excl, extra_mask=None, tag='', box=(-0.02, 0.44, -0.
 
 
 def arm_mask(arms):
-    """Pixels of the head image covered by the given arms' grippers (they look like objects)."""
+    """Pixels of the head image covered by the given arms' grippers (v36: tight capsule mask, between=False so nearby objects stay visible)."""
+    if len(arms) >= 2:
+        try:
+            rm = robo.robot_mask('cam_head', pad_px=1.5, scale=0.72, between=False)
+            if rm is not None and rm.shape == (480, 640):
+                return np.asarray(rm, dtype=bool)
+        except Exception as e:
+            P('  robot_mask err', repr(e)[:60])
     m = np.zeros((480, 640), np.uint8)
     st = robo.state()
     for a in arms:
@@ -349,12 +366,63 @@ def arm_mask(arms):
     return m.astype(bool)
 
 
+class _Pose2D:
+    """Lightweight pose shim wrapping a shared detect_candidates / servo_align dict."""
+
+    def __init__(self, xy, ax_deg, L, W, h, sc, rc=None, area_px=0):
+        self.found = True
+        self.center_xyz = (float(xy[0]), float(xy[1]), float(TABLE + 0.5 * h))
+        self.long_axis_deg = float(ax_deg)
+        self.grasp_yaw = float(wrap(ax_deg + 90.0))
+        self.length_m = float(L)
+        self.width_m = float(W)
+        self.height_m = float(h)
+        self.top_z = float(TABLE + h)
+        self.score = float(sc)
+        self.centroid = None if rc is None else (float(rc[0]), float(rc[1]))
+        self.area_px = int(area_px)
+        self.views = 1
+        self.note = '2d_cand'
+
+
+def _detect_pan_2d():
+    """v32 fallback when locate('dustpan') returns c=None (too little above table): 2D SAM3 mask footprint."""
+    try:
+        cands = robo.detect_candidates(
+            'cam_head',
+            prompts=['yellow dustpan', 'dustpan'],
+            plane_z=TABLE + 0.025,
+            min_score=0.20,
+            workspace_xy=[-0.46, 0.46, -0.35, 0.25],
+            geom_bounds={'min_area_px': 1200, 'max_area_px': 45000, 'min_length_m': 0.14, 'max_length_m': 0.42},
+            exclude_robot=True,
+            robot_pad_px=4.5,
+            dedup_radius_m=0.05,
+            early_stop_on_hit=True,
+            max_candidates=4,
+            return_masks=False,
+        )
+        if cands:
+            c = cands[0]
+            u = c['axis_u']
+            ax = math.degrees(math.atan2(float(u[1]), float(u[0])))
+            P('  pan 2d fallback: %s ax=%.1f L=%.3f sc=%.2f a=%d' % (fmt(c['xy']), ax, c['length_m'], c['score'], c['area_px']))
+            return _Pose2D(c['xy'], ax, c['length_m'], c['width_m'], 0.048, c['score'], c.get('rc'), c['area_px'])
+    except Exception as e:
+        P('  pan 2d err', repr(e)[:70])
+    return None
+
+
 # ---- generic top grasp with a reach fallback (tilted gripper heading away from the robot) ----
-def top_grasp(arm, xy, zg, gline, tag=''):
-    cands = [(90.0, wrap(gline))]
+def top_grasp(arm, xy, zg, gline, tag='', sym=False):
+    cands = [(90.0, wrap(gline)), (90.0, wrap(gline + 180.0))]
+    if sym:
+        cands.extend([(90.0, wrap(gline + 90.0)), (90.0, wrap(gline - 90.0))])
     for pitch in (78.0, 66.0, 56.0, 46.0):
         yws = sorted([wrap(gline), wrap(gline + 180.0)], key=lambda yw: -math.cos(math.radians(yw)))
         cands.append((pitch, yws[0]))
+        if pitch >= 66.0:
+            cands.append((pitch, yws[1]))
     grip(arm, robo.OPEN, tag=tag + ' open')
     for pitch, yw in cands:
         m = mvq(arm, (xy[0], xy[1], zg + 0.07), pitch=pitch, yaw=yw)
@@ -452,9 +520,45 @@ def colour_mask(img, ref, thr=24.0):
     return d < thr
 
 
-def fit_dustpan(img, c_guess, a_guess, ignore=None, a_span=55.0, p_span=0.04, tag='', ref=None, thr=24.0, p_step=0.01):
+def _sam_pan_mask(c_hint=None):
+    """v35: exact SAM3 binary mask of the dustpan in cam_head (immune to yellow/white/patterned tables)."""
+    try:
+        cands = robo.detect_candidates(
+            'cam_head',
+            prompts=['yellow dustpan', 'dustpan'],
+            plane_z=TABLE + 0.025,
+            min_score=0.20,
+            workspace_xy=[-0.46, 0.46, -0.35, 0.25],
+            geom_bounds={'min_area_px': 1200, 'max_area_px': 45000, 'min_length_m': 0.14, 'max_length_m': 0.42},
+            exclude_robot=True,
+            robot_pad_px=4.5,
+            dedup_radius_m=0.05,
+            early_stop_on_hit=True,
+            max_candidates=4,
+            return_masks=True,
+        )
+        if not cands:
+            return None
+        chosen = cands[0]
+        if c_hint is not None and len(cands) > 1:
+            ch = np.asarray(c_hint[:2], float)
+            near = [c for c in cands if np.linalg.norm(np.asarray(c['xy'], float) - ch) < 0.16]
+            if near:
+                chosen = min(near, key=lambda c: float(np.linalg.norm(np.asarray(c['xy'], float) - ch)))
+        m = chosen.get('mask')
+        if m is not None and np.asarray(m).shape == (480, 640) and int(np.asarray(m).sum()) >= 800:
+            return np.asarray(m, dtype=bool)
+    except Exception as e:
+        P('  pan sam mask err', repr(e)[:70])
+    return None
+
+
+def fit_dustpan(img, c_guess, a_guess, ignore=None, a_span=55.0, p_span=0.04, tag='', ref=None, thr=24.0, p_step=0.01, mask=None):
     """Fit the dustpan (centre, mouth direction) to its pixels in a head image (IoU of the outline)."""
-    Y = yellow_mask(img) if ref is None else colour_mask(img, ref, thr)
+    if mask is not None:
+        Y = np.asarray(mask, dtype=bool)
+    else:
+        Y = yellow_mask(img) if ref is None else colour_mask(img, ref, thr)
     half = 0.20 + p_span
     cs = np.array([proj(KH, EH, (c_guess[0] + dx, c_guess[1] + dy, z))
                    for dx in (-half, half) for dy in (-half, half) for z in (TABLE, TABLE + 0.05)])
@@ -466,7 +570,7 @@ def fit_dustpan(img, c_guess, a_guess, ignore=None, a_span=55.0, p_span=0.04, ta
     valid = np.ones((H, W), bool) if ignore is None else ~ignore[r0:r1, c0:c1]
     M = Y[r0:r1, c0:c1] & valid
     if M.sum() < 300:
-        P('  fit %s: only %d yellow px' % (tag, int(M.sum())))
+        P('  fit %s: only %d px' % (tag, int(M.sum())))
         return None
 
     def score(c, a):
@@ -542,7 +646,15 @@ def compact(objs, maxext):
 # =====================================================================================================
 OBJ_STD = ['small cube', 'cube', 'block']
 OBJ_RND = ['brick', 'earbuds', 'paper ball', 'small object']
-DROP_L = (0.0, -0.03)           # drop point, dustpan local frame (support circle centre (0,-0.053), r 0.081)
+DROP_L = (0.0, -0.032)          # primary drop point, dustpan local frame (walled rear basin; SUP_C=(0,-0.053), r=0.081)
+DROP_SLOTS = (
+    (0.0, -0.032),              # deep walled basin center (2.1 cm behind SUP_C, 10.8 cm inside front lip)
+    (-0.025, -0.035),           # basin left (3.1 cm from SUP_C, 5.0 cm safety margin)
+    (0.025, -0.035),            # basin right (3.1 cm from SUP_C, 5.0 cm safety margin)
+    (0.0, -0.018),              # rear basin center (3.5 cm from SUP_C, 4.6 cm margin)
+    (-0.022, -0.046),           # mid-left basin (2.3 cm from SUP_C, 9.4 cm inside front lip)
+    (0.022, -0.046),            # mid-right basin (2.3 cm from SUP_C, 9.4 cm inside front lip)
+)
 RIM = 0.815                     # dustpan's highest rim / handle top (0.765 + 0.048) + 2 mm
 
 
@@ -550,7 +662,27 @@ GBLOBS = ((0.330, -0.168, 0.03), (-0.330, -0.168, 0.03), (0.318, -0.208, 0.045),
 
 
 def not_gripper(objs):
-    return [o for o in objs if all(np.hypot(o['xy'][0] - gx, o['xy'][1] - gy) > r for gx, gy, r in GBLOBS)]
+    out = []
+    for o in objs:
+        x, y = float(o['xy'][0]), float(o['xy'][1])
+        big_hi = (o.get('area', 0) >= 200 and float(o.get('diff', 0.0)) >= 48.0)
+        if any(np.hypot(x - gx, y - gy) <= r for gx, gy, r in GBLOBS if not (big_hi and abs(gy + 0.168) < 0.01)):
+            continue
+        # Bare parked-gripper fingertip at home sits reliably at (±0.351, -0.123) with area ~50-65px;
+        # real cubes (a>=120) or fingertip-touching objects (a>=120 / SAM3 / arrival) are preserved.
+        if (not o.get('sam')) and (not o.get('arr')) and o.get('area', 0) < 95 \
+                and abs(abs(x) - 0.351) < 0.014 and abs(y + 0.123) < 0.014:
+            continue
+        if (abs(x) > 0.37 and y < -0.24) or (abs(x) > 0.395 and y < -0.17):
+            continue
+        out.append(o)
+    return out
+
+
+def arms_home():
+    st = robo.state()
+    return (math.hypot(st.left.tcp_pos[0] + 0.30, st.left.tcp_pos[1] + 0.207) < 0.04 and
+            math.hypot(st.right.tcp_pos[0] - 0.30, st.right.tcp_pos[1] + 0.207) < 0.04)
 
 
 def opening_for(w):
@@ -567,6 +699,8 @@ def main():
     img0 = robo.image('cam_head')
 
     pan = loc(['yellow dustpan', 'dustpan'])
+    if pan is None:
+        pan = _detect_pan_2d()
     brush = loc(['yellow brush', 'scrub brush', 'brush', 'yellow broom'])
     LRAISED = False
     if brush is not None and brush.center_xyz is not None and (
@@ -610,16 +744,27 @@ def main():
         a_guess = wrap(a_guess + 180.0)
     a_guess = float(np.clip(a_guess, -50.0, 50.0))
     brush_px = rect_mask(XY, bc[0], bc[1], 0.27, 0.075, ang(ub), 0.015)
+    pan_mask0 = _sam_pan_mask(pan.center_xyz[:2])
+    fitM = (fit_dustpan(img0, pan.center_xyz[:2], a_guess, ignore=brush_px, p_span=0.06, p_step=0.01,
+                        tag='sam3', mask=pan_mask0) if pan_mask0 is not None else None)
     fitY = fit_dustpan(img0, pan.center_xyz[:2], a_guess, ignore=brush_px, tag='yellow')
     fitC = None
     REF = None
-    if pan.centroid is not None:
+    if pan.centroid is not None and (fitM is None or fitM[2] < 0.72) and (fitY is None or fitY[2] < 0.75):
         REF = ref_colour(img0, pan.centroid)
         fitC = fit_dustpan(img0, pan.center_xyz[:2], a_guess, ignore=brush_px, tag='colour', ref=REF, thr=20.0)
-    YELLOW = fitY is not None and fitY[2] >= 0.75
-    if YELLOW:
+    USE_SAM_PAN = False
+    if fitM is not None and fitM[2] >= 0.72:
+        pc, alpha = fitM[0], fitM[1]
+        REF = None
+        USE_SAM_PAN = True
+    elif fitY is not None and fitY[2] >= 0.75:
         pc, alpha = fitY[0], fitY[1]
         REF = None
+    elif fitM is not None and fitM[2] >= 0.48:
+        pc, alpha = fitM[0], fitM[1]
+        REF = None
+        USE_SAM_PAN = True
     elif fitC is not None and fitC[2] >= 0.45:
         pc, alpha = fitC[0], fitC[1]
     elif fitY is not None and fitY[2] >= 0.5:
@@ -629,38 +774,76 @@ def main():
         pc, alpha = np.array(pan.center_xyz[:2]), a_guess
         REF = None
         P('  fits rejected; using locate')
-    P('brush %s head %.0f; dustpan %s mouth %.1f' % (fmt(bc), ang(ub), fmt(pc), alpha))
+    P('brush %s head %.0f; dustpan %s mouth %.1f (sam_pan=%d)' % (fmt(bc), ang(ub), fmt(pc), alpha, int(USE_SAM_PAN)))
 
     def pan_excl(m=0.02):
-        return rect_mask(XY, *pan_pt(pc, alpha, 0.0, 0.0)[:2], 0.29, 0.19, alpha, m)
+        """v35: 3D-projected dilated dustpan+handle silhouette (parallax-exact for elevated handle, tight around lip)."""
+        S = silhouette(pc, alpha, 0, 0, 480, 640).astype(np.uint8)
+        k = max(5, int(round(m * 600.0)) * 2 + 1)
+        ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        return cv2.dilate(S, ker) > 0
 
-    SAMP = (['white earbuds', 'paper ball', 'brick', 'small white object'] if RANDOM else ['small cube', 'cube'])
+    SAMP = (['white earbuds', 'earbuds', 'paper ball', 'brick'] if RANDOM else ['small cube', 'cube'])
 
-    def sam_add(objs, msk, brush_rect, box, tag):
-        """v22: SAM3 prompts on the head image add objects the colour difference misses (white things on light tables)"""
+    def sam_add(objs, msk, brush_rect, box, tag, excl_robot=True):
+        """v39: multi-candidate SAM3 detect_candidates with exclude_robot=True to keep parked-arm FPs at zero."""
         added = []
-        for p in SAMP:
-            try:
-                s = robo.locate(p, camera='cam_head')
-            except Exception:
-                continue
-            if not s.found or s.center_xyz is None or (s.score or 0) < 0.35 or s.centroid is None:
-                continue
-            if (s.length_m or 0) > 0.09:
-                continue
-            q = np.array(s.center_xyz[:2])
-            if not (box[0] < q[0] < box[1] and box[2] < q[1] < box[3]):
-                continue
-            r, c = int(s.centroid[0]), int(s.centroid[1])
-            if 0 <= r < 480 and 0 <= c < 640 and msk[r, c]:
-                continue
-            if brush_rect is not None:
-                u = unit(brush_rect[4]); d = q - np.array(brush_rect[:2])
-                if abs(np.dot(d, u)) < 0.15 and abs(cross2(u, d)) < 0.05:
+        prompts = list(SAMP)
+        used_shared = False
+        try:
+            cands = robo.detect_candidates(
+                'cam_head',
+                prompts=prompts,
+                plane_z=TABLE + 0.012,
+                min_score=0.36,
+                workspace_xy=[float(box[0]), float(box[1]), float(box[2]), float(box[3])],
+                exclude_robot=bool(excl_robot),
+                robot_pad_px=1.5,
+                geom_bounds={'min_area_px': 25, 'max_area_px': 4500, 'min_length_m': 0.012, 'max_length_m': 0.095},
+                dedup_radius_m=0.028,
+                early_stop_on_hit=False,
+                max_candidates=6,
+                return_masks=False,
+            )
+            used_shared = True
+            for c in cands:
+                q = np.array(c['xy'], float)
+                r, cc = int(round(c['rc'][0])), int(round(c['rc'][1]))
+                if 0 <= r < 480 and 0 <= cc < 640 and msk[r, cc]:
                     continue
-            if any(np.linalg.norm(o['xy'] - q) < 0.03 for o in objs + added):
-                continue
-            added.append({'xy': q, 'area': int(s.area_px), 'ext': float(s.length_m or 0.03), 'px': (r, c), 'diff': 0.0, 'sam': p})
+                if brush_rect is not None:
+                    u = unit(brush_rect[4]); d = q - np.array(brush_rect[:2])
+                    if abs(np.dot(d, u)) < 0.15 and abs(cross2(u, d)) < 0.05:
+                        continue
+                if any(np.linalg.norm(o['xy'] - q) < 0.03 for o in objs + added):
+                    continue
+                added.append({'xy': q, 'area': int(c['area_px']), 'ext': float(c['length_m'] or 0.03),
+                              'px': (r, cc), 'diff': 0.0, 'sam': str(c.get('prompt', 'cand'))})
+        except Exception as e:
+            P('  sam_add cand err', repr(e)[:60])
+        if not used_shared:
+            for p in SAMP:
+                try:
+                    s = robo.locate(p, camera='cam_head')
+                except Exception:
+                    continue
+                if not s.found or s.center_xyz is None or (s.score or 0) < 0.35 or s.centroid is None:
+                    continue
+                if (s.length_m or 0) > 0.09:
+                    continue
+                q = np.array(s.center_xyz[:2])
+                if not (box[0] < q[0] < box[1] and box[2] < q[1] < box[3]):
+                    continue
+                r, c = int(s.centroid[0]), int(s.centroid[1])
+                if 0 <= r < 480 and 0 <= c < 640 and msk[r, c]:
+                    continue
+                if brush_rect is not None:
+                    u = unit(brush_rect[4]); d = q - np.array(brush_rect[:2])
+                    if abs(np.dot(d, u)) < 0.15 and abs(cross2(u, d)) < 0.05:
+                        continue
+                if any(np.linalg.norm(o['xy'] - q) < 0.03 for o in objs + added):
+                    continue
+                added.append({'xy': q, 'area': int(s.area_px), 'ext': float(s.length_m or 0.03), 'px': (r, c), 'diff': 0.0, 'sam': p})
         if added:
             P('  sam %s: + %s' % (tag, ' '.join('%s/%s' % (fmt(o['xy']), o['sam'][:6]) for o in added)))
         return objs + added
@@ -668,11 +851,13 @@ def main():
     def detect(tag, brush_rect, extra=None):
         img = robo.image('cam_head')
         ex = [brush_rect] if brush_rect is not None else []
-        msk = arm_mask(['left', 'right']) | pan_excl()
+        msk = arm_mask(['left', 'right']) | pan_excl(0.014)
         if extra is not None:
             msk = msk | extra
-        objs = not_gripper(compact(detect_objects(img, XY, ex, msk, tag, box=(0.0, 0.42, -0.19, 0.13)), 0.08))
-        return not_gripper(sam_add(objs, msk, brush_rect, (0.0, 0.42, -0.19, 0.13), tag))
+        # v35: tighten initial spawn ROI to x<=0.38, y in [-0.18,0.085] (official spawn [0.04,0.35]x[-0.15,0.05]) to cut table-edge FPs
+        box0 = (0.0, 0.38, -0.18, 0.085)
+        objs = not_gripper(compact(detect_objects(img, XY, ex, msk, tag, box=box0), 0.08))
+        return not_gripper(sam_add(objs, msk, brush_rect, box0, tag, excl_robot=True))
 
     brush_rect = (bc[0], bc[1], 0.26, 0.07, ang(ub), 0.025)
     objs0 = detect('start', brush_rect)
@@ -712,31 +897,45 @@ def main():
         t = float(np.clip(np.dot(p - a, d) / max(1e-9, np.dot(d, d)), 0.0, 1.0))
         return float(np.linalg.norm(a + t * d - p))
 
-    def pan_iou(img, c, a, ign):
-        """v31: outline IoU of one dustpan pose in a head image (as fit_dustpan scores it)"""
-        Y = yellow_mask(img) if REF is None else colour_mask(img, REF, 20.0)
+    def pan_iou(img, c, a, ign, mask=None):
+        """v35: outline IoU of one dustpan pose against SAM3 mask (preferred) or colour mask."""
+        Y = np.asarray(mask, dtype=bool) if mask is not None else (yellow_mask(img) if REF is None else colour_mask(img, REF, 20.0))
         S = silhouette(c, a, 0, 0, 480, 640) & ~ign
         M = Y & ~ign
         return float((S & M).sum()) / max(1.0, float((S | M).sum()))
 
-    def fresh_pan(tag):
-        """dustpan pose from a fresh head image: locate + outline fit (arms and brush ignored); keeps the old one if worse"""
+    def fresh_pan(tag, sam_mask=None):
+        """dustpan pose from a fresh head image: SAM3 mask / locate + outline fit (arms and brush ignored); keeps old if worse"""
         nonlocal pc, alpha
         img = robo.image('cam_head')
         ign = arm_mask(['left', 'right']) | rect_mask(XY, brush_rect[0], brush_rect[1], 0.27, 0.075, brush_rect[4], 0.015)
+        pm = sam_mask if sam_mask is not None else (_sam_pan_mask(pc) if USE_SAM_PAN else None)
         cands = []
-        f = fit_dustpan(img, pc, alpha, ignore=ign, a_span=15.0, p_span=0.03, p_step=0.01, tag=tag + ' local', ref=REF, thr=20.0)
-        if f is not None:
-            cands.append(f)
-        thr = 0.6 if REF is None else 0.4
+        if pm is not None:
+            fm = fit_dustpan(img, pc, alpha, ignore=ign, a_span=25.0, p_span=0.05, p_step=0.01, tag=tag + ' sam', mask=pm)
+            if fm is not None:
+                cands.append(fm)
+        else:
+            f = fit_dustpan(img, pc, alpha, ignore=ign, a_span=15.0, p_span=0.03, p_step=0.01, tag=tag + ' local', ref=REF, thr=20.0)
+            if f is not None:
+                cands.append(f)
+        thr = 0.60 if (pm is not None or REF is None) else 0.40
         if not cands or cands[0][2] < thr:
             s = loc(['yellow dustpan', 'dustpan'])
+            if s is None:
+                s = _detect_pan_2d()
             if s is not None:
                 ag = float(s.long_axis_deg)
                 if math.cos(math.radians(ag)) < 0:
                     ag = wrap(ag + 180.0)
-                f2 = fit_dustpan(img, s.center_xyz[:2], float(np.clip(ag, -60, 60)), ignore=ign, a_span=60.0, p_span=0.04,
-                                 tag=tag + ' fresh', ref=REF, thr=20.0)
+                if pm is None:
+                    pm = _sam_pan_mask(s.center_xyz[:2])
+                if pm is not None:
+                    f2 = fit_dustpan(img, s.center_xyz[:2], float(np.clip(ag, -60, 60)), ignore=ign, a_span=60.0, p_span=0.06,
+                                     tag=tag + ' sam_fresh', mask=pm)
+                else:
+                    f2 = fit_dustpan(img, s.center_xyz[:2], float(np.clip(ag, -60, 60)), ignore=ign, a_span=60.0, p_span=0.04,
+                                     tag=tag + ' fresh', ref=REF, thr=20.0)
                 if f2 is not None:
                     cands.append(f2)
                 if f2 is None or f2[2] < thr:
@@ -747,83 +946,135 @@ def main():
                 pc, alpha = np.array(b[0]), float(b[1])
         P('%s: dustpan %s mouth %.1f' % (tag, fmt(pc), alpha))
 
-    gap = bc[0] - pc[0]
-    P('brush - dustpan x gap %.3f' % gap)
-    if gap < 0.135:
+    def left_move_brush(bc_cur, ub_cur, gy_cur, stage_tag='brush', force_mid=False):
+        """v36: left arm picks up brush (near-robot order when far forward + re-locate on miss) and carries strictly right of dustpan."""
         held = None
-        for off_g in (0.012, 0.035, 0.075):
-            B = bc - off_g * ub
-            g, gp = top_grasp('left', B, 0.783, brush.grasp_yaw, 'brush%.0f' % (off_g * 100))
+        B = np.array(bc_cur, float)
+        offs = [0.012, 0.035, 0.065, -0.025]
+        if float(bc_cur[1]) > 0.05:
+            offs.sort(key=lambda og: float((bc_cur - og * ub_cur)[1]))
+        for k_att, off_g in enumerate(offs):
+            B = bc_cur - off_g * ub_cur
+            g, gp = top_grasp('left', B, 0.783, gy_cur, '%s%.0f' % (stage_tag, off_g * 100))
             if g is not None and g.holding and g.width_m is not None and g.width_m > 0.008:
-                held = off_g
-                break
+                ZC = 0.87
+                for zc in (0.96, 0.93, 0.90, 0.87):
+                    m = mvq('left', (B[0], B[1], zc), g=robo.CLOSE, path='line')
+                    if m.path is not None and m.dist_to_target_m < 0.015:
+                        ZC = zc
+                        break
+                gc = grip('left', robo.CLOSE, tag=stage_tag + ' chk')
+                if gc.holding and gc.width_m is not None and gc.width_m > 0.006:
+                    held = (off_g, ZC)
+                    break
+                P('  %s: brush lost in lift' % stage_tag)
             grip('left', robo.OPEN, tag='l reopen')
             sl = robo.state().left
             mvq('left', (sl.tcp_pos[0], sl.tcp_pos[1], 0.86), path='line')
-        if held is not None:
-            off_g = held
-            ZC = 0.87
-            for zc in (0.96, 0.93, 0.90, 0.87):
-                m = mvq('left', (B[0], B[1], zc), g=robo.CLOSE, path='line')
-                if m.path is not None and m.dist_to_target_m < 0.015:
-                    ZC = zc
-                    break
-            sl = robo.state().left
-            yaw_L = wrap(sl.yaw - ang(ub))           # head points +x
-            cmin = pc[0] + 0.15                        # wanted brush centre x
-            cands = []
-            for yg in (-0.24, -0.21, -0.27, -0.18, -0.15, -0.12):
-                for xc in np.arange(-0.10, 0.25, 0.02):
-                    xg = xc - off_g
-                    if xg > 0.13:
-                        continue
-                    C = np.array([xc, yg])
-                    cost = lay_cost(C, objs0) + 3.0 * max(0.0, cmin - xc) / 0.01 + abs(yg + 0.24) * 10 + 0.2 * abs(xc - cmin) / 0.02
-                    cands.append((cost, np.array([xg, yg])))
-            cands.sort(key=lambda c: c[0])
-            done = False
-            for cost, PL in cands[:4]:
-                # route: straight, or via a point near the robot when the straight line passes over the dustpan
-                d_direct = seg_dist(B, PL, pc)
-                W = np.array([B[0], -0.28])
-                d_via = min(seg_dist(B, W, pc), seg_dist(W, PL, pc))
-                route = [PL] if (d_direct > 0.20 or d_direct >= d_via) else [W, PL]
-                P('brush lay-down grip %s cost %.0f route %d (pan dist %.2f / %.2f), z %.2f' % (fmt(PL), cost, len(route), d_direct, d_via, ZC))
-                ok = True
-                for wp in route:
-                    m = None
-                    for zc in (ZC, ZC - 0.03, ZC - 0.06):
-                        for pth in ('line', 'auto'):
-                            m = mvq('left', (wp[0], wp[1], zc), g=robo.CLOSE, pitch=sl.pitch, yaw=yaw_L, roll=sl.roll, path=pth)
-                            if m.path is not None and m.dist_to_target_m < 0.02:
-                                break
-                            m = mvq('left', (wp[0], wp[1], zc), g=robo.CLOSE, pitch=90.0, yaw=yaw_L, path=pth)
-                            if m.path is not None and m.dist_to_target_m < 0.02:
-                                break
-                        if m.path is not None and m.dist_to_target_m < 0.02:
-                            break
-                    if m is None or m.path is None or m.dist_to_target_m >= 0.02:
-                        ok = False
-                        break
-                if ok:
-                    done = True
-                    break
-            if not done:
-                PL = cands[0][1]
-                for zc in (0.90, 0.87, 0.84, 0.82):
-                    m = mvq('left', (PL[0], PL[1], zc), g=robo.CLOSE, pitch=90.0, yaw=yaw_L, path='auto')
-                    if m.path is not None and m.dist_to_target_m < 0.03:
-                        done = True
-                        break
-                P('brush carry fall-back: %s' % done)
-            if not done:
-                sl2 = robo.state().left
-                PL = np.array(sl2.tcp_pos[:2])
-            mv('left', (PL[0], PL[1], 0.788), g=robo.CLOSE, path='line', tag='lay down')
-            grip('left', robo.OPEN, tag='l release brush')
-            sl = robo.state().left
-            mvq('left', (sl.tcp_pos[0], sl.tcp_pos[1], sl.tcp_pos[2] + 0.06), path='line')
+            if k_att + 1 < len(offs):
+                go_home('left')
+                nb_try = loc(['yellow brush', 'scrub brush', 'brush'])
+                if nb_try is not None and nb_try.center_xyz is not None:
+                    bc_cur = np.array(nb_try.center_xyz[:2])
+                    ub_new = unit(nb_try.long_axis_deg)
+                    if float(np.dot(ub_new, ub_cur)) < 0:
+                        ub_new = -ub_new
+                    ub_cur = ub_new
+                    gy_cur = nb_try.grasp_yaw if nb_try.grasp_yaw is not None else gy_cur
+        if held is None:
+            P('%s: brush not grasped' % stage_tag)
+            grip('left', robo.OPEN, tag='l open')
             go_home('left')
+            return None
+        off_g, ZC = held
+        sl = robo.state().left
+        yaw_L = wrap(sl.yaw - ang(ub_cur))         # head points +x
+        cmin = (0.06 if force_mid else (pc[0] + 0.15))
+        xc_min = max(float(pc[0]) + 0.06, 0.02)
+        cands = []
+        for yg in (-0.24, -0.21, -0.27, -0.30, -0.18, -0.14, -0.08, -0.02, 0.04):
+            for xc in np.arange(xc_min, 0.25, 0.02):
+                xg = xc - off_g
+                if xg > (0.08 if force_mid else 0.10):
+                    continue
+                C = np.array([xc, yg])
+                cost = lay_cost(C, objs0) + 3.0 * max(0.0, cmin - xc) / 0.01 + abs(yg + 0.24) * 6 + 0.2 * abs(xc - cmin) / 0.02
+                cands.append((cost, np.array([xg, yg])))
+        if not cands:
+            cands.append((0.0, np.array([0.04, -0.22])))
+        cands.sort(key=lambda c: c[0])
+        # v38: diversify candidates across distinct yg rows so unreachable rear rows (e.g. yg=0.04) never starve front rows
+        top_cands, seen_y = [], set()
+        for item in cands:
+            yk = round(float(item[1][1]), 2)
+            if yk in seen_y:
+                continue
+            seen_y.add(yk)
+            top_cands.append(item)
+            if len(top_cands) >= 4:
+                break
+        carry_yaws = (yaw_L, sl.yaw)
+        done = False
+        for cost, PL in top_cands:
+            d_direct = seg_dist(B, PL, pc)
+            W = np.array([B[0], -0.28])
+            d_via = min(seg_dist(B, W, pc), seg_dist(W, PL, pc))
+            route = [PL] if (d_direct > 0.20 or d_direct >= d_via) else [W, PL]
+            P('%s lay-down grip %s cost %.0f route %d (pan dist %.2f / %.2f), z %.2f' % (stage_tag, fmt(PL), cost, len(route), d_direct, d_via, ZC))
+            ok = True
+            for wp in route:
+                m = None
+                pitches = (90.0, 65.0) if float(wp[1]) > -0.05 else (90.0,)
+                for zc in (ZC, ZC - 0.04):
+                    for ptc in pitches:
+                        for cyaw in carry_yaws:
+                            pths = ('line', 'auto') if (zc == ZC and ptc == 90.0 and cyaw == yaw_L) else ('auto',)
+                            for pth in pths:
+                                m = mvq('left', (wp[0], wp[1], zc), g=robo.CLOSE, pitch=ptc, yaw=cyaw, path=pth)
+                                if m.path is not None and m.dist_to_target_m < 0.02:
+                                    break
+                            if m is not None and m.path is not None and m.dist_to_target_m < 0.02:
+                                break
+                        if m is not None and m.path is not None and m.dist_to_target_m < 0.02:
+                            break
+                    if m is not None and m.path is not None and m.dist_to_target_m < 0.02:
+                        break
+                if m is None or m.path is None or m.dist_to_target_m >= 0.02:
+                    ok = False
+                    break
+            if ok:
+                done = True
+                break
+        if not done:
+            PL = top_cands[0][1]
+            for ptc in (90.0, 65.0):
+                for cyaw in (yaw_L, sl.yaw, 0.0):
+                    for zc in (0.90, 0.85):
+                        m = mvq('left', (PL[0], PL[1], zc), g=robo.CLOSE, pitch=ptc, yaw=cyaw, path='auto')
+                        if m.path is not None and m.dist_to_target_m < 0.03:
+                            done = True
+                            break
+                    if done:
+                        break
+                if done:
+                    break
+            P('%s carry fall-back: %s' % (stage_tag, done))
+        if not done:
+            sl2 = robo.state().left
+            PL = np.array(sl2.tcp_pos[:2])
+        mv('left', (PL[0], PL[1], 0.788), g=robo.CLOSE, path='line', tag='lay down')
+        grip('left', robo.OPEN, tag='l release brush')
+        sl = robo.state().left
+        mvq('left', (sl.tcp_pos[0], sl.tcp_pos[1], sl.tcp_pos[2] + 0.06), path='line')
+        go_home('left')
+        return (PL, off_g)
+
+    gap = bc[0] - pc[0]
+    P('brush - dustpan x gap %.3f' % gap)
+    if gap < 0.135:
+        res_b = left_move_brush(bc, ub, brush.grasp_yaw, 'brush')
+        if res_b is not None:
+            PL, off_g = res_b
             nb = loc(['yellow brush', 'scrub brush', 'brush'])
             if nb is not None:
                 bc = np.array(nb.center_xyz[:2])
@@ -833,6 +1084,18 @@ def main():
                 brush_rect = (bc[0], bc[1], 0.26, 0.07, 0.0, 0.025)
             fresh_pan('after brush')
             P('brush now %s; gap %.3f; used %d' % (fmt(bc), bc[0] - pc[0], USED[0]))
+            # v35: if brush is STILL on the left (unreachable by right arm), retry once with left arm to mid-table handoff
+            if bc[0] - pc[0] < 0.13 and bc[0] < -0.02 and nb is not None and USED[0] < BUDGET - 350:
+                P('  brush still on left (%s, gap %.3f): retrying left-arm carry to handoff' % (fmt(bc), bc[0] - pc[0]))
+                ub2 = unit(nb.long_axis_deg)
+                res_b2 = left_move_brush(bc, ub2, nb.grasp_yaw if nb.grasp_yaw is not None else 0.0, 'brushR', force_mid=True)
+                if res_b2 is not None:
+                    nb = loc(['yellow brush', 'scrub brush', 'brush'])
+                    if nb is not None:
+                        bc = np.array(nb.center_xyz[:2])
+                        brush_rect = (bc[0], bc[1], 0.26, 0.07, nb.long_axis_deg, 0.025)
+                    fresh_pan('after brush retry')
+                    P('  brush after left retry %s; gap %.3f' % (fmt(bc), bc[0] - pc[0]))
             # v22: not far enough right (it turned / slid in the grip): the right arm takes it further right
             over = False
             if nb is not None:
@@ -840,7 +1103,7 @@ def main():
                 over = any(in_pan_fp(bc + s_ * u + t_ * np.array([-u[1], u[0]]), 0.01)
                            for s_ in np.linspace(-0.12, 0.12, 9) for t_ in (-0.025, 0.0, 0.025))
                 P('brush over the dustpan: %s' % over)
-            if (bc[0] - pc[0] < 0.13 or over) and nb is not None:
+            if (bc[0] - pc[0] < 0.13 or over) and nb is not None and bc[0] >= -0.08:
                 gy = nb.grasp_yaw if nb.grasp_yaw is not None else 90.0
                 g, gp = top_grasp('right', bc, 0.783, gy, 'r brush')
                 if g is not None and g.holding:
@@ -866,14 +1129,10 @@ def main():
                 else:
                     grip('right', robo.OPEN, tag='r open')
                     go_home('right')
-        else:
-            P('brush not grasped: left as it is')
-            grip('left', robo.OPEN, tag='l open')
-            go_home('left')
     elif LRAISED:
         go_home('left')
     # ---------------- 2. objects: picked up and dropped into the dustpan ----------------
-    def wrist_refine(arm, xy, prompts):
+    def wrist_refine(arm, xy, prompts, allow_servo=True):
         camn = 'cam_%s_wrist' % arm
         best = None
         for p in prompts:
@@ -883,12 +1142,36 @@ def main():
                 continue
             if not s.found or s.center_xyz is None:
                 continue
+            if (s.length_m or 0) > 0.11:
+                continue
             d = float(np.linalg.norm(np.array(s.center_xyz[:2]) - xy))
             if d < 0.04 and (best is None or d < best[0]):
                 best = (d, s)
             if best is not None and best[0] < 0.015:
                 break
-        return None if best is None else best[1]
+        if best is not None:
+            return best[1]
+        if not allow_servo:
+            return None
+        # v32 fallback: discrete planar visual servoing with automatic robot self-occlusion mask
+        try:
+            sr = robo.servo_align(
+                camn,
+                target_xy=[float(xy[0]), float(xy[1])],
+                plane_z=TABLE + 0.012,
+                prompts=list(prompts),
+                search_radius_m=0.045,
+                min_score=0.40,
+                geom_bounds={'min_area_px': 40, 'max_area_px': 25000, 'min_length_m': 0.012, 'max_length_m': 0.095},
+                exclude_robot=True,
+                robot_pad_px=3.0,
+            )
+            if sr.get('found') and not sr.get('truncated_at_border', False):
+                P('  wrist servo fallback %s dist=%.3f sc=%.2f' % (fmt(sr['measured_xy']), sr['dist_m'], sr['score']))
+                return _Pose2D(sr['measured_xy'], sr['measured_axis_deg'], sr['length_m'], sr['width_m'], 0.02, sr['score'], None, sr['area_px'])
+        except Exception as e:
+            P('  wrist servo err', repr(e)[:60])
+        return None
 
     def pan_safe_yaw(q, gl, tag):
         """v29 (random half): the open fingers (inner faces 4.45 cm out, ~1 cm thick, 1.8 cm wide) must not come down on
@@ -913,10 +1196,12 @@ def main():
         return gl
 
     def pick(arm, xy, prompts, tag, open_w=None):
-        """top grasp of a small object near xy; returns (gripper result, grasp z, width) or None"""
+        """top grasp of a small object near xy; returns (gripper result, grasp z, width), 'unreachable', or None"""
         xy = np.array(xy, float)
         h = 0.02
-        gl = 0.0 if arm == 'right' else 0.0
+        gl = 0.0
+        sym = False
+        ax_u = None
         if open_w is not None:
             grip(arm, robo.OPEN, opening=opening_for(open_w), tag=tag + ' open')
         else:
@@ -929,29 +1214,46 @@ def main():
                 break
         if hov is None:
             P('  %s: no hover pose over %s' % (tag, fmt(xy)))
-            return None
+            return 'unreachable'
         s = wrist_refine(arm, xy, prompts)
+        s_init = s
         if s is not None:
             xy = np.array(s.center_xyz[:2])
             if s.height_m is not None and s.views >= 2:
                 h = float(np.clip(s.height_m, 0.012, 0.08))
             gl = s.grasp_yaw if s.grasp_yaw is not None else 0.0
+            if s.long_axis_deg is not None and (s.length_m or 0) > 0.024:
+                ax_u = unit(float(s.long_axis_deg))
+            if s.length_m and s.width_m and float(s.length_m) < 1.35 * float(s.width_m) and float(s.length_m) < 0.055:
+                sym = True
             P('  %s refined %s h %.3f gy %.0f v%d L %s W %s' % (tag, fmt(xy), h, gl, s.views, s.length_m, s.width_m))
             if RANDOM:
                 bp = bud_point(arm, s, tag)            # v28: the white earbud's bud, not the bud/stem junction
                 if bp is not None:
                     xy = bp
-        if RANDOM:
-            gl = pan_safe_yaw(xy, gl, tag)
+        gl = pan_safe_yaw(xy, gl, tag)
+        if in_pan_fp(xy, 0.065):
+            sym = False                                # v40: never let sym=True rotate ±90 deg back into the dustpan wall
         zg = TABLE + max(0.016, min(h * 0.5, h - 0.009))
         if RANDOM and h <= 0.036:
             zg = TABLE + 0.015                         # v28: the lowest the fingertips may go (IK table check)
-        for k, dxy in enumerate(((0.0, 0.0), (0.0, 0.0), (0.0, 0.01))):
+        for k in range(3):
             if k > 0:
                 if USED[0] > BUDGET - 120:
                     break
-            tgt = xy + np.array(dxy)
-            g, gp = top_grasp(arm, tgt, zg, gl, '%s%d' % (tag, k))
+            if k == 0:
+                dxy = np.array([0.0, 0.0])
+            elif RANDOM and ax_u is not None:
+                # v37: along-axis +/-1cm retries so earbuds that slipped at the stem/junction hit the wider bud end
+                dxy = (0.010 if k == 1 else -0.010) * ax_u
+            else:
+                dxy = np.array([0.0, 0.0 if k == 1 else 0.01])
+            tgt = xy + dxy
+            zg_k = zg                                  # v38: never go below TABLE+0.015 (0.779 hits IK table collision)
+            g, gp = top_grasp(arm, tgt, zg_k, gl, '%s%d' % (tag, k), sym=sym)
+            if g is None and k == 0:
+                P('  %s: top_grasp IK unreachable at %s' % (tag, fmt(tgt)))
+                return 'unreachable'
             if g is not None and g.holding and g.width_m is not None and g.width_m > 0.004:
                 sa = robo.state().arm(arm)
                 z0 = sa.tcp_pos[2]
@@ -961,25 +1263,27 @@ def main():
                 m = mv(arm, (sa.tcp_pos[0], sa.tcp_pos[1], z0 + 0.06), g=robo.CLOSE, path='line', tag=tag + ' lift')
                 g2 = grip(arm, robo.CLOSE, tag=tag + ' check')
                 if g2.holding:
-                    return g2, zg, float(g.width_m)
+                    return g2, zg_k, float(g.width_m)
                 P('  %s: lost in the lift' % tag)
             empty = g is not None and not g.holding
             grip(arm, robo.OPEN, tag=tag + ' reopen')
             sa = robo.state().arm(arm)
             mvq(arm, (sa.tcp_pos[0], sa.tcp_pos[1], sa.tcp_pos[2] + 0.05), path='line')
             if k == 0:
-                # look again from above
-                s = wrist_refine(arm, xy, prompts)
+                # look again from above (no servo fallback on empty re-check to prevent phantom retries)
+                s = wrist_refine(arm, xy, prompts, allow_servo=False)
                 if s is not None:
                     xy = np.array(s.center_xyz[:2])
                     gl = s.grasp_yaw if s.grasp_yaw is not None else gl
+                    if s.long_axis_deg is not None and (s.length_m or 0) > 0.024:
+                        ax_u = unit(float(s.long_axis_deg))
                     if RANDOM:
                         bp = bud_point(arm, s, tag + 'b')
                         if bp is not None:
                             xy = bp
-                elif RANDOM and empty:
-                    P('  %s: closed on nothing and not seen again: given up' % tag)   # v28: no blind retries
-                    return None
+                elif empty and s_init is None:
+                    P('  %s: closed on nothing and not seen again: given up' % tag)   # v38: only bail early on unconfirmed phantoms
+                    return 'empty'
         return None
 
     def carry_poses(arm):
@@ -987,9 +1291,12 @@ def main():
             return ((90.0, None), (75.0, 0.0), (60.0, 0.0), (60.0, 45.0), (45.0, 45.0), (30.0, 45.0), (30.0, 90.0), (0.0, 90.0))
         return ((90.0, None), (75.0, 0.0), (60.0, 0.0), (60.0, -45.0), (45.0, 0.0), (45.0, -45.0), (30.0, 0.0), (0.0, 0.0))
 
-    def drop_into_pan(arm, zg, w, tag, try_only=False):
-        """carry the held object over the dustpan and let it go; False when the arm cannot get there"""
-        D = pan_pt(pc, alpha, DROP_L[0], DROP_L[1])[:2]
+    DROPPED = [0]
+
+    def drop_into_pan(arm, zg, w, tag, min_pitch=0.0):
+        """carry the held object over the dustpan (dispersed slots inside SUP_C) and let it go; False when unreachable at >= min_pitch"""
+        slot = DROP_SLOTS[DROPPED[0] % len(DROP_SLOTS)]
+        D = pan_pt(pc, alpha, slot[0], slot[1])[:2]
         sa = robo.state().arm(arm)
         dz = zg - TABLE                         # object bottom = tcp - dz
         z_carry = max(0.87, RIM + 0.01 + dz)
@@ -1000,11 +1307,16 @@ def main():
             yaw_x = wrap(yaw_x + 180.0)
         got = None
         for (pitch, yw) in carry_poses(arm):
-            yaw = yaw_x if pitch == 90.0 else yw
-            for zc in (z_carry, z_carry - 0.015, z_carry + 0.02):
-                m = mvq(arm, (D[0], D[1], zc), g=robo.CLOSE, pitch=pitch, yaw=yaw, roll=0.0)
-                if m.path is not None and m.dist_to_target_m < 0.02:
-                    got = (pitch, yaw, zc)
+            if pitch < min_pitch:
+                continue
+            yaws = (yaw_x, wrap(yaw_x + 180.0), 0.0) if pitch == 90.0 else (yw,)
+            for yaw in yaws:
+                for zc in (z_carry, z_carry - 0.015, z_carry + 0.02):
+                    m = mvq(arm, (D[0], D[1], zc), g=robo.CLOSE, pitch=pitch, yaw=yaw, roll=0.0)
+                    if m.path is not None and m.dist_to_target_m < 0.02:
+                        got = (pitch, yaw, zc)
+                        break
+                if got:
                     break
             if got:
                 break
@@ -1014,6 +1326,13 @@ def main():
         if pitch == 90.0:
             zr = TABLE + 0.016 + dz            # object bottom ~1.3 cm over the dustpan's floor
             m = mvq(arm, (D[0], D[1], zr), g=robo.CLOSE, path='line')
+        elif pitch >= 75.0:
+            zr_low = TABLE + 0.022 + dz        # v34: gentle 15-deg tilt still lowers safely into the open pan
+            m = mvq(arm, (D[0], D[1], zr_low), g=robo.CLOSE, path='line')
+            if m.path is None or m.dist_to_target_m > 0.02:
+                zr = RIM + 0.008 + dz
+                if got[2] > zr + 0.005:
+                    mvq(arm, (D[0], D[1], zr), g=robo.CLOSE, path='line')
         else:
             zr = RIM + 0.008 + dz
             if got[2] > zr + 0.005:
@@ -1022,7 +1341,8 @@ def main():
         grip(arm, robo.OPEN, opening=opening_for(w), tag=tag + ' release')
         mvq(arm, (sa.tcp_pos[0], sa.tcp_pos[1], max(sa.tcp_pos[2] + 0.05, z_carry)), path='line')
         grip(arm, robo.OPEN, tag=tag + ' open')
-        P('  %s dropped at %s pitch %.0f z %.3f' % (tag, fmt(D), pitch, sa.tcp_pos[2]))
+        DROPPED[0] += 1
+        P('  %s dropped at %s slot%d pitch %.0f z %.3f' % (tag, fmt(D), (DROPPED[0] - 1) % len(DROP_SLOTS), pitch, sa.tcp_pos[2]))
         return True
 
     def t_spots(brush_rect, objs):
@@ -1057,24 +1377,90 @@ def main():
         mvq(arm, (sa.tcp_pos[0], sa.tcp_pos[1], sa.tcp_pos[2] + 0.06), path='line')
         return np.array(sa.tcp_pos[:2])
 
+    def prefer_left(xy):
+        """v41: proactive left arm only for x<0.02; right-boundary objects (0.02..0.16) try right arm first and hand off automatically on IK unreachable."""
+        return float(xy[0]) < 0.02
+
+    def _salience(o):
+        if o.get('col'):
+            return float(o.get('diff', 0.0))
+        if o.get('sv') == 'small_hi':
+            return 40.0
+        if o.get('sam'):
+            return 65.0
+        if o.get('arr'):
+            return float(o.get('diff', 0.0)) * 0.55
+        return 30.0
+
     def round_(objs, tag):
         pending = []
-        objs = sorted(objs, key=lambda o: o['xy'][0])
+        is_retry = tag.startswith('R')
+        objs = sorted(objs, key=(lambda o: (-_salience(o), o['xy'][0])) if is_retry else (lambda o: o['xy'][0]))
         spots = t_spots(brush_rect, objs)
-        for i, o in enumerate(objs):
+        right_objs = []
+        left_objs = []
+        for o in objs:
+            if prefer_left(o['xy']):
+                left_objs.append(o)
+            else:
+                right_objs.append(o)
+        if left_objs:
+            P('  %s arm split: %d right, %d left (%s)' % (tag, len(right_objs), len(left_objs),
+                                                          ' '.join(fmt(o['xy']) for o in left_objs)))
+
+        def run_left_direct():
+            for j, o in enumerate(left_objs):
+                if USED[0] > BUDGET - 90:
+                    P('  budget: stop left picks')
+                    break
+                r = pick('left', o['xy'], PROMPTS, '%s L%d' % (tag, j))
+                if r is None or r == 'unreachable' or r == 'empty':
+                    if r == 'empty':
+                        PHANTOM.append(np.array(o['xy']))
+                    if o.get('arr'):
+                        FAILED.append(np.array(o['xy']))
+                    grip('left', robo.OPEN, tag='l open')
+                    continue
+                g, zg2, w2 = r
+                if not drop_into_pan('left', zg2, w2, '%s L%d' % (tag, j)):
+                    P('  left cannot reach the drop point; putting it back')
+                    place_on_table('left', o['xy'], zg2, w2, '%s L%d' % (tag, j))
+
+        left_first = (is_retry and left_objs and right_objs and
+                      max(_salience(o) for o in left_objs) > max(_salience(o) for o in right_objs) + 12.0)
+        if left_first:
+            run_left_direct()
+            left_objs = []
+            sl = robo.state().left
+            if sl.tcp_pos[2] < 0.86:
+                mvq('left', (sl.tcp_pos[0], sl.tcp_pos[1], 0.86), path='line')
+            go_home('left')
+        for i, o in enumerate(right_objs):
             if USED[0] > BUDGET - 140:
                 P('  budget: stop picking')
                 break
             r = pick('right', o['xy'], PROMPTS, '%s r%d' % (tag, i))
-            if r is None:
+            if r == 'unreachable':
+                grip('right', robo.OPEN, tag='r open')
+                if float(o['xy'][0]) < 0.16:
+                    P('  %s r%d unreachable -> handoff to left arm %s' % (tag, i, fmt(o['xy'])))
+                    left_objs.append(o)
+                elif o.get('arr'):
+                    FAILED.append(np.array(o['xy']))
+                continue
+            if r is None or r == 'empty':
+                if r == 'empty':
+                    PHANTOM.append(np.array(o['xy']))
                 if o.get('arr'):
                     FAILED.append(np.array(o['xy']))
                 grip('right', robo.OPEN, tag='r open')
                 continue
             g, zg, w = r
-            if drop_into_pan('right', zg, w, '%s r%d' % (tag, i)):
+            # v34: prefer transfer-to-left over tilted high drop (pitch < 75) when transfer spots and budget allow
+            can_xfer = bool(spots) and (USED[0] < BUDGET - 220)
+            if drop_into_pan('right', zg, w, '%s r%d' % (tag, i), min_pitch=75.0 if can_xfer else 0.0):
                 continue
-            # transfer spot
+            placed = False
             while spots:
                 q = spots.pop(0)
                 if any(np.linalg.norm(q - p[0]) < 0.055 for p in pending):
@@ -1082,20 +1468,25 @@ def main():
                 qq = place_on_table('right', q, zg, w, '%s r%d' % (tag, i))
                 if qq is not None:
                     pending.append((qq, zg, w))
+                    placed = True
                     break
-            else:
+            if not placed:
+                if can_xfer and drop_into_pan('right', zg, w, '%s r%d' % (tag, i), min_pitch=0.0):
+                    continue
                 P('  no transfer spot: dropping where it is')
                 grip('right', robo.OPEN, tag='r open')
         sr = robo.state().right
         if sr.tcp_pos[2] < 0.86:
             mvq('right', (sr.tcp_pos[0], sr.tcp_pos[1], 0.86), path='line')
         go_home('right')
+        if left_objs:
+            run_left_direct()
         for j, (q, zg, w) in enumerate(pending):
             if USED[0] > BUDGET - 90:
                 P('  budget: stop transfers')
                 break
             r = pick('left', q, PROMPTS, '%s l%d' % (tag, j), open_w=w)
-            if r is None:
+            if r is None or r == 'unreachable' or r == 'empty':
                 grip('left', robo.OPEN, tag='l open')
                 continue
             g, zg2, w2 = r
@@ -1107,14 +1498,17 @@ def main():
             mvq('left', (sl.tcp_pos[0], sl.tcp_pos[1], 0.86), path='line')
         go_home('left')
 
-    SURV_PROMPTS = ['white earbuds', 'paper ball', 'brick', 'earbuds', 'small object']
+    SURV_PROMPTS = (['white earbuds', 'paper ball', 'brick', 'earbuds', 'small object'] if RANDOM else ['small cube', 'cube'])
     SURV_POSE = ((0.27, -0.17, 1.05), (0.25, -0.16, 1.02), (0.24, -0.17, 0.99))
+
+    SV_PATT = [False]
 
     def survey(tag):
         """v29 (random half): the right wrist camera straight down from 0.36 m (TCP over (0.27,-0.17), pitch 60): it sees
         x -0.01..0.55, y -0.16..0.06 clear of its own fingers (they hide the image's lower corners) and little of the
         dustpan.  Objects = SAM3 prompts (best mask each) + clear colour blobs (only when there are few), outside the
         dustpan's support circle and off the brush.  Leaves the right arm there."""
+        SV_PATT[0] = False
         out = []
         got = False
         for xyz in SURV_POSE:
@@ -1126,76 +1520,144 @@ def main():
             P('  survey %s: pose not reached' % tag)
             return out
 
+        x_lo = 0.02 if tag == 'start' else -0.03
+        x_hi = 0.385 if tag == 'start' else 0.40
+
         def ok_q(q):
-            if not (-0.03 < q[0] < 0.46 and -0.17 < q[1] < 0.08):
+            if not (x_lo < q[0] < x_hi and -0.17 < q[1] < 0.08):
                 return False
             lx, ly = pan_local(pc, alpha, q)
-            if math.hypot(lx - SUP_C[0], ly - SUP_C[1]) < 0.088:
+            if math.hypot(lx - SUP_C[0], ly - SUP_C[1]) < 0.088 or in_pan_fp(q, 0.015):
                 return False
             u = unit(brush_rect[4]); dd = q - np.array(brush_rect[:2])
-            if abs(np.dot(dd, u)) < 0.145 and abs(cross2(u, dd)) < 0.045:
+            if abs(np.dot(dd, u)) < 0.132 and abs(cross2(u, dd)) < 0.040:
                 return False
             return True
-        for p in SURV_PROMPTS:
-            try:
-                s = robo.locate(p, camera='cam_right_wrist')
-            except Exception:
-                continue
-            if not s.found or s.center_xyz is None or (s.score or 0) < 0.3 or (s.length_m or 0) > 0.08:
-                continue
-            q = np.array(s.center_xyz[:2])
-            if not ok_q(q) or any(np.linalg.norm(o['xy'] - q) < 0.03 for o in out):
-                continue
-            out.append({'xy': q, 'area': int(s.area_px), 'ext': float(s.length_m or 0.03), 'px': (0, 0), 'diff': 0.0, 'sv': p})
+        used_sv_cand = False
         try:
-            K, E = cam('cam_right_wrist')
-            img = robo.image('cam_right_wrist')
-            lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_RGB2LAB).astype(np.float32)
-            bg = cv2.cvtColor(cv2.medianBlur(img, 101), cv2.COLOR_RGB2LAB).astype(np.float32)
-            dd_ = lab - bg
-            dist = np.sqrt((0.5 * dd_[..., 0]) ** 2 + dd_[..., 1] ** 2 + dd_[..., 2] ** 2)
-            msk = (dist > 20.0).astype(np.uint8)
-            msk[240:, :150] = 0                 # its own fingers
-            msk[240:, 490:] = 0
-            msk = cv2.morphologyEx(msk, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-            n, labels, stats, cents = cv2.connectedComponentsWithStats(msk, 8)
-            blobs = []
-            for i in range(1, n):
-                area = int(stats[i, cv2.CC_STAT_AREA])
-                bw, bh = int(stats[i, cv2.CC_STAT_WIDTH]), int(stats[i, cv2.CC_STAT_HEIGHT])
-                x0, y0 = int(stats[i, cv2.CC_STAT_LEFT]), int(stats[i, cv2.CC_STAT_TOP])
-                if area < 250 or max(bw, bh) > 100 or x0 <= 0 or y0 <= 0 or x0 + bw >= 639 or y0 + bh >= 479:
+            surv_specific = [p for p in SURV_PROMPTS if p != 'small object']
+            cands = robo.detect_candidates(
+                'cam_right_wrist',
+                prompts=surv_specific,
+                plane_z=TABLE + 0.012,
+                min_score=0.35,
+                workspace_xy=[x_lo, x_hi, -0.17, 0.08],
+                exclude_robot=True,
+                robot_pad_px=4.0,
+                geom_bounds={'min_area_px': 120, 'max_area_px': 25000, 'min_length_m': 0.012, 'max_length_m': 0.085},
+                dedup_radius_m=0.028,
+                early_stop_on_hit=False,
+                max_candidates=8,
+                return_masks=False,
+            )
+            used_sv_cand = True
+            for c in cands:
+                q = np.array(c['xy'], float)
+                if not ok_q(q) or any(np.linalg.norm(o['xy'] - q) < 0.03 for o in out):
                     continue
-                pq = pix2plane(K, E, cents[i][1], cents[i][0], TABLE + 0.012)
-                q = np.array([pq[0], pq[1]])
-                if ok_q(q):
-                    blobs.append((q, area))
-            if len(blobs) <= 5:
-                for q, area in blobs:
-                    if not any(np.linalg.norm(o['xy'] - q) < 0.03 for o in out):
-                        out.append({'xy': q, 'area': area, 'ext': 0.03, 'px': (0, 0), 'diff': 0.0, 'sv': 'blob'})
-            P('  survey %s: %d blobs%s' % (tag, len(blobs), '' if len(blobs) <= 5 else ' (pattern: ignored)'))
+                out.append({'xy': q, 'area': int(c['area_px']), 'ext': float(c['length_m'] or 0.03),
+                            'px': (0, 0), 'diff': 0.0, 'sv': str(c.get('prompt', 'cand')), 'sam': 1})
+            # High-confidence generic fallback ONLY for salient non-category objects on RANDOM (stricter on retry rounds to prevent FPs)
+            if RANDOM and len(out) < (4 if tag == 'start' else 2):
+                gen = robo.detect_candidates(
+                    'cam_right_wrist',
+                    prompts=['small object'],
+                    plane_z=TABLE + 0.012,
+                    min_score=(0.62 if tag == 'start' else 0.72),
+                    workspace_xy=[x_lo, x_hi, -0.17, 0.08],
+                    exclude_robot=True,
+                    robot_pad_px=4.0,
+                    geom_bounds={'min_area_px': 150, 'max_area_px': 22000, 'min_length_m': 0.014, 'max_length_m': 0.080},
+                    dedup_radius_m=0.030,
+                    early_stop_on_hit=False,
+                    max_candidates=(4 if tag == 'start' else 2),
+                    return_masks=False,
+                )
+                for c in gen:
+                    q = np.array(c['xy'], float)
+                    if not ok_q(q) or any(np.linalg.norm(o['xy'] - q) < 0.035 for o in out):
+                        continue
+                    out.append({'xy': q, 'area': int(c['area_px']), 'ext': float(c['length_m'] or 0.03),
+                                'px': (0, 0), 'diff': 0.0, 'sv': 'small_hi', 'sam': 1})
         except Exception as e:
-            P('  survey blobs error', repr(e)[:80])
+            P('  survey cand err', repr(e)[:60])
+        if not used_sv_cand:
+            for p in SURV_PROMPTS:
+                try:
+                    s = robo.locate(p, camera='cam_right_wrist')
+                except Exception:
+                    continue
+                if not s.found or s.center_xyz is None or (s.score or 0) < 0.3 or (s.length_m or 0) > 0.08:
+                    continue
+                q = np.array(s.center_xyz[:2])
+                if not ok_q(q) or any(np.linalg.norm(o['xy'] - q) < 0.03 for o in out):
+                    continue
+                out.append({'xy': q, 'area': int(s.area_px), 'ext': float(s.length_m or 0.03), 'px': (0, 0), 'diff': 0.0, 'sv': p})
+        if RANDOM:
+            try:
+                K, E = cam('cam_right_wrist')
+                img = robo.image('cam_right_wrist')
+                lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_RGB2LAB).astype(np.float32)
+                bg = cv2.cvtColor(cv2.medianBlur(img, 101), cv2.COLOR_RGB2LAB).astype(np.float32)
+                dd_ = lab - bg
+                dist = np.sqrt((0.5 * dd_[..., 0]) ** 2 + dd_[..., 1] ** 2 + dd_[..., 2] ** 2)
+                msk = (dist > 20.0).astype(np.uint8)
+                msk[240:, :150] = 0                 # its own fingers
+                msk[240:, 490:] = 0
+                msk = cv2.morphologyEx(msk, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+                n, labels, stats, cents = cv2.connectedComponentsWithStats(msk, 8)
+                blobs = []
+                for i in range(1, n):
+                    area = int(stats[i, cv2.CC_STAT_AREA])
+                    bw, bh = int(stats[i, cv2.CC_STAT_WIDTH]), int(stats[i, cv2.CC_STAT_HEIGHT])
+                    x0, y0 = int(stats[i, cv2.CC_STAT_LEFT]), int(stats[i, cv2.CC_STAT_TOP])
+                    if area < 250 or max(bw, bh) > 100 or x0 <= 0 or y0 <= 0 or x0 + bw >= 639 or y0 + bh >= 479:
+                        continue
+                    pq = pix2plane(K, E, cents[i][1], cents[i][0], TABLE + 0.012)
+                    q = np.array([pq[0], pq[1]])
+                    if ok_q(q):
+                        blobs.append((q, area))
+                if len(blobs) > 7:
+                    SV_PATT[0] = True
+                else:
+                    for q, area in blobs:
+                        if not any(np.linalg.norm(o['xy'] - q) < 0.03 for o in out):
+                            out.append({'xy': q, 'area': area, 'ext': 0.03, 'px': (0, 0), 'diff': 0.0, 'sv': 'blob'})
+                P('  survey %s: %d blobs%s' % (tag, len(blobs), '' if len(blobs) <= 7 else ' (pattern: ignored)'))
+            except Exception as e:
+                P('  survey blobs error', repr(e)[:80])
         P('  survey %s: %s' % (tag, ' '.join('%s/%s' % (fmt(o['xy']), o['sv'][:6]) for o in out)))
         return out
 
     P('objects: %d, used %d' % (len(objs0), USED[0]))
     objs = detect('before picks', brush_rect)
-    if RANDOM and BUDGET - USED[0] > 300:
+    if BUDGET - USED[0] > 300:
         try:
             sv = survey('start')
-            if len(objs) > 7:                   # a patterned table: keep the head objects the survey confirms
-                objs = [o for o in objs if any(np.linalg.norm(o['xy'] - q['xy']) < 0.035 for q in sv)]
-                P('  patterned table: %d head objects confirmed' % len(objs))
+            col_cnt = sum(1 for o in objs if o.get('col'))
+            is_patt = RANDOM and ((col_cnt >= 8) or SV_PATT[0])
+            if is_patt:                         # v38: preserve high-contrast col objects AND large head+wrist-blob dual-confirmed objects
+                sv_sam = [q for q in sv if q.get('sam')]
+                sv_blobs = [q for q in sv if not q.get('sam')]
+                objs = [o for o in objs if (not o.get('col'))
+                        or (o.get('diff', 0.0) >= 55.0 and o.get('area', 0) >= 80)
+                        or (o.get('area', 0) >= 220 and o.get('diff', 0.0) >= 36.0
+                            and any(np.linalg.norm(o['xy'] - b['xy']) < 0.04 for b in sv_blobs))]
+                P('  patterned table: %d head objects kept (col=%d, sv_patt=%d, sv_sam=%d)' % (len(objs), col_cnt, int(SV_PATT[0]), len(sv_sam)))
             for q in sv:
-                if not any(np.linalg.norm(o['xy'] - q['xy']) < 0.035 for o in objs):
+                if is_patt and not q.get('sam'):
+                    continue
+                matched = [o for o in objs if np.linalg.norm(o['xy'] - q['xy']) < 0.045]
+                if matched:
+                    matched[0]['xy'] = q['xy']  # prefer parallax-free straight-down wrist survey coordinate
+                else:
                     objs.append(q)
         except Done:
             raise
         except Exception as e:
             P('  survey error', repr(e)[:80])
     FAILED = []
+    PHANTOM = []
     round_(objs, 'A')
 
     def finish(tag):
@@ -1223,15 +1685,57 @@ def main():
         return math.hypot(lx - SUP_C[0], ly - SUP_C[1]) < r
 
     def arrivals(img, tag):
+        """v39: DINOv2 dense patch change detection + SAM3 point confirmation with exact robot & 3D pan-handle mask."""
+        out = []
+        used_dino = False
+        pan_m = pan_excl(0.010)
+        try:
+            sup_w = pan_pt(pc, alpha, SUP_C[0], SUP_C[1])[:2]
+            cands = robo.detect_changes(
+                'cam_head',
+                ref_step=0,
+                plane_z=TABLE + 0.012,
+                min_change_score=0.20,
+                workspace_xy=[-0.40, 0.40, -0.30, 0.25],
+                exclude_circles_xyr=[[float(sup_w[0]), float(sup_w[1]), 0.075]],
+                exclude_robot=True,
+                robot_pad_px=2.0,
+                geom_bounds={'min_area_px': 25, 'max_area_px': 4500, 'min_length_m': 0.012, 'max_length_m': 0.095},
+                confirm_with_sam3=True,
+                min_sam_score=0.24,
+                dedup_radius_m=0.028,
+                max_candidates=8,
+                return_masks=False,
+            )
+            used_dino = True
+            for c in cands:
+                q = np.array(c['xy'], float)
+                r, cc = int(round(c['rc'][0])), int(round(c['rc'][1]))
+                if in_circle(q) or (0 <= r < 480 and 0 <= cc < 640 and pan_m[r, cc]):
+                    continue
+                big_chg = (int(c['area_px']) >= 200 and float(c['change_score']) >= 0.45)
+                if q[0] > 0.40 or any(math.hypot(q[0] - gx, q[1] - gy) < 0.04 for gx, gy, gr in GBLOBS if not (big_chg and abs(gy + 0.168) < 0.01)):
+                    continue
+                if any(np.linalg.norm(q - f) < 0.02 for f in FAILED):
+                    continue
+                u = unit(brush_rect[4]); dd = q - np.array(brush_rect[:2])
+                if abs(np.dot(dd, u)) < 0.130 and abs(cross2(u, dd)) < 0.038:
+                    continue
+                out.append({'xy': q, 'area': int(c['area_px']), 'ext': float(c['length_m']), 'px': (r, cc),
+                            'diff': float(c['change_score']) * 100.0, 'arr': 1, 'dino_chg': 1})
+            P('  arrivals(dinov2) %s: %s' % (tag, ' '.join('%s/a%d/d%.2f' % (fmt(o['xy']), o['area'], o['diff'] / 100.0) for o in out)))
+        except Exception as e:
+            P('  arrivals dinov2 err', repr(e)[:70])
+        if used_dino:
+            return out
         lab = lab_of(img)
         ch = ldist(lab, LAB0)
         objn = ldist(lab, cv2.cvtColor(cv2.medianBlur(img, 45), cv2.COLOR_RGB2LAB).astype(np.float32))
         X, Y = XY
-        roi = (X > -0.42) & (X < 0.46) & (Y > -0.32) & (Y < 0.30)
+        roi = (X > -0.40) & (X < 0.40) & (Y > -0.30) & (Y < 0.25) & (~pan_m)
         m = (roi & (ch > 16)).astype(np.uint8)
         m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         n, labels, stats, cents = cv2.connectedComponentsWithStats(m, 8)
-        out = []
         for i in range(1, n):
             area = int(stats[i, cv2.CC_STAT_AREA])
             if area < 20:
@@ -1248,12 +1752,12 @@ def main():
             q = np.array([p[0], p[1]])
             if in_circle(q):
                 continue
-            if q[0] > 0.43 or any(math.hypot(q[0] - gx, q[1] - gy) < 0.04 for gx, gy, gr in GBLOBS):
+            if q[0] > 0.40 or any(math.hypot(q[0] - gx, q[1] - gy) < 0.04 for gx, gy, gr in GBLOBS):
                 continue                      # a parked gripper's fingers / wrist (they differ a little from step 0)
             if any(np.linalg.norm(q - f) < 0.02 for f in FAILED):
                 continue                      # a repair pick already failed here
             u = unit(brush_rect[4]); dd = q - np.array(brush_rect[:2])
-            if abs(np.dot(dd, u)) < 0.14 and abs(cross2(u, dd)) < 0.045:
+            if abs(np.dot(dd, u)) < 0.130 and abs(cross2(u, dd)) < 0.038:
                 continue                      # on the brush
             out.append({'xy': q, 'area': area, 'ext': ext, 'px': (int(r), int(c)), 'diff': float(np.median(ch[sel])), 'arr': 1})
         P('  arrivals %s: %s' % (tag, ' '.join('%s/a%d/e%.2f' % (fmt(o['xy']), o['area'], o['ext']) for o in out)))
@@ -1262,9 +1766,9 @@ def main():
     def leftovers(tag):
         img = robo.image('cam_head')
         ex = [brush_rect]
-        msk = pan_excl(0.015)          # both arms are home here: their blobs are removed by not_gripper
-        objs = not_gripper(compact(detect_objects(img, XY, ex, msk, tag, box=(-0.40, 0.44, -0.30, 0.15)), 0.08))
-        objs = not_gripper(sam_add(objs, msk, brush_rect, (-0.40, 0.44, -0.30, 0.15), tag))
+        msk = pan_excl(0.012) | arm_mask(['left', 'right'])
+        objs = not_gripper(compact(detect_objects(img, XY, ex, msk, tag, box=(-0.40, 0.40, -0.30, 0.14)), 0.08))
+        objs = not_gripper(sam_add(objs, msk, brush_rect, (-0.40, 0.40, -0.30, 0.14), tag, excl_robot=True))
         objs = [o for o in objs if all(np.linalg.norm(o['xy'] - q) > 0.025 for q in STATIC)]
         # only things in the objects' region or around the dustpan count
         objs = [o for o in objs if (o['xy'][0] > -0.05 and o['xy'][1] > -0.30) or np.linalg.norm(o['xy'] - pc) < 0.22]
@@ -1274,14 +1778,9 @@ def main():
                     objs.append(a)
         except Exception as e:
             P('  arrivals error', repr(e)[:80])
-        if RANDOM:
-            # v29: blobs of the parked arms seen in every layout (a fingertip at (+-0.351,-0.123); the wrists beyond |x| 0.37,
-            # y < -0.24): v28's repair rounds spent their picks on them while the real leftover went unseen
-            n0 = len(objs)
-            objs = [o for o in objs if not (abs(abs(o['xy'][0]) - 0.351) < 0.016 and abs(o['xy'][1] + 0.123) < 0.016)
-                    and not (abs(o['xy'][0]) > 0.37 and o['xy'][1] < -0.24) and not (abs(o['xy'][0]) > 0.40 and o['xy'][1] < -0.17)]
-            if len(objs) < n0:
-                P('  %s: %d parked-arm blobs dropped' % (tag, n0 - len(objs)))
+        objs = not_gripper(objs)
+        if PHANTOM:
+            objs = [o for o in objs if all(np.linalg.norm(o['xy'] - p) > 0.020 for p in PHANTOM)]
         return objs
 
     finish('first')
@@ -1292,10 +1791,11 @@ def main():
             try:
                 img_ = robo.image('cam_head')
                 ign_ = arm_mask(['left', 'right']) | rect_mask(XY, brush_rect[0], brush_rect[1], 0.27, 0.075, brush_rect[4], 0.015)
-                i_old = pan_iou(img_, pc, alpha, ign_)
+                pm_ = _sam_pan_mask(pc) if USE_SAM_PAN else None
+                i_old = pan_iou(img_, pc, alpha, ign_, mask=pm_)
                 pc0, a0 = np.array(pc), float(alpha)
-                fresh_pan('repair%d' % it)          # v29: a knocked dustpan moves the drop point and the 'inside' test
-                i_new = pan_iou(img_, pc, alpha, ign_)
+                fresh_pan('repair%d' % it, sam_mask=pm_)
+                i_new = pan_iou(img_, pc, alpha, ign_, mask=pm_)
                 if i_new < i_old + 0.08:            # v31: only a clearly better outline replaces the old pose
                     pc, alpha = pc0, a0
                 P('  repair%d dustpan IoU old %.2f new %.2f -> %s %.0f' % (it, i_old, i_new, fmt(pc), alpha))
@@ -1304,15 +1804,27 @@ def main():
             except Exception as e:
                 P('  fresh_pan error', repr(e)[:80])
         left_ = leftovers('retry%d' % it)
-        if RANDOM and BUDGET - USED[0] > 160:
+        did_survey = False
+        if BUDGET - USED[0] > 160:
             try:
                 sv_ = survey('retry%d' % it)
-                if len(left_) > 7:                  # v31: a patterned table in a repair round too
-                    left_ = [o for o in left_ if any(np.linalg.norm(o['xy'] - q['xy']) < 0.035 for q in sv_)]
-                    P('  patterned table: %d head leftovers confirmed' % len(left_))
+                did_survey = True
+                col_cnt_ = sum(1 for o in left_ if o.get('col'))
+                is_patt_ = RANDOM and ((col_cnt_ >= 8) or SV_PATT[0])
+                if is_patt_:                        # v38: preserve high-contrast col objects & large head+wrist-blob dual-confirmed objects
+                    sv_sam_ = [q for q in sv_ if q.get('sam')]
+                    sv_blobs_ = [q for q in sv_ if not q.get('sam')]
+                    left_ = [o for o in left_ if (not o.get('col'))
+                             or (o.get('diff', 0.0) >= 55.0 and o.get('area', 0) >= 80)
+                             or (o.get('area', 0) >= 220 and o.get('diff', 0.0) >= 36.0
+                                 and any(np.linalg.norm(o['xy'] - b['xy']) < 0.04 for b in sv_blobs_))]
+                    P('  patterned table: %d head leftovers kept (col=%d, sv_patt=%d, sv_sam=%d)' % (len(left_), col_cnt_, int(SV_PATT[0]), len(sv_sam_)))
                 for q in sv_:
-                    if not any(np.linalg.norm(o['xy'] - q['xy']) < 0.035 for o in left_) and \
-                            not any(np.linalg.norm(q['xy'] - f) < 0.02 for f in FAILED):
+                    if is_patt_ and not q.get('sam'):
+                        continue
+                    if not any(np.linalg.norm(o['xy'] - q['xy']) < 0.045 for o in left_) and \
+                            not any(np.linalg.norm(q['xy'] - f) < 0.02 for f in FAILED) and \
+                            not any(np.linalg.norm(q['xy'] - p) < 0.02 for p in PHANTOM):
                         q['arr'] = 1
                         left_.append(q)
             except Done:
@@ -1321,7 +1833,7 @@ def main():
                 P('  survey error', repr(e)[:80])
         P('retry %d: %d objects left, %d steps left' % (it, len(left_), BUDGET - USED[0]))
         if not left_:
-            if RANDOM:
+            if did_survey:
                 go_home('right')
             break
         round_(left_, 'R%d' % it)
