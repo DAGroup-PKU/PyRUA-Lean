@@ -62,6 +62,7 @@ from typing import Any
 from ..prompt import TaskCard
 from ..robodojo import _arm_state
 from . import robodojo_tools as tools
+from .chansey import Endpoint, RemoteBackend
 from .robodojo_native import CAMERAS, NativeBackend, NativeToolkit
 from .xpolicylab_bridge import EPISODE_END_VAR, Bridge, BridgeEnv, check_client_episode_end, serve
 
@@ -140,6 +141,10 @@ def _opening(value: Any) -> float:
 
 
 def add_boot_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--chansey-url", help="use Chansey for remote RGB-D RoboDojo (default local)")
+    parser.add_argument("--chansey-pins", type=Path, help="independent backend, cell and revision manifest")
+    parser.add_argument("--chansey-credentials", type=Path, help="mounted directory with cert and token")
+    parser.add_argument("--attempt-id", help="unique Chansey attempt identifier (default random)")
     parser.add_argument(
         "--source-root",
         default=os.environ.get("ROBODOJO_SOURCE_ROOT"),
@@ -160,6 +165,16 @@ def add_boot_args(parser: argparse.ArgumentParser) -> None:
 
 
 def boot_options(args: argparse.Namespace) -> dict[str, Any]:
+    if getattr(args, "chansey_url", None):
+        if not args.chansey_pins:
+            raise ValueError("--chansey-url requires --chansey-pins")
+        return dict(
+            chansey=Endpoint(args.chansey_url, args.chansey_pins, args.chansey_credentials),
+            attempt_id=args.attempt_id,
+            eval_seed=args.eval_seed,
+        )
+    if any(getattr(args, k, None) for k in ("chansey_pins", "chansey_credentials", "attempt_id")):
+        raise ValueError("Chansey options require --chansey-url")
     return {
         "source_root": getattr(args, "source_root", None),
         "xpolicylab_root": getattr(args, "xpolicylab_root", None),
@@ -404,9 +419,14 @@ def boot(
     bridge: Bridge | None = None,
     depth: bool = True,
     episode_end: str = "evaluator",
+    chansey: Endpoint | None = None,
+    attempt_id: str | None = None,
     **_: Any,
-) -> tuple[NativeToolkit, list[Any]]:
+) -> tuple[NativeToolkit | RemoteBackend, list[Any]]:
     """Start the policy server and RoboDojo's evaluation client; return ``(toolkit, daemons)``.
+
+    Pass a Chansey endpoint to connect to a remote RGB-D host under ``finish``.
+    The toolkit then owns the session until closed.
 
     ``env_only`` leaves SAM3 out (enough to dump a task card).  With ``bridge`` nothing is
     started: the evaluation client is already talking to a policy server that serves that
@@ -424,6 +444,17 @@ def boot(
     if eval_seed not in EVAL_SEEDS:
         raise ValueError(f"eval_seed must be one of {EVAL_SEEDS}")
     out_dir.mkdir(parents=True, exist_ok=True)
+    if chansey is not None:
+        if bridge is not None or not depth or episode_end != "finish":
+            raise ValueError("Chansey requires standalone RGB-D RoboDojo with episode_end=finish")
+        remote = RemoteBackend(chansey, cell, eval_seed, attempt_id)
+        try:
+            # Record the original request even if startup never returns a session ID.
+            (out_dir / "host.json").write_text(json.dumps(remote.identity, indent=2) + "\n")
+            return remote.reset(boot_timeout_s), []
+        except BaseException:
+            remote.close()
+            raise
     if bridge is not None:
         bridge.first_obs(boot_timeout_s)
         check_client_episode_end(bridge, episode_end)
@@ -501,17 +532,23 @@ def boot(
     return toolkit, daemons
 
 
-def make_backend(toolkit: NativeToolkit) -> NativeBackend:
+def make_backend(toolkit: NativeToolkit | RemoteBackend) -> NativeBackend | RemoteBackend:
+    if isinstance(toolkit, RemoteBackend):
+        return toolkit
     return NativeBackend(toolkit)
 
 
-def dump_card(toolkit: NativeToolkit, cell: Cell, out_dir: Path, robot: str = ROBOT) -> TaskCard:
+def dump_card(
+    toolkit: NativeToolkit | RemoteBackend, cell: Cell, out_dir: Path, robot: str = ROBOT
+) -> TaskCard:
     """Write ``card.json`` plus the step-0 images and return the card.
 
     Both arms' initial grasp points, gripper angles and openings, the task's own native-action
     budget and the station's numbers.  Nothing privileged.
     """
 
+    if isinstance(toolkit, RemoteBackend):
+        return toolkit.dump_card(out_dir)
     record = toolkit.state.records[0]
     raw = record["state"]
     card_dir = out_dir / "card"

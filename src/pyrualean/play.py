@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import sys
 import time
 from pathlib import Path
@@ -159,6 +160,9 @@ def play_episode(
     adapter = get_adapter(robot)
     host = adapter.host_module()
     boot_options = dict(boot_options or {})
+    using_chansey = boot_options.get("chansey") is not None
+    if using_chansey and adapter.name != "robodojo_xpl":
+        raise ValueError("Chansey requires robodojo_xpl")
     protocol = check_episode_end(episode_end)
     # the class that presents the coder API, and a scene in the canonical frame from a host that
     # has to translate its own
@@ -225,7 +229,11 @@ def play_episode(
         backend = host.make_backend(toolkit)
         card = host.dump_card(toolkit, cell, out_dir)
         result["task_language"] = card.task_language
-        robo = robot_cls(backend, ledger=ledger)
+        if using_chansey:
+            result["max_episode_steps"] = card.max_env_steps
+        # Remote hosts expose a narrower interface to generated Python.
+        robot_backend = getattr(backend, "robot_backend", None)
+        robo = robot_cls(robot_backend() if robot_backend else backend, ledger=ledger)
         # The contract tells the agent its working directory is the scratch workspace; make that
         # true for code run by the `python` tool.  Everything the host touches from here on uses
         # absolute paths.
@@ -255,6 +263,9 @@ def play_episode(
             raise ValueError("no model endpoint: pass --base-url (or set OPENAI_BASE_URL)")
         result["host"]["base_url"] = base_url
         policy_started = time.perf_counter()
+        if using_chansey:
+            # An interrupted motion is never a retryable pre-policy boot failure.
+            result["status"] = "running"
         attempts = 0
         generation: dict[str, Any] | None = None
         while True:
@@ -376,6 +387,17 @@ def play_episode(
         else:
             result["status"] = "error"
     finally:
+        if toolkit is not None and using_chansey:
+            result["host"]["chansey"] = toolkit.metadata
+            try:
+                toolkit.close()
+            except Exception as exc:
+                result.update(
+                    status="error",
+                    environment_success=False,
+                    error={"type": type(exc).__name__, "message": str(exc)},
+                )
+            toolkit = None
         result["calls"] = len(ledger)
         result["stateful_calls"] = ledger.stateful_calls()
         result["env_steps"] = ledger.env_steps()
@@ -494,7 +516,16 @@ def main(argv: list[str] | None = None) -> int:
     parser, host = build_parser(known.robot)
     args = parser.parse_args(argv)
     cell = host.cell_from_args(args)
-    result = play_episode(cell, args.out.resolve(), **episode_options(args, known.robot, host))
+    options = episode_options(args, known.robot, host)
+    if getattr(args, "chansey_url", None):
+        # Let play_episode's finally run on an orchestrator's graceful stop.
+        previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
+        try:
+            result = play_episode(cell, args.out.resolve(), **options)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+    else:
+        result = play_episode(cell, args.out.resolve(), **options)
     ending = result.get("ending") or {}
     print(
         json.dumps(

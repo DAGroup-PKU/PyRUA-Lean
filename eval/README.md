@@ -1,5 +1,10 @@
 # Evaluation
 
+For a standalone [remote RoboDojo episode](chansey/README.md), use
+`pyrualean play --robot robodojo_xpl --chansey-url ...`. The Chansey
+development deployment serves one layout from set 0. Keep its results
+separate from the set 2 benchmark below.
+
 `run.py` runs one benchmark's protocol against the PyRUA-Coder API (any OpenAI-compatible endpoint
 serving the model works the same way); `summarize.py` turns the output into the paper's numbers.
 

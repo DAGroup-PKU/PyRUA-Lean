@@ -1,0 +1,15 @@
+{
+  "backend": "robodojo",
+  "cell": {"task": "stack_blocks", "layout_set": 0, "layout": 3},
+  "revisions": {
+    "harness": "fbabc0e341b0aad39cde12dd5c49e34a112846b3",
+    "robodojo": "cb2a37d58dbbeb2777b0c2b30e97ecb8ab91095c",
+    "xpolicylab": "53c5da5a01bc720d1cf0e6ab6ed212e8cef0eda2",
+    "isaaclab": "afca7b09d60d8beb9c1cb28b43066499940b969b",
+    "curobo": "d17b54ce32cba095c0b000c4c58777075d11de0e",
+    "assets": "deb0a0768481cf7ade6aa007e2be40dffa6662f9",
+    "layout": "92c4fa2f28048f71574a619dd6453eec9cfe5bac8822dcb9b39f5591bd9eb401",
+    "sam3": "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e",
+    "isaacsim": "5_1_0"
+  }
+}

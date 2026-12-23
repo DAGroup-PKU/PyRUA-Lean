@@ -74,6 +74,10 @@ In simulation, with this release:
 
 ## Getting Started
 
+For a CPU-only harness with RoboDojo, use the [Chansey backend](eval/chansey/README.md).
+The simulator, RGB-D assets, SAM3 and official checker run on the service.
+The instructions below use local simulators.
+
 Sign in at [pyrua-coder-api.pku-dagroup.com](https://pyrua-coder-api.pku-dagroup.com/) with
 GitHub and create an API key. The harness runs the simulator and SAM3 on your machine and asks the
 API for the code to run. You need Linux with an NVIDIA GPU (about 7 GB free for SAM3), Python 3.11

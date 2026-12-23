@@ -1,0 +1,5 @@
+{
+  "backend": "fake",
+  "cell": {"task": "stack_blocks", "layout_set": 0, "layout": 3},
+  "revisions": {"fixture": "depth-v1"}
+}
