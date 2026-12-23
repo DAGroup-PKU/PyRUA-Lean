@@ -630,6 +630,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "use a new --out when changing the benchmark, model, endpoint or cell selection"
         )
+    if args.bench == "robodojo" and previous.get("robodojo_policy") != args.robodojo_policy:
+        parser.error("use a new --out when --robodojo-policy differs or is missing from run.json")
     for sub in ("claims", "done", "ep"):
         (out_root / sub).mkdir(parents=True, exist_ok=True)
     if args.reclaim:
