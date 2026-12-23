@@ -54,7 +54,7 @@ def load_policy(
     entrypoint: str = "run",
     builtins: dict[str, Any] | None = None,
 ) -> Callable[..., Any]:
-    """Import ``path`` as a fresh module and return its ``entrypoint`` callable.
+    """Load the current source at ``path`` in a fresh module and return its entrypoint.
 
     ``builtins`` (see :func:`pyrualean.sandbox.make_builtins`) becomes the
     module's ``__builtins__``, so the program's imports and ``open`` calls
@@ -76,7 +76,11 @@ def load_policy(
     if parent not in sys.path:
         sys.path.insert(0, parent)
     try:
-        spec.loader.exec_module(module)
+        # Generated policies may be rewritten within the timestamp resolution
+        # of bytecode caches, even when their contents have changed. Always
+        # execute the current source while retaining the module namespace.
+        code = compile(location.read_bytes(), str(location), "exec", dont_inherit=True)
+        exec(code, module.__dict__)
     except Exception as exc:
         sys.modules.pop(module_name, None)
         raise PolicyLoadError(f"importing {location} failed: {exc}") from exc

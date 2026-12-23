@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import py_compile
 import time
 
 import pytest
@@ -87,3 +89,19 @@ def test_policy_except_exception_cannot_swallow_episode_finished(robo):
 
     outcome = run_policy(stubborn, robo)
     assert outcome.status == "finished"
+
+
+def test_load_policy_uses_source_even_with_timestamp_valid_bytecode(tmp_path):
+    policy = _write(tmp_path, "policy.py", "def run(robo):\n    return 'one'\n")
+    py_compile.compile(str(policy), doraise=True)
+    original = policy.stat()
+    policy.write_text("def run(robo):\n    return 'two'\n", encoding="utf-8")
+    os.utime(policy, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert policy.stat().st_size == original.st_size
+    assert load_policy(policy)(None) == "two"
+
+
+def test_load_policy_preserves_source_encoding(tmp_path):
+    policy = tmp_path / "encoded.py"
+    policy.write_bytes("# coding: latin-1\ndef run(robo):\n    return 'café'\n".encode("latin-1"))
+    assert load_policy(policy)(None) == "café"

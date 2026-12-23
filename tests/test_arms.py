@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import py_compile
 
 import pytest
 
@@ -235,3 +237,18 @@ def test_python_tool_call_budget(tmp_path, robo):
     # further motion raises EpisodeFinished inside a cell; the tool still answers
     fourth = kit.execute_tool("python", {"code": "print(4)"})
     assert "call budget exhausted" in fourth.result["error"]
+
+
+def test_run_program_path_uses_edited_source(program):
+    policy = program.workspace / "policy.py"
+    policy.write_text("def run(robo):\n    print('one')\n", encoding="utf-8")
+    py_compile.compile(str(policy), doraise=True)
+    first = program.execute_tool("run_program", {"path": policy.name})
+    assert first.result["stdout"] == "one\n"
+    original = policy.stat()
+    policy.write_text("def run(robo):\n    print('two')\n", encoding="utf-8")
+    os.utime(policy, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert policy.stat().st_size == original.st_size
+    second = program.execute_tool("run_program", {"path": policy.name})
+    assert second.result["status"] == "completed"
+    assert second.result["stdout"] == "two\n"
