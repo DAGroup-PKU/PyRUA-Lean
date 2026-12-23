@@ -3,6 +3,36 @@
   "base_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/",
   "issues": [
     {
+      "day": "2026-12-24",
+      "window_start": "2026-12-23T06:00:00+08:00",
+      "window_end": "2026-12-24T06:00:00+08:00",
+      "coverage_complete": true,
+      "group_counts": {
+        "pyrua-community-v1": 5,
+        "pyrua-community-v2": 34
+      },
+      "text_count": 25,
+      "pdf_sha256": "9c478d6f19c6bff981683d37d3e18e95a3e2946fe20309ec2614beacce8ff7e0",
+      "quality_passed": true,
+      "editorial_mode": "llm",
+      "title": "PyRUA 社区日报 · 2026-12-24",
+      "tldr": "本期聚焦两项技术反馈：一是将面向夹爪训练的API直接接入灵巧手时易碰倒目标物，可能涉及训练适配差异与末端轨迹避障缺失，可尝试在提示词中补充避障提醒；二是JEPA最新演示视频虽仅1.8M体量，但泛化性仍显不足。",
+      "theme_count": 2,
+      "member_count": 11,
+      "resource_count": 0,
+      "theme_titles": [
+        "灵巧手接入夹爪API频发碰倒：训练适配差异与轨迹避障排查",
+        "JEPA最新演示视频：1.8M小体量与泛化性不足的权衡"
+      ],
+      "pdf_filename": "PyRUA社区日报_20261224.pdf",
+      "groups": [
+        "PyRUA 社区交流群",
+        "PyRUA社区交流群二群"
+      ],
+      "url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-24/",
+      "pdf_url": "https://dagroup-pku.github.io/PyRUA-Lean/daily/2026-12-24/PyRUA社区日报_20261224.pdf"
+    },
+    {
       "day": "2026-12-23",
       "window_start": "2026-12-22T06:00:00+08:00",
       "window_end": "2026-12-23T06:00:00+08:00",

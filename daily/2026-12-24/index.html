@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PyRUA-Daily · 2026-12-24 社区日报</title>
+<meta name="description" content="本期聚焦两项技术反馈：一是将面向夹爪训练的API直接接入灵巧手时易碰倒目标物，可能涉及训练适配差异与末端轨迹避障缺失，可尝试在提示词中补充避障提醒；二是JEPA最新演示视频虽仅1.8M体量，但泛化性仍显不足。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../">
+    <img class="brand-logo" src="../../coder/assets/dagroup.png" alt="">
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="brand-word"><span class="w-py">PyRUA</span><span class="w-dash">-</span><span class="w-cd">Daily</span></span>
+  </a>
+  <nav class="topnav">
+    <a href="../" class="active">往期目录</a>
+    <a href="../../" class="hide-sm">PyRUA-Lean</a>
+    <a href="../../coder/">PyRUA-Coder</a>
+    <a href="https://pyrua-coder-api.pku-dagroup.com/" target="_blank" rel="noopener" class="hide-sm">学术 API</a>
+    <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    <a class="cta" href="PyRUA社区日报_20261224.pdf" download>下载 PDF</a>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="toc" aria-label="目录导航">
+    <div class="toc-h">本期导航</div>
+    <a href="#tldr" class="active">本日速览</a>
+    
+    <a href="#themes">核心讨论 (2)</a>
+    <a class="toc-sub" href="#theme-1">01 · 灵巧手接入夹爪API频发碰倒：训练适</a><a class="toc-sub" href="#theme-2">02 · JEPA最新演示视频：1.8M小体量</a>
+    
+    <div class="toc-div"></div>
+    <div class="toc-h">往期目录</div>
+    <a class="active" href="../2026-12-24/">2026-12-24</a><a class="" href="../2026-12-23/">2026-12-23</a><a class="" href="../2026-12-22/">2026-12-22</a><a class="" href="../2026-12-21/">2026-12-21</a><a class="" href="../2026-12-20/">2026-12-20</a><a class="" href="../2026-12-19/">2026-12-19</a>
+    <a href="../">查看全部期号 →</a>
+  </aside>
+
+  <main class="main">
+    <section class="hero" id="top">
+      <div class="eyebrow">开源社区日报 · 第 20261224 期</div>
+      <h1>PyRUA 社区日报</h1>
+      <p class="sub">北京时间 12-23 06:00 至 12-24 06:00 前 · 一群 5 条，二群 34 条，纯文本 25 条，引用 0 条，图片 0 张</p>
+
+      <div class="issue-switch">
+        <span>期号切换：</span>
+        <a class="issue-pill current" href="../2026-12-24/">2026-12-24</a><a class="issue-pill" href="../2026-12-23/">2026-12-23</a><a class="issue-pill" href="../2026-12-22/">2026-12-22</a><a class="issue-pill" href="../2026-12-21/">2026-12-21</a><a class="issue-pill" href="../2026-12-20/">2026-12-20</a><a class="issue-pill" href="../2026-12-19/">2026-12-19</a><a class="issue-pill" href="../2026-12-18/">2026-12-18</a>
+        <a class="issue-pill" href="../">全部期号 →</a>
+      </div>
+
+      <div class="actions">
+        <a class="btn dark" href="PyRUA社区日报_20261224.pdf" download>↓ 下载手机大字版 PDF</a>
+        <a class="btn" href="../">← 返回往期目录</a>
+        <a class="btn" href="../../coder/">PyRUA-Coder 主页</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric-card"><div class="metric-val">2</div><div class="metric-lbl">核心技术议题</div></div>
+        <div class="metric-card"><div class="metric-val">11</div><div class="metric-lbl">发言席位<br>（按群计）</div></div>
+        <div class="metric-card"><div class="metric-val">0</div><div class="metric-lbl">精选资源</div></div>
+      </div>
+    </section>
+
+    <section class="sec" id="tldr"><div class="tldr-card"><div class="tldr-label">本日社区速览</div><p class="tldr-text">本期聚焦两项技术反馈：一是将面向夹爪训练的API直接接入灵巧手时易碰倒目标物，可能涉及训练适配差异与末端轨迹避障缺失，可尝试在提示词中补充避障提醒；二是JEPA最新演示视频虽仅1.8M体量，但泛化性仍显不足。</p></div></section>
+    
+
+    <section class="sec" id="themes">
+      <div class="sec-kicker">讨论</div>
+      <h2>核心讨论主题与互动趋势</h2>
+      <figure class="fig-card"><img src="charts/pyrua_2026-12-24_01_topic_heat.png" alt="图 1 — 各议题引用的讨论消息数" loading="lazy"><figcaption>图 1 — 各议题引用的讨论消息数（点击图表放大预览）</figcaption></figure>
+      <article class="theme-card" id="theme-1"><div class="theme-head"><span class="theme-num">01</span><h3 class="theme-title">灵巧手接入夹爪API频发碰倒：训练适配差异与轨迹避障排查</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">适配差异</span>将现有API直接接入灵巧手测试时，频繁出现碰倒目标桶的现象。该API对应的模型主要面向夹爪场景训练，未针对灵巧手做专门适配，因此直接迁移至灵巧手时控制效果弱于夹爪。</li><li class="voice-item"><span class="speaker">避障排查</span>结合此前类似撞倒问题的经验，此类碰撞可能源于末端轨迹规划阶段未充分考虑避障约束；一种可行的尝试方向是在提示词中显式加入避障提醒，以约束末端运动轨迹。</li></ul></article><figure class="fig-card"><img src="charts/pyrua_2026-12-24_02_community_voice.png" alt="图 2 — 双群消息分布" loading="lazy"><figcaption>图 2 — 双群消息分布（点击图表放大预览）</figcaption></figure><article class="theme-card" id="theme-2"><div class="theme-head"><span class="theme-num">02</span><h3 class="theme-title">JEPA最新演示视频：1.8M小体量与泛化性不足的权衡</h3></div><ul class="voice-list"><li class="voice-item"><span class="speaker">体量与泛化</span>针对JEPA最新发布的演示视频，有观察认为其泛化能力仍显不足，但在模型体量仅1.8M的前提下，其极小参数规模下的表现仍受到关注。</li></ul></article><figure class="fig-card"><img src="charts/pyrua_2026-12-24_03_rhythm.png" alt="图 3 — 从截稿前一天到当日的讨论节奏" loading="lazy"><figcaption>图 3 — 从截稿前一天到当日的讨论节奏（点击图表放大预览）</figcaption></figure>
+    </section>
+
+    
+
+    <footer class="site-footer">
+      <span>PyRUA 社区日报 · 北京大学 DAGroup 开源社区（每日北京时间 06:00 截稿）</span>
+      <span>
+        <a href="../">往期目录</a> ·
+        <a href="../manifest.json">manifest.json</a> ·
+        <a href="../../coder/">PyRUA-Coder</a> ·
+        <a href="https://github.com/DAGroup-PKU/PyRUA-Lean/tree/Coder" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')"><img id="lb-img" alt="图表放大预览"></div>
+<script>
+document.querySelectorAll('.fig-card img').forEach(function(img){
+  img.addEventListener('click', function(){
+    document.getElementById('lb-img').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+});
+</script>
+</body>
+</html>
