@@ -266,7 +266,11 @@ class ArmToolkit:
             calls_before = len(self.robo._ledger)
             steps_before = self.robo._backend.env_steps()
             try:
-                if name == "finish":
+                # A reply can batch several calls. Answer each one, but never act
+                # on the robot or replace the recorded finish after the episode ends.
+                if self.finish is not None:
+                    result = ArmResult({"error": "episode already ended by finish"})
+                elif name == "finish":
                     result = self._finish(input_dict)
                 elif name == "python" and self.arm == "cells":
                     result = self._python(str(input_dict.get("code", "")))
