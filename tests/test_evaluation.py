@@ -446,6 +446,16 @@ def test_claude_stream_usage_takes_output_from_the_transcript(tmp_path):
         message = {"id": message_id, "usage": {"output_tokens": output}}
         return {"type": "assistant", "message": message, **extra}
 
+    path = tmp_path / "claude_x.txt.transcript.jsonl"
+    partial = [entry("a", 240), entry("b", None), entry("unrelated", 999)]
+    path.write_text("\n".join(json.dumps(event) for event in partial))
+    result = claude_stream_usage(tmp_path)
+    assert result["output"] == 245 and result["exact_output"] == 0
+
+    path.write_text(json.dumps(entry("a", 0)) + "\n" + json.dumps(entry("b", 120)))
+    result = claude_stream_usage(tmp_path)
+    assert result["output"] == 120 and result["exact_output"] == 1
+
     transcript = [
         entry("a", 3),
         entry("a", 240),
@@ -453,7 +463,7 @@ def test_claude_stream_usage_takes_output_from_the_transcript(tmp_path):
         entry("b", 120),
     ]
     lines = "\n".join(json.dumps(e) for e in transcript) + "\n"
-    (tmp_path / "claude_x.txt.transcript.jsonl").write_text(lines)
+    path.write_text(lines)
     result = claude_stream_usage(tmp_path)
     assert result["output"] == 360 and result["exact_output"] == 1 and result["requests"] == 2
 
