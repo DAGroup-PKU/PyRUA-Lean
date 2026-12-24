@@ -1,9 +1,11 @@
 """Chansey client contract and optional real HTTP tests (see eval/chansey/README.md)."""
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -15,6 +17,7 @@ from pyrualean.hosts import xpolicylab_robodojo as host
 from pyrualean.qwen_layout import format_tool_call
 
 PINS = Path(__file__).resolve().parents[1] / "eval/chansey/fake.json"
+MUJOCO = PINS.with_name("mujoco.json")
 CELL = host.Cell("arx_x5", "stack_blocks", 3)
 SPEC = json.loads(PINS.read_text())
 HEALTH = dict(
@@ -67,9 +70,9 @@ VERDICT = dict(
     ],
 )
 def test_reject_stale_or_unverified_evidence(change):
-    chansey._evidence(VERDICT, IDENTITY, 3, True)
+    chansey._evidence(VERDICT, IDENTITY, 3, "robodojo")
     with pytest.raises(chansey.ChanseyError):
-        chansey._evidence({**VERDICT, **change}, IDENTITY, 3, True)
+        chansey._evidence({**VERDICT, **change}, IDENTITY, 3, "robodojo")
 
 
 @pytest.mark.parametrize(
@@ -215,7 +218,7 @@ def test_remote_native_parity_and_lost_reply(remote, tmp_path, monkeypatch):
         backend.close()
 
 
-def episode(endpoint, out, calls, **options):
+def episode(endpoint, out, calls, *, attempt_id=None, **options):
     prompts = []
     replies = iter(calls)
 
@@ -231,7 +234,7 @@ def episode(endpoint, out, calls, **options):
         robot="robodojo_xpl",
         model="scripted",
         base_url="http://fixture.invalid/v1",
-        boot_options={"chansey": endpoint},
+        boot_options={"chansey": endpoint, "attempt_id": attempt_id},
         openai_options={"transport": post, "thinking": False},
         **options,
     )
@@ -551,3 +554,146 @@ def test_checker_fields_never_enter_observations():
 def test_live_manifest():
     pins = chansey.Endpoint("https://example", PINS.with_name("live.json")).manifest()
     assert pins["revisions"]["harness"] == "fbabc0e341b0aad39cde12dd5c49e34a112846b3"
+
+
+def test_mujoco_manifest_and_readiness(tmp_path):
+    spec = chansey.Endpoint("http://127.0.0.1", MUJOCO).manifest()
+    assert spec["backend"] == "mujoco" and spec["cell"] == SPEC["cell"]
+    pins = spec["revisions"]
+    assert pins["checker"] == "mujoco_stack_v2" and pins["perception"] == "rgb_palette_v1"
+    assert "sam3" not in pins and "isaacsim" not in pins
+    health = dict(HEALTH, backend="mujoco", revisions=pins)
+    with httpx.Client(
+        base_url="http://test",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=health)),
+    ) as client:
+        assert chansey._health(client, spec)["ready"]
+        health["revisions"] = dict(pins, layout="0" * 64)
+        with pytest.raises(chansey.ChanseyError, match="revisions"):
+            chansey._health(client, spec)
+    sam3 = dict(pins, perception="sam3", sam3="a" * 64)
+    path = tmp_path / "sam3.json"
+    path.write_text(json.dumps(dict(spec, revisions=sam3)))
+    assert chansey.Endpoint("http://127.0.0.1", path).manifest()["revisions"] == sam3
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"robot": "bad"},
+        {"layout": "z" * 64},
+        {"harness": "bad"},
+        {"mujoco": "unknown"},
+        {"scene": "other"},
+        {"checker": "mujoco_stack_v1"},
+        {"isaacsim": "5_1_0"},
+        {"perception": "other"},
+        {"perception": "sam3"},
+        {"perception": "sam3", "sam3": "bad"},
+        {"sam3": "a" * 64},
+    ],
+)
+def test_mujoco_rejects_bad_pins(tmp_path, change):
+    spec = json.loads(MUJOCO.read_text())
+    spec["revisions"].update(change)
+    path = tmp_path / "pins.json"
+    path.write_text(json.dumps(spec))
+    with pytest.raises(chansey.ChanseyError, match="MuJoCo pins"):
+        chansey.Endpoint("http://127.0.0.1", path).manifest()
+
+
+def test_mujoco_binary_evidence():
+    identity = dict(IDENTITY, revisions=json.loads(MUJOCO.read_text())["revisions"])
+    passed = dict(identity, steps=3, over=True, solved_at_end=True, score=1, first_solved_step=2)
+    failed = dict(passed, solved_at_end=False, score=0)
+    for valid in (passed, failed, dict(failed, first_solved_step=None)):
+        chansey._evidence(valid, identity, 3, "mujoco")
+    for bad in (
+        dict(passed, official=VERDICT["official"]),
+        dict(passed, first_solved_step=0),
+        dict(passed, first_solved_step=None),
+        dict(passed, revisions={}),
+        dict(failed, score=1),
+        dict(failed, score=0.5),
+    ):
+        with pytest.raises(chansey.ChanseyError):
+            chansey._evidence(bad, identity, 3, "mujoco")
+
+
+@pytest.mark.parametrize("judging,budget", [("robodojo", 550), ("sim", 500)])
+def test_mujoco_card_mismatch_closes_session(monkeypatch, judging, budget):
+    pins = json.loads(MUJOCO.read_text())["revisions"]
+    closed = []
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=dict(HEALTH, backend="mujoco", revisions=pins))
+        if request.method == "DELETE":
+            closed.append(request.url.path)
+            return httpx.Response(200, json={"closed": True})
+        card = dict(station=dict(judging=judging), max_env_steps=budget)
+        reply = dict(json.loads(request.content), session_id="a" * 32, steps=0, over=False, card=card)
+        return httpx.Response(200, json=dict(reply, expires_at=time.time() + 120))
+
+    monkeypatch.setattr(
+        chansey.Endpoint,
+        "connect",
+        lambda self: httpx.Client(base_url=self.url, transport=httpx.MockTransport(respond)),
+    )
+    backend = chansey.RemoteBackend(chansey.Endpoint("http://127.0.0.1", MUJOCO), CELL, 0)
+    with pytest.raises(chansey.ChanseyError, match="MuJoCo task card"):
+        backend.reset()
+    assert closed == ["/sessions/" + "a" * 32]
+
+
+@pytest.mark.parametrize("stack", [False, True])
+def test_mujoco_episode(tmp_path, stack):
+    """Opt-in loopback MuJoCo. Script only the model replies, using the public robot API."""
+    url = os.environ.get("PYRUALEAN_CHANSEY_MUJOCO_URL")
+    if not url:
+        pytest.skip("set PYRUALEAN_CHANSEY_MUJOCO_URL to a private loopback service")
+    endpoint = chansey.Endpoint(url, MUJOCO)
+    capacity = endpoint.health()["capacity"]
+    attempt = uuid4().hex
+    code = """assert robo.state().step == 0
+mask = robo.segment("green block")
+assert mask.found and robo.back_project(*mask.centroid).depth_m > 0
+robo.show()"""
+    if stack:
+        code += """
+def go(x, y, z):
+    assert robo.move_to([x, y, z], arm=arm, pitch=90, yaw=0, roll=0).reached
+
+for level, (arm, color) in enumerate([("right", "green"), ("right", "red"), ("left", "blue")]):
+    x, y, z = robo.locate(color + " block").center_xyz
+    go(x, y, 0.88)
+    go(x, y, z + 0.002)
+    assert robo.set_gripper(arm, robo.CLOSE).holding
+    go(x, y, 0.88)
+    go(0, -0.17, 0.88)
+    go(0, -0.17, z + 0.003 + level * 0.03)
+    assert robo.set_gripper(arm, robo.OPEN).opening > 0.95
+    go(0, -0.17, 0.88)
+    assert robo.home(arm).reached"""
+    result, prompts = episode(
+        endpoint,
+        tmp_path / "episode",
+        [
+            ("python", {"code": code}),
+            ("finish", {"status": "success", "summary": "done"}),
+        ],
+        attempt_id=attempt,
+    )
+    assert result["status"] == "completed", result.get("error")
+    turns = json.loads((tmp_path / "episode/tool_turns.json").read_text())
+    assert turns[0]["ok"] and turns[0]["moved"] is stack
+    assert not result["generation"]["errors"] and not result["generation"]["sandbox_flags"]
+    assert "RGB masks" in prompts[0] and "solved_at_end" not in prompts[-1]
+    assert result["ending"]["success"] is stack
+    assert result["max_episode_steps"] == 550
+    remote = result["host"]["chansey"]
+    assert remote["closed"] and remote["backend"] == "mujoco"
+    assert remote["attempt_id"] == attempt and remote["client_id"]
+    assert remote["revisions"] == endpoint.manifest()["revisions"]
+    assert "official" not in remote["evidence"] and remote["evidence"]["score"] == int(stack)
+    assert endpoint.health()["capacity"] == capacity

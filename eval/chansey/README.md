@@ -5,6 +5,12 @@ select `stack_blocks`, layout set 0, layout index 3. The service enforces
 its own cell allowlist. The public evaluation in `eval/run.py` still uses
 local RoboDojo and the reserved layout set 2.
 
+| Client manifest | Service backend | Verdict |
+| --- | --- | --- |
+| [live.json](live.json) | `robodojo` | Isaac Sim with official RoboDojo evidence |
+| [mujoco.json](mujoco.json) | `mujoco` | MuJoCo development checker with binary scores |
+| [fake.json](fake.json) | `fake` | Synthetic test fixture |
+
 ## Run an episode
 
 From the PyRUA-Lean root, install the base package on the **client**.
@@ -25,8 +31,8 @@ python3 eval/chansey/timing.py runs/dojo-001
 
 Omit the three Chansey flags to run the same robot locally. The remote
 client uses NumPy, Pillow, HTTPX and PyYAML. Generated code can also use
-optional packages installed in its own Python environment. Isaac Sim,
-RoboDojo, XPolicyLab, depth frames, model weights for segmentation and
+optional packages installed in its own Python environment. MuJoCo, Isaac
+Sim, RoboDojo, XPolicyLab, depth frames, model weights for segmentation and
 the checker stay on Chansey.
 
 Mount a private directory containing `token` and the trusted server
@@ -39,6 +45,56 @@ generated code as untrusted and isolate the process. The Arena example
 loads the client before dropping UID and GID, verifies the Secret is
 unreadable by the episode, and exposes only robot operations on `robo`.
 Use a separate security boundary for mutually untrusted tenants.
+
+## MuJoCo development episodes
+
+Keep `--robot robodojo_xpl`, the seven tools and the `finish` protocol.
+Select [mujoco.json](mujoco.json) for the CPU service. This manifest pins
+MuJoCo 3.3.0, the dual X5 scene, the robot and layout digests, RGB masks
+and the `mujoco_stack_v2` checker. Use `segment` and `locate` with a red,
+green or blue block. A generic block or cube selects the largest visible
+color mask. For a separately verified SAM3 deployment, use a separate
+manifest with `perception` set to `sam3` and the approved 64-character
+checkpoint SHA-256 in `sam3`.
+
+The service and client use independent PyRUA revisions. From the
+PyRUA-Lean root, export the pinned **server** sources to a separate
+directory. The client uses this working tree. The example assumes a
+sibling Chansey checkout with the MuJoCo worker, its `mujoco` extra,
+Mesa EGL with llvmpipe and access to the read-only RoboDojo assets.
+
+```bash
+set -euo pipefail
+export ASSETS=/path/to/Assets
+# Set LIBGL_DRIVERS_PATH if Mesa needs a nonstandard swrast_dri.so location.
+server_harness=$(mktemp -d)
+revision=fbabc0e341b0aad39cde12dd5c49e34a112846b3
+git archive "$revision" src | tar -x -C "$server_harness"
+git rev-parse "$revision" > "$server_harness/REVISION"
+make -C ../chansey serve PYTHON=python3 PYRUA_ROOT="$server_harness" \
+  ARGS="--mujoco $ASSETS --ledger runs/mujoco-attempts"
+```
+
+In another terminal at the PyRUA-Lean root, use the updated client.
+The first command exercises a premature success claim and a complete
+stack with scripted model replies and real simulation. The second
+requires a running OpenAI-compatible policy endpoint.
+
+```bash
+export PYTHONPATH="$PWD/src"
+export PYRUALEAN_CHANSEY_MUJOCO_URL=http://127.0.0.1:8090
+python3 -m pytest -q tests/test_chansey.py -k mujoco_episode
+python3 -m pyrualean.play --robot robodojo_xpl --task stack_blocks --eval-seed 0 --seed 3 \
+  --chansey-url "$PYRUALEAN_CHANSEY_MUJOCO_URL" --chansey-pins eval/chansey/mujoco.json \
+  --base-url http://127.0.0.1:30000/v1 --out runs/mujoco-001
+```
+
+On this layout the card specifies simulator judging and 550 native actions.
+The final checker score is 1 for a stable stack with both arms home and
+0 otherwise. A stack can fall after the first success. PyRUA still requires
+a matching success claim at finish. Keep `host.chansey.backend` and
+`host.chansey.revisions` with each record. MuJoCo evidence has no
+`official` field and must remain separate from RoboDojo benchmark results.
 
 ## Python interface and identity
 

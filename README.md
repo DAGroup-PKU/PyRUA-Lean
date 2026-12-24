@@ -75,7 +75,9 @@ In simulation, with this release:
 ## Getting Started
 
 For a CPU-only harness with RoboDojo, use the [Chansey backend](eval/chansey/README.md).
-The simulator, RGB-D assets, SAM3 and official checker run on the service.
+Chansey runs the simulator, RGB-D cameras, perception and checker. Choose
+[MuJoCo](eval/chansey/README.md#mujoco-development-episodes) for CPU stacking
+development or Isaac Sim with SAM3 for official RoboDojo verdicts.
 The instructions below use local simulators.
 
 Sign in at [pyrua-coder-api.pku-dagroup.com](https://pyrua-coder-api.pku-dagroup.com/) with

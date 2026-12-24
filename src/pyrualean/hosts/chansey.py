@@ -34,6 +34,7 @@ LIVE_PINS = {
     "layout",
     "isaacsim",
 }
+MUJOCO_PINS = {"harness", "mujoco", "robot", "layout", "scene", "checker", "perception"}
 ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
 SID = re.compile(r"[0-9a-f]{32}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -84,8 +85,22 @@ class Endpoint:
         spec = _decode(self.pins.read_bytes())
         pins = spec.get("revisions")
         _require(spec.keys() == {"backend", "cell", "revisions"} and isinstance(pins, dict), "manifest")
+        _require(all(isinstance(v, str) and ID.fullmatch(v) for v in pins.values()), "pins")
         if spec["backend"] == "fake":
             _require(pins == {"fixture": "depth-v1"}, "fixture pins")
+        elif spec["backend"] == "mujoco":
+            perception = pins.get("perception")
+            required = MUJOCO_PINS | ({"sam3"} if perception == "sam3" else set())
+            _require(
+                pins.keys() == required
+                and pins["scene"] == "dual_x5_v1"
+                and pins["checker"] == "mujoco_stack_v2"
+                and perception in ("rgb_palette_v1", "sam3")
+                and re.fullmatch(r"[0-9]+_[0-9]+_[0-9]+", pins["mujoco"])
+                and re.fullmatch(r"[a-f0-9]{40}", pins["harness"])
+                and all(DIGEST.fullmatch(pins[k]) for k in required & {"robot", "layout", "sam3"}),
+                "MuJoCo pins",
+            )
         else:
             _require(spec["backend"] == "robodojo" and LIVE_PINS <= pins.keys(), "live pins")
             for key in LIVE_PINS - {"isaacsim"}:
@@ -94,7 +109,6 @@ class Endpoint:
                     isinstance(pins[key], str) and re.fullmatch(rf"[a-f0-9]{{{width}}}", pins[key]),
                     f"{key} pin",
                 )
-        _require(all(isinstance(v, str) and ID.fullmatch(v) for v in pins.values()), "pins")
         return spec
 
     def connect(self):
@@ -207,7 +221,7 @@ def _request(client, method, path, body=None, *, timeout=630, pending=None, imag
     raise ChanseyError("Chansey deadline expired")
 
 
-def _evidence(reply, identity, steps, live):
+def _evidence(reply, identity, steps, backend):
     _identity(reply, identity)
     solved = reply.get("solved_at_end")
     score = reply.get("score")
@@ -224,7 +238,7 @@ def _evidence(reply, identity, steps, live):
         and (not solved or first is not None and score == 1),
         "checker evidence",
     )
-    if live:
+    if backend == "robodojo":
         official = reply.get("official")
         _require(
             isinstance(official, dict)
@@ -235,6 +249,14 @@ def _evidence(reply, identity, steps, live):
             and official["score"] == score,
             "official result",
         )
+    elif backend == "mujoco":
+        # The stack can fall after the first success. Only the final state scores.
+        _require(
+            "official" not in reply and score == float(solved) and (first is None or first > 0),
+            "MuJoCo result",
+        )
+    else:
+        _require(backend == "fake", "checker backend")
 
 
 def _identity(reply, identity):
@@ -366,6 +388,16 @@ class RemoteBackend:
                 self._reset = reply
                 self._expiry(reply)
                 _observation(reply["card"])
+                if self.spec["backend"] == "mujoco":
+                    card = reply["card"]
+                    station = card.get("station") if isinstance(card, dict) else None
+                    _require(
+                        isinstance(station, dict)
+                        and station.get("judging") == "sim"
+                        and type(card.get("max_env_steps")) is int
+                        and card["max_env_steps"] == 550,
+                        "MuJoCo task card",
+                    )
                 for key in ("initial_state_sha256", "image_sha256"):
                     self.metadata[key] = reply[key]
                 _require(DIGEST.fullmatch(reply["initial_state_sha256"]), "state digest")
@@ -416,6 +448,13 @@ class RemoteBackend:
             (folder / name).write_bytes(image)
             images[camera] = str(folder / name)
         card = TaskCard(**{**data, "images": images})
+        if self.spec["backend"] == "mujoco" and self.spec["revisions"]["perception"] == "rgb_palette_v1":
+            # Keep the shared coder prefix stable. The card describes this station's sensor.
+            card.facts = dict(card.facts)
+            card.facts["image segmentation"] = (
+                "This station uses RGB masks in place of SAM3. For segment and locate, name a red, "
+                "green or blue block. A generic 'block' or 'cube' selects the largest visible color mask."
+            )
         (out_dir / "card.json").write_text(card.to_json() + "\n", encoding="utf-8")
         self.metadata["max_env_steps"] = card.max_env_steps
         return card
@@ -489,7 +528,7 @@ class RemoteBackend:
         with self._operation("conclude"):
             if self._verdict is None:
                 reply = _request(self._client, "POST", self._path + "/conclude")
-                _evidence(reply, self.identity, self._steps, self.spec["backend"] == "robodojo")
+                _evidence(reply, self.identity, self._steps, self.spec["backend"])
                 self._verdict = self.metadata["evidence"] = reply
                 self._over = True
 

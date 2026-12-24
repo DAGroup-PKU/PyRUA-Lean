@@ -1,0 +1,13 @@
+{
+  "backend": "mujoco",
+  "cell": {"task": "stack_blocks", "layout_set": 0, "layout": 3},
+  "revisions": {
+    "harness": "fbabc0e341b0aad39cde12dd5c49e34a112846b3",
+    "mujoco": "3_3_0",
+    "robot": "d9bc7bbddcb24b9e3cf896b0896e148be6ef4d65ee39cd86ad3c86b5318510b5",
+    "layout": "92c4fa2f28048f71574a619dd6453eec9cfe5bac8822dcb9b39f5591bd9eb401",
+    "scene": "dual_x5_v1",
+    "checker": "mujoco_stack_v2",
+    "perception": "rgb_palette_v1"
+  }
+}
