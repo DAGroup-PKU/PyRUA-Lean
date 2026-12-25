@@ -422,6 +422,41 @@ def test_two_tool_calls_in_one_reply_are_one_observation(robo, tmp_path, card_im
     assert generation["tool_calls"]["python"] == 2
 
 
+@pytest.mark.parametrize("wire_format", ["coder", "openai"])
+def test_finish_rejects_later_calls_in_the_same_reply(wire_format, robo, backend, tmp_path):
+    toolkit = _toolkit(robo, tmp_path)
+    first = {"status": "stuck", "summary": "stop here"}
+    calls = [
+        ("python", {"code": "print('before')"}),
+        ("finish", first),
+        ("python", {"code": "robo.move_to([0.05, -0.05, 0.90])"}),
+        ("finish", {"status": "success", "summary": "too late"}),
+    ]
+    if wire_format == "coder":
+        reply = _reply(calls)
+    else:
+        reply = _served([(f"c{i}", name, args) for i, (name, args) in enumerate(calls)])
+    generation = _run(toolkit, ScriptedTransport([reply]), tmp_path, [], wire_format=wire_format)
+    assert generation["requests"] == 1
+    assert generation["tool_calls"] == {"python": 2, "finish": 2}
+    assert backend.env_steps() == 0
+    assert not (toolkit.workspace / "cell_002.py").exists()
+    assert toolkit.finish == first
+    assert [turn["ok"] for turn in toolkit.turns] == [True, True, False, False]
+
+    messages = json.loads((tmp_path / "out" / "messages.json").read_text(encoding="utf-8"))
+    if wire_format == "coder":
+        results = _results(messages[-1])
+    else:
+        replies = [m for m in messages if m["role"] == "tool"]
+        assert [m["tool_call_id"] for m in replies] == ["c0", "c1", "c2", "c3"]
+        results = [json.loads(m["content"]) for m in replies]
+    before, finish, move, duplicate = results
+    assert before["stdout"] == "before\n"
+    assert finish == {"ok": True, **first}
+    assert "error" in move and "error" in duplicate
+
+
 def test_a_finish_without_its_status_does_not_end_the_episode(robo, tmp_path, card_images):
     toolkit = _toolkit(robo, tmp_path)
     transport = ScriptedTransport(
