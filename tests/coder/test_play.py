@@ -226,6 +226,27 @@ def test_an_episode_runs_end_to_end_and_records_how_it_ended(host, backend, monk
     assert (out / "messages.json").is_file() and (out / "workspace" / "cell_001.py").is_file()
 
 
+@pytest.mark.parametrize("episode_end", ["finish", "evaluator"])
+def test_motion_after_finish_cannot_solve_the_episode(episode_end, host, monkeypatch, tmp_path):
+    finish = format_tool_call("finish", {"status": "success", "summary": "placed"})
+    move = format_tool_call("python", {"code": PICK_AND_PLACE})
+    _serve(monkeypatch, [finish + "\n" + move])
+    result = play.play_episode(
+        Cell(),
+        tmp_path / "ep",
+        model="m",
+        robot="libero_xpl",
+        base_url="http://provider.test/v1",
+        wire_format="coder",
+        episode_end=episode_end,
+    )
+    assert result["status"] == "completed" and result["ending"]["ended_by"] == "finish"
+    assert result["env_steps"] == 0
+    assert result["ending"]["solved_at_finish"] is False
+    assert result["ending"]["solved_within_budget"] is False
+    assert result["environment_success"] is False
+
+
 def test_the_settings_of_the_evaluation_are_keywords_of_the_runtime():
     params = inspect.signature(orun.run_openai_agent).parameters
     assert set(play.EVAL_OPENAI_OPTIONS) <= set(params)
