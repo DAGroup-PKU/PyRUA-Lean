@@ -900,6 +900,8 @@ table.paper-table thead tr:last-child th { border-bottom: 1px solid #1e293b !imp
 .real-item video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #F4F6F8; border-radius: 10px; border: 1px solid #E6E9ED; }
 .real-item figcaption { display: flex; justify-content: space-between; align-items: baseline; padding: 0.6rem 0.2rem 0; font-size: 0.95rem; color: var(--text-secondary); }
 .real-item figcaption strong { color: #8C0000; font-size: 1.05rem; }
+.real-sub-task { margin-top: 2.6rem; }
+.real-featured { max-width: 860px; margin: 1.4rem auto 0; }
 @media (max-width: 960px) { .real-grid { grid-template-columns: 1fr; } }
 
 /* wide screens: the contents move to a quiet list at the top left (as on thinkingmachines.ai), shown after the title block */
