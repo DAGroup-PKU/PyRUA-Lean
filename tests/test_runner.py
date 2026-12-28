@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import py_compile
+import signal
+import sys
 import time
 
 import pytest
 
 from pyrualean import LiberoRobot, PolicyLoadError, load_policy, run_policy
+from pyrualean.runner import run_host
 
 
 def _write(tmp_path, name, body):
@@ -105,3 +108,46 @@ def test_load_policy_preserves_source_encoding(tmp_path):
     policy = tmp_path / "encoded.py"
     policy.write_bytes("# coding: latin-1\ndef run(robo):\n    return 'café'\n".encode("latin-1"))
     assert load_policy(policy)(None) == "café"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="run_host process groups use POSIX signals")
+def test_run_host_kills_descendants_that_ignore_sigterm(tmp_path):
+    pid_file = tmp_path / "grandchild.pid"
+    child = _write(
+        tmp_path,
+        "child.py",
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
+        "time.sleep(30)\n",
+    )
+    host = _write(
+        tmp_path,
+        "host.py",
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+        "while not __import__('os').path.exists(sys.argv[2]): time.sleep(0.01)\n"
+        "time.sleep(30)\n",
+    )
+
+    try:
+        returncode = run_host(
+            [sys.executable, str(host), str(child), str(pid_file)], timeout_s=1.0, grace_s=0.2
+        )
+        child_pid = int(pid_file.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("run_host left a SIGTERM-ignoring descendant alive")
+        assert returncode == -signal.SIGTERM
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except ProcessLookupError:
+                pass

@@ -202,11 +202,25 @@ def run_host(
             return proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
             _kill_group(proc, signal.SIGTERM)
-            try:
-                return proc.wait(timeout=grace_s)
-            except subprocess.TimeoutExpired:
-                _kill_group(proc, signal.SIGKILL)
-                return proc.wait()
+            deadline = time.monotonic() + max(0.0, grace_s)
+            while True:
+                remaining = deadline - time.monotonic()
+                if proc.poll() is None and remaining > 0:
+                    try:
+                        proc.wait(timeout=min(0.05, remaining))
+                    except subprocess.TimeoutExpired:
+                        pass
+                try:
+                    os.killpg(proc.pid, 0)
+                except ProcessLookupError:
+                    return proc.wait()
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+            # The group leader may have exited while a descendant ignored SIGTERM.
+            # Escalate based on the process group, not only the leader's status.
+            _kill_group(proc, signal.SIGKILL)
+            return proc.wait()
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
