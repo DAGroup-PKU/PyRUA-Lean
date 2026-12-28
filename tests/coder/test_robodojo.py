@@ -850,12 +850,15 @@ def test_arm_toolkit_attaches_the_views_on_request_and_never_terminates(rd_backe
     assert "AttributeError" in after.result["exception"]
     assert "there is no robo.done" in after.result["exception"]
     assert "episode_done" not in after.result and kit.turns[-1]["moved"] is False
+    view = {"code": "robo.show('cam_left_wrist'); print(robo.task)"}
+    looked = kit.execute_tool("python", view)
+    assert looked.result["images"] == ["cam_left_wrist.png"] and len(looked.images) == 1
+    assert looked.result["stdout"].strip() == rd_backend.TASK and "state" not in looked.result
     finished = kit.execute_tool("finish", {"status": "success", "summary": "bottle is in the bin"})
     assert finished.result == {"ok": True, "status": "success", "summary": "bottle is in the bin"}
     assert "environment_terminated" not in kit.finish and kit.turns[-1]["terminated"] is False
-    looked = kit.execute_tool("python", {"code": "robo.show('cam_left_wrist'); print(robo.task)"})
-    assert looked.result["images"] == ["cam_left_wrist.png"] and len(looked.images) == 1
-    assert looked.result["stdout"].strip() == rd_backend.TASK and "state" not in looked.result
+    late = kit.execute_tool("python", view)
+    assert "error" in late.result and late.images == []
 
 
 # -- the host: its cell, and the home tool -----------------------------------------------
