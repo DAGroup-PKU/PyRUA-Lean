@@ -1768,8 +1768,7 @@ the cells and their sandbox, and the prompt with its API reference generated fro
 <li>The class subclasses <code>RobotBase</code> (<code>src/pyrualean/_robot.py</code>): it declares <code>CAMERAS</code>, <code>IMAGE_ARTIFACTS</code>,
   <code>ON_MOTION_IMAGES</code>, <code>STATEFUL_TOOLS</code>, <code>RESULT_TYPES</code> and <code>VLA_PRIMITIVES</code>, implements <code>_state_from_envelope</code> and
   <code>_summary_dict</code>, and sends every primitive through <code>_readonly</code> or <code>_stateful</code>.</li>
-<li>The module ends with its registration, <code>ADAPTER = RobotAdapter(name=..., robot_cls=..., host=..., knowledge=...,
-  blurb=...)</code>, with the XPolicyLab host as <code>host</code>, and the robot's name goes into <code>ROBOTS</code> in
+<li>The module ends with its registration, <code>ADAPTER = RobotAdapter(name=..., robot_cls=..., host=..., knowledge=..., blurb=...)</code>, with the XPolicyLab host as <code>host</code>, and the robot's name goes into <code>ROBOTS</code> in
   <code>src/pyrualean/robots.py</code>: <code>get_adapter</code> refuses any other name.</li>
 </ul>
 <h2 id="the-adapter">The adapter<a class="headerlink" href="#the-adapter" title="Permanent link">&para;</a></h2>
