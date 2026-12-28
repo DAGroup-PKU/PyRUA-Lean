@@ -249,6 +249,43 @@ def test_compare_bundled_v2_results_matches_separate_files(tmp_path, wrapper):
     assert bundled == separate
 
 
+@pytest.mark.parametrize("include_seed_zero_pair", [False, True])
+def test_compare_rejects_unknown_seeds_in_v2_bundle(tmp_path, include_seed_zero_pair):
+    left_path = _result(tmp_path, "left", system="rpent", environment_success=False)
+    right_path = _result(tmp_path, "right", environment_success=True)
+    left = json.loads((left_path / "result.json").read_text())
+    right = json.loads((right_path / "result.json").read_text())
+    records = [
+        {key: value for key, value in left.items() if key != "seed"},
+        {**right, "seed": None},
+    ]
+    if include_seed_zero_pair:
+        records.extend([left, right])
+    bundle = tmp_path / "bundle.json"
+    bundle.write_text(json.dumps(records))
+
+    expected_seeds = [0] if include_seed_zero_pair else []
+    report = compare_metric_files([bundle])
+    pairing = report["pairing"]
+    assert pairing["valid"] is False
+    assert pairing["input_episodes"] == len(records)
+    assert pairing["matched_episodes"] == len(expected_seeds)
+    assert pairing["duplicate_keys"] == []
+    assert pairing["unmatched_keys"] == []
+    assert pairing["missing_seed_records"] == [
+        {
+            "backend": "libero",
+            "task": "libero_object_swap:2",
+            "system": system,
+            "source": f"{bundle}[{index}]",
+        }
+        for index, system in enumerate(("rpent", "pyrualean"))
+    ]
+    assert [pair["seed"] for pair in report["pairs"]] == expected_seeds
+    for summary in report["summary"].values():
+        assert summary["episodes"] == len(expected_seeds)
+
+
 def test_env_steps_from_states_trusts_a_native_action_counter():
     steps = [
         {"command": {"action": "reset"}, "state": {"episode_status": {"take_action_cnt": 0}}},

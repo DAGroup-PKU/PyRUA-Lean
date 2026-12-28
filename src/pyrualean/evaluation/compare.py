@@ -8,8 +8,8 @@
 
 """Strict paired comparison of two systems on identical (backend, task, seed) cells.
 
-A pair is only formed when both systems have exactly one episode for a key;
-duplicate or unmatched keys invalidate the report instead of being averaged.
+A pair requires a known seed and exactly one episode per system for its key.
+Missing seeds, duplicate keys, and unmatched keys invalidate the report.
 """
 
 from __future__ import annotations
@@ -64,10 +64,6 @@ def load_metrics_file(path: str | Path) -> list[EpisodeMetrics]:
     return _extract_records(value, source=str(location))
 
 
-def _key(record: EpisodeMetrics) -> tuple[str, str, int | None]:
-    return (record.backend, record.task, record.seed)
-
-
 def _delta(left: Any, right: Any) -> float | int | None:
     if left is None or right is None:
         return None
@@ -84,17 +80,28 @@ def compare_runs(
 
     if len(systems) != 2 or systems[0] == systems[1]:
         raise ValueError("systems must contain two distinct names")
-    indexed: dict[tuple[str, str, int | None], dict[str, list[EpisodeMetrics]]] = defaultdict(
+    indexed: dict[tuple[str, str, int], dict[str, list[EpisodeMetrics]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    missing_seed_records: list[dict[str, Any]] = []
     all_runs = list(runs)
     for run in all_runs:
-        indexed[_key(run)][run.system].append(run)
+        if run.seed is None:
+            missing_seed_records.append(
+                {
+                    "backend": run.backend,
+                    "task": run.task,
+                    "system": run.system,
+                    "source": run.source,
+                }
+            )
+            continue
+        indexed[(run.backend, run.task, run.seed)][run.system].append(run)
 
     duplicates: list[dict[str, Any]] = []
     unmatched: list[dict[str, Any]] = []
     pairs: list[dict[str, Any]] = []
-    for key in sorted(indexed, key=lambda k: (k[0], k[1], k[2] is None, k[2] or 0)):
+    for key in sorted(indexed):
         by_system = indexed[key]
         left, right = by_system.get(systems[0], []), by_system.get(systems[1], [])
         key_dict = {"backend": key[0], "task": key[1], "seed": key[2]}
@@ -123,11 +130,12 @@ def compare_runs(
         "protocol": "pyrualean-paired-v2",
         "systems": list(systems),
         "pairing": {
-            "valid": bool(pairs) and not duplicates and not unmatched,
+            "valid": bool(pairs) and not duplicates and not unmatched and not missing_seed_records,
             "matched_episodes": len(pairs),
             "input_episodes": len(all_runs),
             "duplicate_keys": duplicates,
             "unmatched_keys": unmatched,
+            "missing_seed_records": missing_seed_records,
             "key_definition": ["backend", "task", "seed"],
         },
         "summary": {systems[0]: summarize(paired_left), systems[1]: summarize(paired_right)},
