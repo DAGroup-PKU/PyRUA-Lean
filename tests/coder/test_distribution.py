@@ -160,6 +160,7 @@ def test_batch_resume_and_summary(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(run, "run_play", episode)
     assert main(args) == main(args) == 0 and len(commands) == 1
+    assert main([*args, "--robodojo-policy", "unused"]) == 0 and len(commands) == 1
     cmd = commands[0]
     assert (
         cmd[1:3] == ["-m", "pyrualean.coder.play"]
@@ -173,6 +174,56 @@ def test_batch_resume_and_summary(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         main([*args, "--model", "changed"])
     assert main(["coder", "summarize", str(out / "missing")]) != 0
+
+
+def test_robodojo_resume_keeps_policy_but_allows_other_worker_envs(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "run"
+    args = [
+        "coder",
+        "eval",
+        "--bench",
+        "robodojo",
+        "--out",
+        str(out),
+        "--base-url",
+        "http://localhost/v1",
+        "--model",
+        "model",
+        "--slots",
+        "0:1",
+        "--limit",
+        "2",
+    ]
+    calls = []
+
+    def episode(config, cell, path, url, sam, gpu):
+        calls.append((config.robodojo_policy, cell["tag"]))
+        if len(calls) == 1:
+            (out / "STOP").touch()
+        return {"tag": cell["tag"], "status": "completed"}
+
+    monkeypatch.setattr(run, "free_mb", lambda gpu: 100000)
+    monkeypatch.setattr(run, "run_robodojo", episode)
+    assert main(args) == 1
+    (out / "STOP").unlink()
+    rows = (out / "rows.jsonl").read_bytes()
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--robodojo-policy", "another"])
+    assert exc.value.code == 2 and "--robodojo-policy" in capsys.readouterr().err
+    assert (out / "rows.jsonl").read_bytes() == rows
+    envs = ["--robodojo-policy-env", "other-policy-env", "--robodojo-eval-env", "other-sim"]
+    assert main([*args, *envs]) == 0
+    assert calls == [("PyRUA_Lean", cell["tag"]) for cell in run.cells("robodojo")[:2]]
+
+    # An unrecorded policy cannot safely be assumed to be the default.
+    metadata = out / "run.json"
+    record = json.loads(metadata.read_text())
+    del record["robodojo_policy"]
+    metadata.write_text(json.dumps(record))
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2 and "--robodojo-policy" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

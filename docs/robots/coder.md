@@ -110,7 +110,9 @@ pyrualean coder summarize runs/custom-libero --json
 
 Choose a new directory for each single episode. For a batch, rerun the same
 command to reuse completed cells. Keep the protocol, selection, model,
-endpoint and wire format fixed. After **all** runners have stopped, use
+endpoint and wire format fixed. For RoboDojo, use the same `--robodojo-policy`
+on every runner sharing the directory. Choose a new `--out` if the policy
+changes or `run.json` does not record it. After **all** runners have stopped, use
 `--reclaim` to release unfinished cells. A quota error creates a `STOP`
 file. Resolve the quota and remove that file before resuming. A run with
 unfinished cells returns a nonzero status. A completed but unsolved episode
