@@ -28,6 +28,13 @@
   <a href="docs/guide/cli.md">CLI reference</a>
 </p>
 
+<!-- WeChat group QR code. WeChat expires it 7 days after it is made (this one on 2027/01/04):
+     to renew it, overwrite docs/assets/wechat-group.jpg with the new code and keep the file name -->
+<p align="center">
+  <img src="docs/assets/wechat-group.jpg" width="240" alt="WeChat QR code of the PyRUA community group (PyRUA 社区交流群)"><br>
+  <sub>微信扫码加入 PyRUA 社区交流群<br>Scan with WeChat to join the PyRUA community group</sub>
+</p>
+
 **New in [0.1.0](https://pypi.org/project/pyrualean/0.1.0/)** · One CLI now runs Lean and Coder.
 Preview any of 1,755 Coder episodes or test a Uni simulation without calling a model.
 
